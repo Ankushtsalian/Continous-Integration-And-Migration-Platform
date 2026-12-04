@@ -12,7 +12,7 @@ test("describes the project structure, tools, flags and native dependencies", as
   const metadata = await discover(fixture("consistent-node14"));
 
   assert.equal(metadata.projectName, "orders-service");
-  assert.equal(metadata.projectRoot, "");
+  assert.deepEqual(metadata.analyzedPackages, [""]);
   assert.deepEqual(metadata.packageManifest, {
     found: true,
     name: "orders-service",
@@ -47,10 +47,8 @@ test("describes the project structure, tools, flags and native dependencies", as
   ]);
   assert.deepEqual(
     metadata.nativeDependencies.map((item) => [item.name, item.version, item.certainty]),
-    [
-      ["bcrypt", "5.0.1", "likely"],
-      ["core-js", "3.20.0", "possible"],
-    ],
+    // The install script of core-js prints a message and builds nothing.
+    [["bcrypt", "5.0.1", "likely"]],
   );
   assert.deepEqual(metadata.warnings, []);
 });
@@ -125,15 +123,25 @@ test("malformed package.json produces a warning without quoting its content", as
   assert.deepEqual(metadata.warnings, ["package.json was skipped: invalid JSON."]);
 });
 
-test("uses the only package when it is in a subfolder, and warns when there are several", async (context) => {
+test("analyzes every package when there is none at the root", async (context) => {
   const single = await temporaryWorkspace(context, { "app/package.json": '{"name":"only"}' });
-  assert.equal((await discover(single)).projectRoot, "app");
+  assert.deepEqual((await discover(single)).analyzedPackages, ["app"]);
 
-  const several = await temporaryWorkspace(context, { "a/package.json": "{}", "b/package.json": "{}" });
+  const several = await temporaryWorkspace(context, {
+    "backend/package.json": '{"scripts":{"test":"node --test"},"devDependencies":{"jest":"29"}}',
+    "backend/index.js": "",
+    "frontend/package.json": '{"scripts":{"build":"vite build"}}',
+    "frontend/main.js": "",
+  });
   const metadata = await discover(several);
-  assert.equal(metadata.projectRoot, "");
-  assert.equal(metadata.packageManifest.found, false);
-  assert.match(metadata.warnings.join(), /2 were found in subfolders/);
+  assert.deepEqual(metadata.analyzedPackages, ["backend", "frontend"]);
+  assert.equal(metadata.packageManifest.found, true);
+  assert.deepEqual(metadata.packageManifest.scripts, ["test", "build"]);
+  assert.deepEqual(metadata.files.sourceFiles, ["backend/index.js", "frontend/main.js"]);
+  assert.deepEqual(metadata.tools.map((tool) => [tool.name, tool.evidence[0]]), [
+    ["Jest", "backend/package.json (dependency)"],
+    ["Node.js test runner", "backend/package.json (scripts.test)"],
+  ]);
 });
 
 test("can be cancelled", async () => {
@@ -141,20 +149,22 @@ test("can be cancelled", async () => {
   await assert.rejects(new ProjectDiscovery().discover(files, AbortSignal.abort()), { name: "AbortError" });
 });
 
-test("sources of other packages are never reported as checked", async (context) => {
+test("findings cover every package, and samples are left out and mentioned", async (context) => {
   const root = await temporaryWorkspace(context, {
     "package.json": '{"name":"root","workspaces":["packages/*"]}',
     ".nvmrc": "18.20.4",
     "packages/a/package.json": '{"name":"a"}',
     "packages/a/index.js": "require('util').isDate(1);",
+    "test/fixtures/old/package.json": "{}",
+    "test/fixtures/old/index.js": "require('util').isDate(1);",
   });
   const { session } = await createSession();
   const state = await session.analyze(root);
   session.setTarget("24");
-  assert.equal(state.metadata.otherPackageSources, 1);
-  assert.ok(state.metadata.warnings.some((warning) => /Only the package at the workspace root/.test(warning)));
+  assert.equal(state.metadata.samplePackageSources, 1);
   const plan = session.state.planning.plans.direct;
-  assert.ok(plan.knowledgeGaps.some((gap) => /1 source files in other packages were not analyzed/.test(gap)));
+  assert.ok(plan.knowledgeGaps.some((gap) => /1 source files belong to packages in test/.test(gap)));
   const finding = plan.stages[0].findings.find((item) => item.rule.id === "DEP0047-removed");
-  assert.equal(finding.status, "not-checked");
+  assert.equal(finding.status, "affected");
+  assert.deepEqual(session.state.codeChanges.map(({ change }) => change.file), ["packages/a/index.js"]);
 });

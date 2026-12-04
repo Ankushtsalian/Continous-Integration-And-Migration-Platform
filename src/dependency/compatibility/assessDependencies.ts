@@ -37,7 +37,9 @@ export function assessDependencies(
 
   return {
     evidenceSource:
-      inventory.source === "none" ? "no dependency metadata" : (inventory.file ?? "packages installed in node_modules"),
+      inventory.source === "none"
+        ? "no dependency metadata"
+        : inventory.files.join(", ") || "packages installed in node_modules",
     complete: inventory.complete,
     counts,
     excluded: [...excluded.values()].sort(

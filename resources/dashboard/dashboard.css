@@ -459,6 +459,44 @@ summary .title {
   border-bottom: 1px solid var(--line);
 }
 
+.findings > li {
+  align-items: flex-start;
+  display: flex;
+  gap: 12px;
+}
+
+.findings > li > details {
+  flex: 1;
+  min-width: 0;
+}
+
+.actions {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.inline button {
+  margin: 0 0 4px 4px;
+}
+
+@media (max-width: 700px) {
+  .findings > li {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .actions {
+    padding-left: 20px;
+  }
+}
+
+.unchecked {
+  margin-top: 12px;
+}
+
 .findings .badge {
   min-width: 11.5em;
 }

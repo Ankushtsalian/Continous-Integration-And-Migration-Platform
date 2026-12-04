@@ -62,7 +62,7 @@ export function buildTree(state: MigrationSessionState): TreeNode[] {
       "Project",
       [
         { label: "Name", description: metadata.projectName },
-        { label: "Analyzed package", description: metadata.projectRoot || "workspace root" },
+        { label: "Analyzed packages", description: metadata.analyzedPackages.map((directory) => directory || "workspace root").join(", ") },
         { label: "Files seen", description: `${metadata.scannedFileCount}${metadata.truncated ? " (incomplete)" : ""}` },
         ...Object.entries(metadata.languages).map(([label, count]) => ({ label, description: `${count} files` })),
         { label: "Dependencies", description: String(metadata.packageManifest.dependencyCount) },

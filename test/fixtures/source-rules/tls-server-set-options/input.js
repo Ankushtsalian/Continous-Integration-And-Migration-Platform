@@ -1,0 +1,1 @@
+server.setOptions(options); // possible

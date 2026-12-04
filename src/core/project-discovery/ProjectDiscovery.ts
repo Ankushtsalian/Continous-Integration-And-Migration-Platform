@@ -9,14 +9,15 @@ import type {
   NativeDependency,
   PackageManifestSummary,
   ProjectMetadata,
+  RuntimeConfigFile,
   RuntimeFlagUsage,
   ToolUsage,
 } from "../../models/projectMetadata";
-import { asRecord, byText } from "../../utils/guards";
+import { asRecord, byText, unique } from "../../utils/guards";
 import type { ProjectDiscoverer, WorkspaceFiles } from "../contracts";
 import { WorkspaceAccessError } from "../workspace/WorkspaceReader";
 import { TOOLS } from "./fileClassifier";
-import { isInScope, joinPath } from "./packageOwnership";
+import { choosePackages, isInScope, joinPath } from "./packageOwnership";
 import { DEFAULT_SCAN_LIMITS, scanWorkspace, type ScanLimits, type ScanResult } from "./workspaceScanner";
 
 const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
@@ -28,75 +29,72 @@ export class ProjectDiscovery implements ProjectDiscoverer {
   public async discover(files: WorkspaceFiles, signal?: AbortSignal): Promise<ProjectMetadata> {
     const scan = await scanWorkspace(files.root, this.limits, signal);
     const warnings = [...scan.warnings];
-    const projectRoot = chooseProjectRoot(scan.packageDirectories, warnings);
-
-    const manifestPath = joinPath(projectRoot, "package.json");
-    const found = scan.packageDirectories.includes(projectRoot);
-    const manifest = found ? await readManifest(files, manifestPath, warnings) : {};
-    signal?.throwIfAborted();
-
-    const sourceFiles = scan.files.sourceFiles.filter((file) => isInScope(file, projectRoot, scan.packageDirectories));
-    const otherPackageSources = scan.files.sourceFiles.length - sourceFiles.length;
-    if (otherPackageSources > 0) {
-      warnings.push(
-        `Only the package at the workspace root was analyzed. ${otherPackageSources} source files belong to packages in subfolders. Open the folder of a package to migrate it.`,
-      );
+    const found = scan.packageDirectories.length > 0;
+    if (!found) {
+      warnings.push("No package.json was found in this workspace.");
     }
+    const analyzedPackages = found ? choosePackages(scan.packageDirectories) : [""];
+    const inScope = (file: string): boolean => isInScope(file, analyzedPackages, scan.packageDirectories);
 
-    const declared = new Map<string, unknown>(
-      DEPENDENCY_SECTIONS.flatMap((section) => Object.entries(asRecord(manifest[section]))),
-    );
+    const packages: PackageInfo[] = [];
+    for (const directory of analyzedPackages) {
+      signal?.throwIfAborted();
+      const manifestPath = joinPath(directory, "package.json");
+      const manifest = found ? await readManifest(files, manifestPath, warnings) : {};
+      packages.push({
+        directory,
+        manifestPath,
+        manifest,
+        declared: new Map(DEPENDENCY_SECTIONS.flatMap((section) => Object.entries(asRecord(manifest[section])))),
+      });
+    }
+    const sourceFiles = scan.files.sourceFiles.filter(inScope);
+
+    // A package at the root, or the only one, names the project.
+    const main = packages.find((item) => item.directory === "") ?? (packages.length === 1 ? packages[0] : undefined);
+    const name = main?.manifest.name;
     const packageManifest: PackageManifestSummary = {
       found,
-      ...(typeof manifest.name === "string" && manifest.name !== "" ? { name: manifest.name } : {}),
-      scripts: Object.keys(asRecord(manifest.scripts)),
-      dependencyCount: declared.size,
+      ...(typeof name === "string" && name !== "" ? { name } : {}),
+      scripts: unique(packages.flatMap(({ manifest }) => Object.keys(asRecord(manifest.scripts)))),
+      dependencyCount: new Set(packages.flatMap(({ declared }) => [...declared.keys()])).size,
     };
 
     const dependencies = await readDependencyInventory(
       files,
-      { projectRoot, lockfiles: scan.files.lockfiles, directDependencies: new Set(declared.keys()) },
+      {
+        packages: packages.map(({ directory, declared }) => ({ directory, dependencies: new Set(declared.keys()) })),
+        lockfiles: scan.files.lockfiles,
+      },
       warnings,
       signal,
     );
 
     return {
       projectName: packageManifest.name ?? (path.basename(files.root) || "Workspace"),
-      projectRoot,
-      otherPackageSources,
+      analyzedPackages,
+      samplePackageSources: scan.files.sourceFiles.length - sourceFiles.length,
       packageDirectories: scan.packageDirectories,
       scannedFileCount: scan.scannedFileCount,
       truncated: scan.truncated,
       languages: scan.languages,
-      files: {
-        ...scan.files,
-        sourceFiles,
-      },
+      files: { ...scan.files, sourceFiles },
       packageManifest,
-      tools: findTools(manifest, manifestPath, declared, scan, projectRoot),
-      runtimeFlags: await findFlags(files, manifest, manifestPath, scan, projectRoot, warnings),
-      nativeDependencies: findNativeDependencies(scan, projectRoot, dependencies),
+      tools: findTools(packages, scan.files.configurationFiles.filter(inScope)),
+      runtimeFlags: await findFlags(files, packages, scan.files.runtimeConfigFiles.filter((file) => inScope(file.path)), warnings),
+      nativeDependencies: findNativeDependencies(scan, analyzedPackages, dependencies),
       dependencies,
       warnings,
     };
   }
 }
 
-function chooseProjectRoot(packageDirectories: readonly string[], warnings: string[]): string {
-  const [first] = packageDirectories;
-  if (first === undefined) {
-    warnings.push("No package.json was found in this workspace.");
-    return "";
-  }
-  if (packageDirectories.includes("") || packageDirectories.length > 1) {
-    if (!packageDirectories.includes("")) {
-      warnings.push(
-        `There is no package.json at the workspace root, but ${packageDirectories.length} were found in subfolders. Open one of those folders to analyze it on its own.`,
-      );
-    }
-    return "";
-  }
-  return first;
+interface PackageInfo {
+  readonly directory: string;
+  readonly manifestPath: string;
+  readonly manifest: Record<string, unknown>;
+  /** Every declared dependency with its range. */
+  readonly declared: ReadonlyMap<string, unknown>;
 }
 
 async function readManifest(
@@ -112,33 +110,28 @@ async function readManifest(
   }
 }
 
-function findTools(
-  manifest: Record<string, unknown>,
-  manifestPath: string,
-  dependencies: ReadonlyMap<string, unknown>,
-  scan: ScanResult,
-  projectRoot: string,
-): ToolUsage[] {
-  const configs = scan.files.configurationFiles.filter((file) =>
-    isInScope(file, projectRoot, scan.packageDirectories),
-  );
+function findTools(packages: readonly PackageInfo[], configs: readonly string[]): ToolUsage[] {
   const tools = TOOLS.flatMap((tool): ToolUsage[] => {
-    const declared = dependencies.get(tool.packageName);
     const evidence = configs.filter((file) => tool.configFile.test(path.posix.basename(file).toLowerCase()));
-    if (tool.manifestKey && manifest[tool.manifestKey] !== undefined) {
-      evidence.push(`${manifestPath} (${tool.manifestKey})`);
+    for (const { manifest, manifestPath, declared } of packages) {
+      if (tool.manifestKey && manifest[tool.manifestKey] !== undefined) {
+        evidence.push(`${manifestPath} (${tool.manifestKey})`);
+      }
+      if (declared.has(tool.packageName)) {
+        evidence.push(`${manifestPath} (dependency)`);
+      }
     }
-    if (declared !== undefined) {
-      evidence.push(`${manifestPath} (dependency)`);
-    }
+    const range = packages.map(({ declared }) => declared.get(tool.packageName)).find((item) => typeof item === "string");
     return evidence.length === 0
       ? []
-      : [{ name: tool.name, ...(typeof declared === "string" ? { declaredRange: declared } : {}), evidence }];
+      : [{ name: tool.name, ...(typeof range === "string" ? { declaredRange: range } : {}), evidence }];
   });
 
-  const testRunnerScripts = scriptEntries(manifest)
-    .filter(([, command]) => /\bnode(?:\.exe)?\s(?:[^&|;]*\s)?--test(?:\s|$)/.test(command))
-    .map(([name]) => `${manifestPath} (scripts.${name})`);
+  const testRunnerScripts = packages.flatMap(({ manifest, manifestPath }) =>
+    scriptEntries(manifest)
+      .filter(([, command]) => /\bnode(?:\.exe)?\s(?:[^&|;]*\s)?--test(?:\s|$)/.test(command))
+      .map(([name]) => `${manifestPath} (scripts.${name})`),
+  );
   if (testRunnerScripts.length > 0) {
     tools.push({ name: "Node.js test runner", evidence: testRunnerScripts });
   }
@@ -147,10 +140,8 @@ function findTools(
 
 async function findFlags(
   files: WorkspaceFiles,
-  manifest: Record<string, unknown>,
-  manifestPath: string,
-  scan: ScanResult,
-  projectRoot: string,
+  packages: readonly PackageInfo[],
+  configs: readonly RuntimeConfigFile[],
   warnings: string[],
 ): Promise<RuntimeFlagUsage[]> {
   const usages = new Map<string, { locations: string[]; files: string[] }>();
@@ -163,11 +154,13 @@ async function findFlags(
     }
   };
 
-  for (const [name, command] of scriptEntries(manifest)) {
-    record(command, manifestPath, `${manifestPath} (scripts.${name})`);
+  for (const { manifest, manifestPath } of packages) {
+    for (const [name, command] of scriptEntries(manifest)) {
+      record(command, manifestPath, `${manifestPath} (scripts.${name})`);
+    }
   }
-  for (const file of scan.files.runtimeConfigFiles) {
-    if (file.kind !== "dockerfile" || !isInScope(file.path, projectRoot, scan.packageDirectories)) {
+  for (const file of configs) {
+    if (file.kind !== "dockerfile") {
       continue;
     }
     try {
@@ -187,13 +180,13 @@ async function findFlags(
 
 function findNativeDependencies(
   scan: ScanResult,
-  projectRoot: string,
+  analyzedPackages: readonly string[],
   dependencies: DependencyInventory,
 ): NativeDependency[] {
-  const gypFile = joinPath(projectRoot, "binding.gyp");
-  const own: NativeDependency[] = scan.gypFiles.includes(gypFile)
-    ? [{ name: "(this project)", certainty: "confirmed", evidence: `${gypFile}: builds a native addon` }]
-    : [];
+  const own = analyzedPackages
+    .map((directory) => joinPath(directory, "binding.gyp"))
+    .filter((file) => scan.gypFiles.includes(file))
+    .map((file): NativeDependency => ({ name: "(this project)", certainty: "confirmed", evidence: `${file}: builds a native addon` }));
   const installed = new Map(
     dependencies.packages.flatMap(({ name, version, native }) =>
       native ? [[`${name}@${version}`, { name, version, ...native }] as const] : [],

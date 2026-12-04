@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import type { MigrationSession } from "../core/migration-orchestrator/MigrationSession";
 import type { MigrationRun } from "../models/execution";
-import { applicableChanges, reviewedChanges } from "../models/migration";
+import { applicableChanges, fixableChanges, reviewedChanges } from "../models/migration";
 import { snapshotUri } from "../providers/preview/SnapshotProvider";
 import { isRecord } from "../utils/guards";
 
@@ -41,9 +41,19 @@ export async function applyApprovedChanges(session: MigrationSession): Promise<v
   if (choice !== "Apply") {
     return;
   }
+  await apply(session, changes.map((change) => change.id));
+}
+
+/** The developer confirmed exactly these changes, and the high-risk ones by name. */
+async function apply(
+  session: MigrationSession,
+  changeIds: readonly string[],
+  confirmedHighRisk: readonly string[] = changeIds,
+): Promise<void> {
   await attempt("The changes were not applied.", async () => {
+    session.decide(changeIds, "approved", confirmedHighRisk);
     const run = await vscode.window.withProgress({ location: VIEW, title: "Applying changes" }, () =>
-      session.applyApproved(changes.map((change) => change.id)),
+      session.applyApproved(changeIds),
     );
     if (run.status === "applied") {
       const next = await vscode.window.showInformationMessage(
@@ -65,6 +75,56 @@ export async function applyApprovedChanges(session: MigrationSession): Promise<v
         : `Applying the changes stopped, and some files could not be put back. ${reason} Use "Recover Interrupted Migration".`,
     );
   });
+}
+
+/**
+ * Approves and applies in one step, for every risk. `input` can name the changes.
+ * Without it, all changes are meant. Rejected changes are left alone.
+ */
+export async function autoFix(session: MigrationSession, input: unknown): Promise<void> {
+  const { state } = session;
+  if (!state) {
+    return;
+  }
+  const ids = isRecord(input) && Array.isArray(input.changeIds) ? (input.changeIds as readonly unknown[]) : undefined;
+  const wanted = reviewedChanges(state).filter(({ change }) => ids?.includes(change.id) ?? true);
+  const changes = fixableChanges(wanted).map(({ change }) => change);
+  if (changes.length === 0) {
+    void vscode.window.showInformationMessage(
+      "There is nothing to fix automatically now. The change is gone, was rejected, or belongs to a later stage.",
+    );
+    return;
+  }
+  const files = [...new Set(changes.map((change) => change.file))];
+  if (!(await areSaved(state.workspaceRoot, files))) {
+    return;
+  }
+  const highRisk = changes.filter((change) => change.risk === "high");
+  const waiting = wanted.filter((item) => item.decision !== "rejected").length - changes.length;
+  const choice = await vscode.window.showWarningMessage(
+    `Fix ${changes.length} ${changes.length === 1 ? "place" : "places"} in ${files.length} ${files.length === 1 ? "file" : "files"} now?`,
+    {
+      modal: true,
+      detail: [
+        files.slice(0, 15).join("\n") + (files.length > 15 ? `\nand ${files.length - 15} more` : ""),
+        highRisk.length > 0
+          ? `High risk, check these afterwards:\n${highRisk.slice(0, 15).map((change) => `${change.title}, ${change.file}:${change.line}`).join("\n")}${highRisk.length > 15 ? `\nand ${highRisk.length - 15} more` : ""}`
+          : "",
+        waiting > 0 ? `${waiting} changes belong to a later stage and stay as they are.` : "",
+        "CIMP saves the original files outside the project first, so you can roll back.",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    },
+    "Fix Now",
+  );
+  if (choice === "Fix Now") {
+    await apply(
+      session,
+      changes.map((change) => change.id),
+      highRisk.map((change) => change.id),
+    );
+  }
 }
 
 /** Rolls back a whole migration, or one file of it. */

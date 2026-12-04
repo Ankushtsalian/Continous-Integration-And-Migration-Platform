@@ -1,10 +1,11 @@
 import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
 import { isWebLink } from "../../core/reporting/markdown";
+import { PACKAGE_TASK_COMMANDS, taskFor, type PackageTask } from "../../core/reporting/packageTasks";
 import { releaseImpact, uniqueFindings } from "../../core/reporting/releaseImpact";
 import { STATUS_TEXT } from "../../core/reporting/validationReport";
 import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
 import type { MigrationRun, ValidationResult, ValidationStatus } from "../../models/execution";
-import { applicableChanges, reviewedChanges, type MigrationSessionState } from "../../models/migration";
+import { applicableChanges, fixableChanges, reviewedChanges, type MigrationSessionState } from "../../models/migration";
 import { PLAN_AREAS, type Finding, type FindingStatus, type MigrationPlan } from "../../models/migrationPlan";
 import type { RuleSeverity } from "../../models/migrationRule";
 import type { ReviewedChange } from "../../models/sourceAnalysis";
@@ -62,7 +63,7 @@ export function renderDashboard(input: DashboardInput): DashboardSections {
     progress: state ? renderProgress(state) : empty,
     overview: state ? renderOverview(state, plan) : empty,
     impact: plan ? renderImpact(plan, filter) : empty,
-    findings: plan ? renderFindings(plan, filter) : empty,
+    findings: state && plan ? renderFindings(state, plan, filter) : empty,
     changes: state ? renderChanges(state) : empty,
     plan: state ? renderPlan(state, plan) : empty,
     evidence: state ? renderEvidence(state) : empty,
@@ -163,8 +164,8 @@ function renderHeader({ state, targets }: DashboardInput): Markup {
       html`<p class="notice" role="alert">A migration was interrupted while files were changed. ${button("Recover", "recover", undefined, { primary: true })}</p>`
     }
     ${
-      metadata.otherPackageSources > 0 &&
-      html`<p class="notice">Only the package at the workspace root is analyzed. ${plural(metadata.otherPackageSources, "source file")} in other packages are not. Open the folder of a package to migrate it.</p>`
+      metadata.analyzedPackages.length > 1 &&
+      html`<p class="muted">${metadata.analyzedPackages.length} packages are analyzed together: ${metadata.analyzedPackages.map((directory) => directory || "workspace root").join(", ")}.</p>`
     }
     ${(target?.notices ?? []).map((notice) => html`<p class="notice">${notice}</p>`)}
     ${planning.status === "unavailable" && html`<p class="notice">${planning.reason}</p>`}`;
@@ -265,19 +266,114 @@ function renderImpact(plan: MigrationPlan, filter: DashboardFilter): Markup {
     </figure>`;
 }
 
-function renderFindings(plan: MigrationPlan, filter: DashboardFilter): Markup {
+function renderFindings(state: MigrationSessionState, plan: MigrationPlan, filter: DashboardFilter): Markup {
+  const changes = reviewedChanges(state);
+  const changesOf = ({ usages = [] }: Finding): readonly ReviewedChange[] => {
+    const ids = new Set(usages.map((usage) => usage.changeId));
+    return changes.filter(({ change }) => ids.has(change.id));
+  };
   const severities: readonly RuleSeverity[] = SEVERITY_FILTERS[filter.severity].severities;
   const order = (status: FindingStatus): number => STATUSES.findIndex((item) => item.status === status);
   const findings = uniqueFindings(plan)
     .filter(({ rule, status }) => severities.includes(rule.severity) && !(filter.openOnly && status === "not-found"))
-    .sort((left, right) => order(left.status) - order(right.status));
+    .map((finding) => ({ finding, proposed: changesOf(finding) }))
+    .sort(
+      (left, right) =>
+        order(left.finding.status) - order(right.finding.status) ||
+        Number(right.proposed.length > 0) - Number(left.proposed.length > 0),
+    );
+  const checked = findings.filter(({ finding }) => finding.status !== "not-checked");
+  const unchecked = findings.filter(({ finding }) => finding.status === "not-checked");
+  const list = (items: typeof findings): Markup =>
+    html`<ul class="findings">${items
+      .slice(0, MAX_FINDINGS)
+      .map(({ finding, proposed }) => renderFinding(finding, proposed, taskFor(finding, state.metadata)))}</ul>
+      ${items.length > MAX_FINDINGS && html`<p>${items.length - MAX_FINDINGS} more are in the migration plan.</p>`}`;
   return html`<h2>${filter.severity === "breaking" ? "Breaking changes" : "Changes"} (${findings.length})</h2>
     ${findings.length === 0 && html`<p>No change matches the filter.</p>`}
-    <ul class="findings">${findings.slice(0, MAX_FINDINGS).map(renderFinding)}</ul>
-    ${findings.length > MAX_FINDINGS && html`<p>${findings.length - MAX_FINDINGS} more are in the migration plan.</p>`}`;
+    ${
+      changes.length > 0
+        ? html`<p>${plural(changes.length, "automatic change")} ready: ${state.codeChanges.length} in code and ${state.configurationChanges.length} in version files.</p>`
+        : html`<p>${
+            state.runs.some((run) => run.status === "applied")
+              ? "All automatic changes are applied."
+              : "CIMP found no code or version file that it can change automatically."
+          }</p>`
+    }
+    ${changes.length > 0 && renderReviewButtons(state)}
+    ${list(checked)}
+    ${
+      unchecked.length > 0 &&
+      html`<details class="unchecked" data-key="not-checked"><summary><span class="title">Not checked by CIMP (${unchecked.length})</span>
+        <span class="muted">CIMP has no check for these, so it cannot say whether they affect you</span></summary>${list(unchecked)}</details>`
+    }`;
 }
 
-function renderFinding({ rule, status, evidence, explanation }: Finding): Markup {
+/** For all changes, including those of version files, which belong to no entry of the list. */
+function renderReviewButtons(state: MigrationSessionState): Markup {
+  const changes = reviewedChanges(state);
+  const fixable = fixableChanges(changes).length;
+  const open = changes.filter(({ change, decision }) => decision === "pending" && change.risk !== "high").length;
+  const applicable = applicableChanges(state).length;
+  return html`<p class="buttons">${
+    fixable > 0 && button(`Auto-fix all (${fixable})`, "autoFix", undefined, { primary: true, title: "Auto-fix all changes of every risk" })
+  }${open > 0 && button(`Only approve low and medium risk (${open})`, "approveAll")}${
+    changes.some((item) => item.decision === "approved") && button("Preview approved changes", "previewApproved")
+  }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}`, "apply")}</p>`;
+}
+
+function renderFixButton(title: string, proposed: readonly ReviewedChange[]): Markup | false {
+  const fixable = fixableChanges(proposed);
+  return (
+    fixable.length > 0 &&
+    button(
+      fixable.length > 1 ? `Auto-fix (${fixable.length})` : "Auto-fix",
+      "autoFix",
+      { changeIds: fixable.map(({ change }) => change.id) },
+      { primary: true, title: `Auto-fix: ${title}` },
+    )
+  );
+}
+
+function renderDecisionButtons(item: ReviewedChange): Markup {
+  const { change, decision } = item;
+  const argument = { changeIds: [change.id] };
+  const where = `${change.title}, ${change.file} line ${change.line}`;
+  return html`${renderFixButton(where, [item])}${button("Preview", "preview", argument, { title: `Preview: ${where}` })}${
+    decision !== "approved" && button("Approve", "approve", argument, { title: `Approve: ${where}` })
+  }${decision !== "rejected" && button("Reject", "reject", argument, { title: `Reject: ${where}` })}${
+    decision !== "pending" && button("Reset", "reset", argument, { title: `Reset: ${where}` })
+  }`;
+}
+
+/** What can be done about an entry of the list without opening it. */
+function renderFindingActions(
+  { rule, status, evidence }: Finding,
+  proposed: readonly ReviewedChange[],
+  task: PackageTask | undefined,
+): Markup {
+  const title = plain(rule.title);
+  if (task) {
+    const command = PACKAGE_TASK_COMMANDS[task];
+    return html`<span class="muted">npm</span>${button(`Run ${command}`, "packageTask", task, { primary: true, title: `Prepare ${command} in a terminal: ${title}` })}`;
+  }
+  if (proposed.length === 0) {
+    const place = evidence.find((item) => item.file !== undefined);
+    return html`${status !== "not-found" && html`<span class="muted">By hand</span>`}${
+      place && button("Open file", "openFile", { path: place.file, line: place.line }, { title: `Open ${place.file}: ${title}` })
+    }`;
+  }
+  const argument = { changeIds: proposed.map(({ change }) => change.id) };
+  if (proposed.every((item) => item.decision === "rejected")) {
+    return html`<span class="muted">Rejected</span>${button("Reset", "reset", argument, { title: `Reset: ${title}` })}`;
+  }
+  const risk = (["high", "medium", "low"] as const).find((level) => proposed.some(({ change }) => change.risk === level));
+  const stage = Math.min(...proposed.map((item) => item.waitsForStage ?? 1));
+  return html`<span class="muted">${risk} risk${stage > 1 && `, at stage ${stage}`}</span>${renderFixButton(title, proposed)}`;
+}
+
+function renderFinding(finding: Finding, proposed: readonly ReviewedChange[], task: PackageTask | undefined): Markup {
+  const { rule, status, evidence, explanation } = finding;
   const look = STATUSES.find((item) => item.status === status);
   const references = rule.references.map((reference) =>
     isWebLink(reference) ? html`<a href="${reference}">${reference}</a>` : html`${reference}`,
@@ -295,11 +391,21 @@ function renderFinding({ rule, status, evidence, explanation }: Finding): Markup
             ${evidence.length > MAX_EVIDENCE && html`<p>${evidence.length - MAX_EVIDENCE} more are in the migration plan.</p>`}`
           : html`<p>${explanation}.</p>`
       }
+      ${
+        proposed.length > 0 &&
+        html`<p><strong>Automatic changes:</strong></p><ul>${proposed
+          .slice(0, MAX_EVIDENCE)
+          .map(
+            (item) =>
+              html`<li>${item.change.title}, ${item.change.file}:${item.change.line}, ${item.change.risk} risk, ${item.decision} <span class="inline">${renderDecisionButtons(item)}</span></li>`,
+          )}</ul>
+        ${proposed.length > MAX_EVIDENCE && html`<p>${proposed.length - MAX_EVIDENCE} more are under Proposed changes.</p>`}`
+      }
       <p><strong>Check afterwards:</strong> ${rule.validation.join(" ")}</p>
       <p class="muted">Risk ${rule.risk}, confidence ${rule.confidence}, rule ${rule.id} (${rule.packId}). ${references.map(
         (reference, index) => html`${index > 0 && ", "}${reference}`,
       )}</p>
-    </div></details></li>`;
+    </div></details><div class="actions">${renderFindingActions(finding, proposed, task)}</div></li>`;
 }
 
 function renderFindingEvidence({ detail, file, line }: Finding["evidence"][number]): Markup {
@@ -316,17 +422,13 @@ function renderChanges(state: MigrationSessionState): Markup {
     return html``;
   }
   const changes = reviewedChanges(state);
-  const applicable = applicableChanges(state).length;
   const files = unique(changes.map((item) => item.change.file));
-  const approved = changes.filter((item) => item.decision === "approved").length;
   return html`<h2>Proposed changes (${changes.length})</h2>
     ${
       changes.length === 0
         ? html`<p>CIMP has no automatic change for this plan. The changes above say what to do by hand.</p>`
-        : html`<p class="buttons">${button("Approve all of low and medium risk", "approveAll")}${
-            approved > 0 && button("Preview approved changes", "previewApproved")
-          }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}`, "apply", undefined, { primary: true })}</p>
-          <p class="muted">Approving does not change files. Applying asks for confirmation and saves the original files first.</p>`
+        : html`${renderReviewButtons(state)}
+          <p class="muted">Auto-fix approves and changes the files in one step, for every risk. It asks once and saves the original files first.</p>`
     }
     ${files.slice(0, MAX_FILES).map((file) => renderFile(file, changes.filter((item) => item.change.file === file)))}
     ${files.length > MAX_FILES && html`<p>${files.length - MAX_FILES} more files are in the CIMP sidebar.</p>`}`;
@@ -337,9 +439,8 @@ function renderFile(file: string, changes: readonly ReviewedChange[]): Markup {
   return html`<details class="file" data-key="file-${file}"><summary><span class="title">${file}</span>
       <span class="muted">${plural(changes.length, "change")}: ${count("approved")} approved, ${count("rejected")} rejected, ${count("pending")} open</span></summary>
     <table><thead><tr><th>Line</th><th>Change</th><th>Risk</th><th>Decision</th><th></th></tr></thead><tbody>${changes.map(
-      ({ change, decision, worksOnSource, waitsForStage }) => {
-        const argument = { changeIds: [change.id] };
-        const where = `${change.title}, line ${change.line}`;
+      (item) => {
+        const { change, decision, worksOnSource, waitsForStage } = item;
         return html`<tr><td class="number">${change.line}</td><td>${change.title}<br><span class="muted">${
           waitsForStage === undefined
             ? worksOnSource
@@ -347,11 +448,7 @@ function renderFile(file: string, changes: readonly ReviewedChange[]): Markup {
               : "Needs the new version"
             : `Can be applied at stage ${waitsForStage}`
         }${change.note !== undefined && `. ${plain(change.note)}`}</span></td><td>${change.risk}</td><td>${decision}</td>
-        <td class="buttons">${button("Preview", "preview", argument, { title: `Preview: ${where}` })}${
-          decision !== "approved" && button("Approve", "approve", argument, { title: `Approve: ${where}` })
-        }${decision !== "rejected" && button("Reject", "reject", argument, { title: `Reject: ${where}` })}${
-          decision !== "pending" && button("Reset", "reset", argument, { title: `Reset: ${where}` })
-        }</td></tr>`;
+        <td class="buttons">${renderDecisionButtons(item)}</td></tr>`;
       },
     )}</tbody></table></details>`;
 }

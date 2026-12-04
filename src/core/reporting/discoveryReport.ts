@@ -50,7 +50,7 @@ export function renderDiscoveryReport(state: MigrationSessionState): string {
     "",
     "## Project",
     "",
-    `- **Analyzed package:** ${escapeMarkdown(metadata.projectRoot || "workspace root")}`,
+    `- **Analyzed packages:** ${inline(metadata.analyzedPackages.map((directory) => directory || "workspace root"))}`,
     `- **Files seen:** ${metadata.scannedFileCount}${metadata.truncated ? " (incomplete)" : ""}`,
     `- **Languages:** ${Object.entries(metadata.languages).map(([name, count]) => `${name} (${count})`).join(", ") || "no JavaScript or TypeScript files"}`,
     `- **Source files analyzed:** ${sourceCode.analyzedFiles}`,

@@ -35,13 +35,14 @@ export class EvidenceBasedVersionDetector implements SourceVersionDetector {
   ): Promise<SourceVersionDetection> {
     const evidence: VersionEvidence[] = [];
     const warnings: string[] = [];
+    const deciding = metadata.analyzedPackages.length === 1 ? metadata.analyzedPackages : [""];
 
     for (const file of metadata.files.runtimeConfigFiles) {
       signal?.throwIfAborted();
       try {
         const text = await files.readText(file.path);
         const { declarations, notes } = parseRuntimeConfig(file.kind, text);
-        const inScope = isInScope(file.path, metadata.projectRoot, metadata.packageDirectories);
+        const inScope = isInScope(file.path, deciding, metadata.packageDirectories);
         const items = declarations.map((declaration, index) =>
           this.toEvidence(declaration, `${file.path}#${index}`, file.path, inScope),
         );
@@ -78,7 +79,15 @@ export class EvidenceBasedVersionDetector implements SourceVersionDetector {
         inScope: true,
       });
     }
-    return { ...resolveEvidence(evidence, localRuntimes), evidence, warnings };
+    const rootDecides = evidence.some((item) => item.inScope && item.role === "declaration");
+    const weighed = rootDecides
+      ? evidence
+      : evidence.map((item) =>
+          item.file !== undefined && isInScope(item.file, metadata.analyzedPackages, metadata.packageDirectories)
+            ? { ...item, inScope: true }
+            : item,
+        );
+    return { ...resolveEvidence(weighed, localRuntimes), evidence: weighed, warnings };
   }
 
   private toEvidence(

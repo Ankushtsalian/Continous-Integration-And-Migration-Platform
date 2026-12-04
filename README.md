@@ -2,7 +2,7 @@
 
 CIMP (Continuous Intelligence & Modernization Platform) is a VS Code extension that helps you move a Node.js application from its current Node.js version to any version you choose. It works entirely offline.
 
-**Version 0.6.0 covers all five planned phases.** It detects your Node.js version, lets you select a target, creates a migration plan, proposes code and configuration changes, applies the ones you approve, validates the result with your own tools, and can roll everything back. A dashboard shows the whole migration on one page.
+**Version 0.7.0 covers all five planned phases.** It detects your Node.js version, lets you select a target, creates a migration plan, proposes code and configuration changes, applies the ones you approve, validates the result with your own tools, and can roll everything back. A dashboard shows the whole migration on one page.
 
 New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 
@@ -17,7 +17,7 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
   - Version declarations that must change, with proposed values.
   - Installed packages whose own `engines` range excludes the target.
   - What CIMP does not know, stated in every plan.
-- **Finds affected code** with a JavaScript and TypeScript parser, not text search. 122 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
+- **Finds affected code** with a JavaScript and TypeScript parser, not text search. 136 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
 - **Proposes code changes** for 34 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
 - **Proposes configuration changes** for version files, `package.json`, Dockerfiles, Compose, CI and deployment files. It replaces only the version number, and only where that changes exactly the intended declaration.
 - **Applies approved changes safely.** It asks for confirmation, saves the original files outside the project, and changes all files or none.
@@ -44,6 +44,8 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 | CIMP: Compare Direct and Sequential Plans | See both strategies side by side |
 | CIMP: Approve All Low and Medium Risk Changes | Approve what is still undecided; high-risk changes need individual approval |
 | CIMP: Preview Approved Changes | See all approved changes as diffs |
+| CIMP: Prepare npm Install in a Terminal | Type `npm install` into a terminal for each package with an old lockfile. You start it |
+| CIMP: Auto-Fix All Changes | Approve and apply every automatic change of every risk in one step, after one confirmation |
 | CIMP: Apply Approved Changes | Write the approved changes to your files, after confirmation |
 | CIMP: Validate Project | Choose and run checks |
 | CIMP: Show Validation Report | Open the results |
@@ -81,11 +83,12 @@ To preview, approve, reject or reset a single change, use the **Code changes** a
 ## Safety
 
 - CIMP makes no network requests and sends no telemetry.
-- It changes files only when you run **Apply Approved Changes** or a rollback, and confirm. It changes only existing files in the open folder, and refuses if a file differs from what you reviewed.
+- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. It changes only existing files in the open folder, and refuses if a file differs from what you reviewed.
 - Original files and the history are kept in VS Code's storage folder for CIMP on your computer, outside the project. They are copies of your source code. They stay there until you delete the migration from the history.
 - It never opens files that may hold secrets, such as `.env`, `.npmrc` and private keys. This includes source files named like `secrets.js` or `credentials.ts`, and everything in folders named `secrets` or `credentials`. It lists them by name only.
-- It opens the JavaScript and TypeScript files of the analyzed package, except type declarations, minified files, build output and `node_modules`. Code is parsed, never run. Reports and logs name files, lines and APIs, but never quote your code.
-- Apart from source files, it opens only the configuration files listed above, the analyzed `package.json`, and its npm or pnpm lockfile. Without a readable lockfile, it opens the `package.json` of each direct dependency in `node_modules`.
+- It opens the JavaScript and TypeScript files of the analyzed packages, except type declarations, minified files, build output and `node_modules`. Code is parsed, never run. Reports and logs name files, lines and APIs, but never quote your code.
+- Apart from source files, it opens only the configuration files listed above, each analyzed `package.json`, and the npm or pnpm lockfiles. For an npm 6 lockfile, or without a readable one, it also opens the `package.json` and `binding.gyp` of installed packages in `node_modules`.
+- It never installs packages. The **Run npm install** and **Run npm rebuild** buttons only type the command into a terminal. If you press Enter, npm itself uses the network.
 - During an analysis it runs one program: `node --version`, using the Node.js on your `PATH`. It will not run one that is inside the workspace, on a network share, or a version-manager shim.
 - A validation runs the project tools and scripts that you select, and nothing else. CIMP sets npm, Yarn and Corepack to offline so that they do not download packages. **Your own scripts can still use the network and write files**, exactly as if you ran them in a terminal.
 - Tool output appears only in the **CIMP Validation** output. Reports and logs hold counts, exit codes, error codes, and the files and lines they belong to.
@@ -108,9 +111,9 @@ To preview, approve, reject or reset a single change, use the **Code changes** a
 - Plans cover upgrades only, not downgrades.
 - Knowledge of behavior changes is a reviewed selection for Node.js 10 to 26, not every changelog entry. Deprecations cover Node.js 4 to 26, and removed flags 13 to 26.
 - Runtime flags are found in `package.json` scripts and Dockerfiles, not in shell scripts or server settings.
-- Yarn lockfiles do not record supported Node.js versions, so only direct dependencies installed in `node_modules` are checked. The same applies to npm lockfile version 1.
+- Yarn lockfiles do not record supported Node.js versions, so only direct dependencies installed in `node_modules` are checked. An npm 6 lockfile is complete only if its packages are installed.
 - A package whose `engines` range allows the target is not proven to work on it.
-- Each analysis covers one package. In a monorepo, CIMP says how many source files it left out. Open a package folder to analyze it on its own.
+- All packages of the open folder are analyzed together, with one source version. Packages in folders for tests, fixtures, examples and templates are left out.
 - Release data is a snapshot from 2026-12-04. Newer versions are accepted but marked as unconfirmed.
 - Selections and decisions are kept until the VS Code window is closed or reloaded.
 
@@ -122,7 +125,7 @@ You need Node.js 22 or later and VS Code 1.90 or later.
 npm install           # once; the only step that uses the network
 npm test              # build, then unit, fixture and offline tests
 npm run test:vscode   # smoke test in your installed VS Code
-npm run package       # creates cimp-0.6.0.vsix
+npm run package       # creates cimp-0.7.0.vsix
 ```
 
 Press `F5` to open an Extension Development Host with CIMP loaded.

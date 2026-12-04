@@ -48,9 +48,9 @@ const DETECTORS: DetectorTable = {
       .filter((item) => semver.satisfies(item.version, detection.versions))
       .map((item) => ({
         detail: `${item.name} ${item.version}`,
-        ...(dependencies.file === undefined ? {} : { file: dependencies.file }),
+        ...fileOf(dependencies),
       }));
-    if (evidence.length === 0 && !dependencies.complete) {
+    if (evidence.length === 0 && !dependencies.versionsComplete) {
       return { status: "review", evidence, explanation: `Check the installed version of ${detection.package}` };
     }
     return found(evidence, `installed versions of ${detection.package} were checked`);
@@ -59,7 +59,7 @@ const DETECTORS: DetectorTable = {
   "native-addon": (_detection, { nativeDependencies, dependencies }) => {
     const evidence = nativeDependencies.map((item) => ({
       detail: `${item.name}${item.version === undefined ? "" : ` ${item.version}`} (${item.certainty})`,
-      ...(dependencies.file === undefined ? {} : { file: dependencies.file }),
+      ...fileOf(dependencies),
     }));
     if (nativeDependencies.some((item) => item.certainty !== "possible")) {
       return { status: "affected", evidence, explanation: "Native addons were found" };
@@ -68,6 +68,12 @@ const DETECTORS: DetectorTable = {
       ? { status: "review", evidence, explanation: "Check whether any dependency contains a native addon" }
       : found([], "the lockfile was checked for native addons");
   },
+
+  "old-npm-lockfile": (_detection, { dependencies }) =>
+    found(
+      dependencies.oldNpmLockfiles.map((file) => ({ detail: `${file} was written by npm 6 or older`, file })),
+      "npm lockfiles were checked for the old format",
+    ),
 
   tool: ({ name }, project) => {
     const evidence = (project.tools.find((tool) => tool.name === name)?.evidence ?? []).map((detail) => ({ detail }));
@@ -93,7 +99,7 @@ const DETECTORS: DetectorTable = {
       };
     }
     const sawEverything =
-      !project.truncated && project.otherPackageSources === 0 && source?.analysis.skippedFiles.length === 0;
+      !project.truncated && source?.analysis.skippedFiles.length === 0;
     if (sawEverything && source?.rules.some((rule) => rule.complete)) {
       return {
         status: "not-found",
@@ -106,6 +112,12 @@ const DETECTORS: DetectorTable = {
 
   manual: ({ target }) => ({ status: "review", evidence: [], explanation: `Check: ${target}` }),
 };
+
+/** With several lockfiles, it is not known which one a package comes from. */
+function fileOf({ files }: ProjectMetadata["dependencies"]): { file?: string } {
+  const [file] = files;
+  return file === undefined || files.length > 1 ? {} : { file };
+}
 
 export function detectInProject(
   detection: RuleDetection,

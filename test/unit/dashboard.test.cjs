@@ -127,3 +127,51 @@ test("every button has a command, and the page loads only its two files", async 
   const { version } = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "package.json"), "utf8"));
   assert.match(version, /^\d+\.\d+\.\d+$/);
 });
+
+test("changes are fixed where they are described, and the rest is marked as work by hand", async (context) => {
+  const root = await temporaryWorkspace(context, {
+    "package.json": '{"name":"x"}',
+    ".nvmrc": "14.21.3",
+    "a.js": "const util = require('util');\nutil.isString(a);\nutil.isString(b);\n",
+  });
+  const { session } = await createSession();
+  await session.analyze(root);
+  session.setTarget("24");
+  const entry = () => render(session).findings.split('<li><details data-key="finding-').find((text) => text.startsWith("DEP0056-removed"));
+  const action = (name) => buttons({ entry: entry().slice(entry().indexOf('class="actions"')) }).find((item) => item.action === name);
+  const ids = session.state.codeChanges.map(({ change }) => change.id);
+  assert.equal(ids.length, 2);
+  assert.match(entry(), /low risk/);
+  assert.deepEqual(action("autoFix").argument.changeIds, ids);
+  assert.ok(buttons({ list: render(session).findings }).some((item) => item.action === "autoFix" && item.argument === null), "one button for all");
+  assert.ok(!buttons({ list: render(session).findings }).some((item) => item.action === "apply"));
+
+  session.decide([ids[0]], "rejected");
+  assert.deepEqual(action("autoFix").argument.changeIds, [ids[1]], "a rejected change is not fixed with the rest");
+  session.decide([ids[1]], "approved");
+  assert.ok(buttons({ list: render(session).findings }).some((item) => item.action === "apply"));
+  session.decide(ids, "rejected");
+  assert.equal(action("autoFix"), undefined);
+  assert.deepEqual(action("reset").argument.changeIds, ids);
+  assert.match(render(session).findings, /By hand/);
+});
+
+test("npm work has a button, and entries without a check are kept apart", async (context) => {
+  const root = await temporaryWorkspace(context, {
+    ".nvmrc": "14.21.3",
+    "backend/package.json": '{"dependencies":{"addon":"1"}}',
+    "backend/package-lock.json": '{"lockfileVersion":1,"dependencies":{"addon":{"version":"1.0.0"}}}',
+    "backend/node_modules/addon/package.json": '{"version":"1.0.0","dependencies":{"node-addon-api":"1"}}',
+    "frontend/package.json": "{}",
+  });
+  const { session } = await createSession();
+  await session.analyze(root);
+  session.setTarget("24");
+  const { findings } = render(session);
+  const tasks = buttons({ findings }).filter(({ action }) => action === "packageTask").map(({ argument }) => argument);
+  assert.deepEqual([...new Set(tasks)].sort(), ["install", "rebuild"]);
+  const [checked, unchecked] = findings.split('data-key="not-checked"');
+  assert.doesNotMatch(checked, /badge not-checked/);
+  assert.match(unchecked, /Not checked by CIMP \(\d+\)/);
+  assert.equal(buttons({ unchecked }).filter(({ action }) => action === "packageTask").length, 0);
+});

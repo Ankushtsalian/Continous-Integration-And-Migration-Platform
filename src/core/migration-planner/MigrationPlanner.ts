@@ -1,4 +1,5 @@
 import semver from "semver";
+import { isInScope } from "../project-discovery/packageOwnership";
 import { planConfigurationChanges } from "../../configuration/configurationChanges";
 import { assessDependencies } from "../../dependency/compatibility/assessDependencies";
 import {
@@ -120,11 +121,12 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
       ...(request.metadata.truncated
         ? ["The workspace scan was incomplete, so some source files were not analyzed. The discovery report says why."]
         : []),
-      ...(request.metadata.otherPackageSources > 0
+      ...(request.metadata.samplePackageSources > 0
         ? [
-            `This plan is only about the package at the workspace root. ${request.metadata.otherPackageSources} source files in other packages were not analyzed.`,
+            `${request.metadata.samplePackageSources} source files belong to packages in test, fixture, example or template folders. They were not analyzed and will not be changed.`,
           ]
         : []),
+      ...olderPackages(request, first.version),
       ...(skippedFiles.length > 0
         ? [`Source files that could not be analyzed: ${skippedFiles.length}. The discovery report lists them.`]
         : []),
@@ -191,7 +193,14 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
       ),
       findings,
       configurationChanges: scope.includes("configuration")
-        ? planConfigurationChanges(evidence, to.version, to.release)
+        ? planConfigurationChanges(
+            evidence.filter(
+              (item) =>
+                item.file === undefined || isInScope(item.file, metadata.analyzedPackages, metadata.packageDirectories),
+            ),
+            to.version,
+            to.release,
+          )
         : [],
       ...(scope.includes("dependencies")
         ? { dependencies: assessDependencies(metadata.dependencies, from.release, to.release) }
@@ -306,6 +315,7 @@ export function areaOf(rule: MigrationRule): PlanArea {
       return "configuration";
     case "dependency":
     case "native-addon":
+    case "old-npm-lockfile":
       return "dependencies";
     default:
       return rule.category === "toolchain" ? "dependencies" : "runtime";
@@ -333,6 +343,25 @@ function componentChanges(
   )
     .filter(([, previous, next]) => previous !== next)
     .map(([name, previous, next]) => ({ name, from: previous, to: next }));
+}
+
+/** The plan starts at one version. A package that declares an older one can be affected by more. */
+function olderPackages({ evidence, metadata }: PlanRequest, source: NodeVersion): string[] {
+  const files = evidence.flatMap(({ file, role, spec, inScope }) =>
+    file !== undefined &&
+    !inScope &&
+    role === "declaration" &&
+    (spec.kind === "version" || spec.kind === "range") &&
+    isInScope(file, metadata.analyzedPackages, metadata.packageDirectories) &&
+    semver.gtr(`${source.major}.0.0`, spec.range)
+      ? [file]
+      : [],
+  );
+  return files.length === 0
+    ? []
+    : [
+        `These files declare a version older than ${source.text}, and changes before ${source.text} are not in this plan: ${unique(files).join(", ")}. Set the source version to the oldest one to include them.`,
+      ];
 }
 
 function summarize(stages: readonly MigrationStage[]): PlanSummary {

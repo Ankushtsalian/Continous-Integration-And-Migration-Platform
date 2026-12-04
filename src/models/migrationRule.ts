@@ -18,6 +18,8 @@ export type RuleDetection =
   | { readonly kind: "runtime-flag"; readonly flags: readonly string[] }
   | { readonly kind: "dependency"; readonly package: string; readonly versions: string }
   | { readonly kind: "native-addon" }
+  /** An npm lockfile that npm 5 or 6 wrote. */
+  | { readonly kind: "old-npm-lockfile" }
   | { readonly kind: "tool"; readonly name: string }
   | { readonly kind: "project-file"; readonly names: readonly string[] }
   /** Needs source-code analysis, which arrives with the codemod engine. */

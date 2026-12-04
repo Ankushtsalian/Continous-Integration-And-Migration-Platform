@@ -115,7 +115,8 @@ function parseDetection(value: unknown, owner: string): RuleDetection {
       return { kind: "dependency", package: text(detection, "package", where), versions };
     }
     case "native-addon":
-      return { kind: "native-addon" };
+    case "old-npm-lockfile":
+      return { kind: detection.kind };
     case "tool":
       return { kind: "tool", name: text(detection, "name", where) };
     case "project-file":

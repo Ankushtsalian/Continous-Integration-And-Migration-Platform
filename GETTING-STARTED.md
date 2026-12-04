@@ -2,7 +2,7 @@
 
 CIMP moves a Node.js project from its current Node.js version to the version you choose. It finds what breaks, proposes changes, and can undo them.
 
-**Your files change only when you select Apply or Roll back and confirm.** Everything before that is safe to try.
+**Your files change only when you select Auto-fix, Apply or Roll back and confirm.** Everything before that is safe to try.
 
 - [Part 1: Install](#part-1-install)
 - [Part 2: Practice on a small project](#part-2-practice-on-a-small-project) (about 10 minutes)
@@ -13,11 +13,11 @@ CIMP moves a Node.js project from its current Node.js version to the version you
 
 ## Part 1: Install
 
-You need VS Code 1.90 or later and the file `cimp-0.6.0.vsix`.
+You need VS Code 1.90 or later and the file `cimp-0.7.0.vsix`.
 
 1. In VS Code, open the **Extensions** view (`Ctrl+Shift+X`).
 2. Select the **...** menu at the top of that view, then **Install from VSIX...**.
-3. Choose `cimp-0.6.0.vsix`.
+3. Choose `cimp-0.7.0.vsix`.
 4. If VS Code asks you to reload, do it.
 
 You now see a **CIMP** icon in the bar on the far left.
@@ -60,14 +60,13 @@ The CIMP source folder contains a small Node.js 14 project that does not work on
 1. Scroll up to **Proposed changes (6)** and open `src/invoice.js`.
 2. Select **Preview** on a line. Your code is on the left, the proposal is on the right.
 3. Go back to the **CIMP Dashboard** tab.
-4. Select **Approve all of low and medium risk**, then **Approve All**.
 
 No file has changed yet.
 
 ### Step 6: Apply them
 
-1. Select **Apply 6 approved changes**.
-2. Read the list of files and select **Apply**.
+1. Select **Auto-fix all (6)**.
+2. Read the list of files and select **Fix Now**.
 
 **You see:** a message that CIMP changed 4 files.
 
@@ -96,7 +95,7 @@ No file has changed yet.
 
 1. Commit your work if you use Git. CIMP has its own undo, but a commit also covers the changes you make by hand.
 2. Install the target Node.js version yourself. CIMP never installs anything. Without it you can still plan and apply, but not test.
-3. Open the project folder in VS Code. In a monorepo, open the folder of one package, because CIMP analyzes one package at a time.
+3. Open the project folder in VS Code. If it holds several packages, such as `backend` and `frontend`, open the folder above them. CIMP analyzes them together.
 
 ### Step 2: Analyze and check the source version
 
@@ -118,18 +117,22 @@ Run **CIMP: Open Dashboard**, select **Analyze workspace**, and look at **Source
 
 ### Step 4: Read what breaks
 
-Go through the **Breaking changes** list from top to bottom. Select an entry to see the affected lines and what to do.
+Go through the **Changes** list from top to bottom. Select an entry to see the affected lines and what to do.
 
 | Mark | Meaning | What to do |
 | --- | --- | --- |
 | Found in this project | It affects you | Fix it, or let CIMP propose a change |
 | Needs your review | CIMP cannot decide | Read it and decide |
-| Not checked | CIMP did not check your code for this | Search your project for the name (`Ctrl+Shift+F`) |
+| Not checked | CIMP has no check for this. These entries are in a closed group at the end of the list | Usually nothing. If a name looks familiar, search your project for it (`Ctrl+Shift+F`) |
 | No use found | CIMP looked and found nothing | Usually nothing. Installed packages are not covered |
+
+Entries with an **Auto-fix** button can be fixed with one click. **Auto-fix all** above the list fixes everything at once, whatever the risk. Entries marked **npm** have a button that types the right npm command into a terminal. You press Enter to start it. Entries marked **By hand** are work for you, because no safe automatic change exists.
 
 Then select **Open the full plan**. Two lists there are work for you: **Code to change by hand**, and the **Configuration changes** that CIMP does not propose itself.
 
 ### Step 5: Review and approve
+
+If you used **Auto-fix**, skip to step 7. Use steps 5 and 6 to decide about each change first.
 
 1. Under **Proposed changes**, open each file and select **Preview**.
 2. Select **Approve** or **Reject**. **Reset** takes a decision back.
@@ -146,7 +149,10 @@ CIMP saves the original files outside your project first. It changes all files o
 
 ### Step 7: Reinstall your dependencies
 
-In a terminal, switch to the target Node.js version and reinstall your packages with it. Then select **Refresh analysis** in the dashboard.
+1. Switch to the target Node.js version. In a new terminal, `node --version` must show it.
+2. If the list has a **Run npm install** or **Run npm rebuild** button, select it. CIMP opens a terminal in the right folder and types the command. Press **Enter** to start it.
+3. Otherwise, reinstall your packages in a terminal yourself.
+4. Select **Refresh analysis** in the dashboard.
 
 ### Step 8: Validate
 
@@ -199,7 +205,8 @@ You can also add rules about your own libraries. See [RULE-PACKS.md](RULE-PACKS.
 | "Save or revert these files first" | Save your open files and try again |
 | A preview or apply is refused | The file changed since the analysis. Select **Refresh analysis** and review it again |
 | Tests are "Not available" | The target Node.js version is not installed, or `package.json` has no `test` script |
-| Changes are missing in a monorepo | Open the folder of the package |
+| Changes are missing for one package | Packages in folders named like `test`, `fixtures`, `examples` or `templates` are left out. Open such a folder on its own |
+| It says there is nothing to change automatically | Your code and version files already fit the target. What is left is npm work or a check that only you can do |
 | Your selections are gone | They are kept only until the window is closed or reloaded. The migration history stays |
 | VS Code closed while changes were applied | Analyze the project again, then select **Recover** |
 | Anything else | Run **CIMP: Show Output** to see the log |

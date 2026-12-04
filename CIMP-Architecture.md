@@ -160,9 +160,19 @@ flowchart LR
 
 A `CodeChange` holds text edits, the hash of the file it was made for, risk, confidence, and the releases that first had the replacement. The planner offers it in the first stage whose release has the replacement. Configuration changes have the same form, so review, preview and execution treat both alike.
 
-`MigrationSession` holds the decisions. A change starts as pending. A high-risk change is approved only with its own confirmation, which the core enforces and not only the user interface. The id of a change contains the file hash, so a decision never carries over to edited code. A preview reads the file again and refuses if the hash differs.
+`MigrationSession` holds the decisions. A change starts as pending. A high-risk change is approved only if the caller confirms it by id, which the core enforces and not only the user interface. Auto-fix approves and applies in one step: one dialog lists all files and names each high-risk change (up to 15). The id of a change contains the file hash, so a decision never carries over to edited code. A preview reads the file again and refuses if the hash differs.
 
-A file that cannot be read or parsed is reported, and while one exists, or the scan was incomplete, or other packages of the workspace have source files, no source rule is reported as `not-found`.
+A file that cannot be read or parsed is reported, and while one exists, or the scan was incomplete, no source rule is reported as `not-found`.
+
+### Workspaces with several packages
+
+All packages are analyzed together, except those in folders for tests, fixtures, examples and templates. Findings, code changes, configuration changes and dependencies cover all of them, and validation runs each package's scripts in its own folder. The root decides the source version. Only if it declares none do the packages decide, and they can conflict. If a package declares an older version than the source version, the plan says so.
+
+An npm 5 or 6 lockfile holds only names and versions. The installed manifests in `node_modules` supply the rest, and the inventory counts as complete only if every required package is installed in the locked version.
+
+### Package manager work
+
+CIMP never installs packages. For findings that only npm can resolve, `cimp.preparePackageTask` types one of two fixed commands, `npm install` or `npm rebuild`, into a terminal without starting it.
 
 ### Intermediate releases
 

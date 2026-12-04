@@ -61,11 +61,7 @@
       "severity": "warning",
       "risk": "medium",
       "detection": {
-        "kind": "project-file",
-        "names": [
-          "package-lock.json",
-          "npm-shrinkwrap.json"
-        ]
+        "kind": "old-npm-lockfile"
       },
       "transformation": {
         "kind": "manual",

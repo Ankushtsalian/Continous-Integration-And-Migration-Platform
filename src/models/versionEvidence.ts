@@ -58,6 +58,7 @@ export interface VersionEvidence {
   /** Hash of the file's text, to which `position` refers. */
   readonly fileHash?: string;
   /** False when it belongs to a different package in the workspace. */
+  /** Whether it helps to decide the source version. Declarations of other packages do not. */
   readonly inScope: boolean;
 }
 

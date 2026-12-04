@@ -25,6 +25,8 @@ const COMMANDS: Readonly<Record<string, string>> = {
   reset: "cimp.resetChange",
   approveAll: "cimp.approveAllChanges",
   previewApproved: "cimp.previewApprovedChanges",
+  autoFix: "cimp.autoFix",
+  packageTask: "cimp.preparePackageTask",
   apply: "cimp.applyApprovedChanges",
   validate: "cimp.validateProject",
   recover: "cimp.recoverMigration",
@@ -43,7 +45,7 @@ const COMMANDS: Readonly<Record<string, string>> = {
 /** One page that shows the whole migration. It renders the session's state and runs commands. */
 export class DashboardPanel implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
-  private filter: DashboardFilter = { severity: "breaking", openOnly: true };
+  private filter: DashboardFilter = { severity: "all", openOnly: true };
   private sent: DashboardSections = {};
   private pending: ReturnType<typeof setTimeout> | undefined;
   private readonly subscription: vscode.Disposable;

@@ -60,6 +60,25 @@ test("real scripts run on the target runtime, and their exit codes decide", asyn
   assert.doesNotMatch(JSON.stringify([state, logs]) + renderValidationReport(state), /do-not-leak/);
 });
 
+test("the scripts of each package run in its own folder", async (context) => {
+  const write = "require('fs').writeFileSync('ran.txt', '')";
+  const { root, session } = await open(context, {
+    "backend/package.json": JSON.stringify({ scripts: { test: "node run.js" } }),
+    "backend/run.js": write,
+    "frontend/package.json": JSON.stringify({ scripts: { test: "node fail.js", build: "node run.js" } }),
+    "frontend/run.js": write,
+    "frontend/fail.js": "process.exit(2)",
+  });
+  const checks = (await session.listValidationChecks()).filter((check) => check.selectable);
+  assert.deepEqual(checks.map((check) => check.title), ["Build (frontend)", "Tests (backend)", "Tests (frontend)"]);
+  const state = await session.validate(checks.map((check) => check.id));
+  assert.equal(statuses(state)["Tests (backend)"], "passed");
+  assert.equal(statuses(state)["Tests (frontend)"], "failed");
+  assert.equal(statuses(state)["Build (frontend)"], "passed");
+  await fs.stat(path.join(root, "backend/ran.txt"));
+  await fs.stat(path.join(root, "frontend/ran.txt"));
+});
+
 test("without the target runtime, nothing that needs it passes or runs", async (context) => {
   const commands = [];
   const { session } = await open(

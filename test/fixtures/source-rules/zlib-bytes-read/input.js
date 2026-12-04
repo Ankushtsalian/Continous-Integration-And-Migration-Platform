@@ -1,0 +1,1 @@
+stream.bytesRead; // possible

@@ -16,7 +16,7 @@ const IMPACT: Readonly<Partial<Record<EvidenceSource, { readonly risk: RuleLevel
   },
 };
 
-/** Lists every declaration that would contradict the target. Edits nothing. */
+/** Lists every given declaration that would contradict the target. Edits nothing. */
 export function planConfigurationChanges(
   evidence: readonly VersionEvidence[],
   target: NodeVersion,
@@ -34,7 +34,7 @@ export function planConfigurationChanges(
 }
 
 function propose(item: VersionEvidence, target: NodeVersion, targetRelease: string): ConfigurationChange | undefined {
-  if (!item.inScope || item.file === undefined) {
+  if (item.file === undefined) {
     return undefined;
   }
   const { spec } = item;

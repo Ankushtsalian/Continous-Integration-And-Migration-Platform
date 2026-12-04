@@ -141,12 +141,19 @@ test("configuration changes keep each file's precision and leave ranges to the d
   );
 });
 
-test("configuration of other packages and values that already allow the target are left alone", async () => {
+test("configuration of every package is updated, and values that already allow the target are left alone", async () => {
   const { session } = await createSession();
   await session.analyze(fixture("monorepo"));
   session.setTarget("22");
   const changes = session.state.planning.plans.direct.stages[0].configurationChanges;
-  assert.deepEqual(changes.map((change) => change.file), ["docker/Dockerfile", "package.json"]);
+  assert.deepEqual(changes.map((change) => change.file), [
+    "docker/Dockerfile",
+    "package.json",
+    "packages/legacy/Dockerfile",
+    "packages/legacy/package.json",
+  ]);
+  // The plan starts at Node.js 20, so it must say that a package is older.
+  assert.match(session.state.planning.plans.direct.knowledgeGaps.join(), /older than 20\.11\.1.*packages\/legacy\/Dockerfile/);
 
   await session.analyze(fixture("range-only"));
   session.setSourceOverride("18");

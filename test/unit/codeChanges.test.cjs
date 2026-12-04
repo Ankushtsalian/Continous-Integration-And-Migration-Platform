@@ -84,7 +84,7 @@ test("a file that cannot be analyzed is reported and turns 'not found' into 'not
   assert.match(renderDiscoveryReport(session.state), /src\/broken\.js: Line 1 has syntax/);
 });
 
-test("only source files of the analyzed package are read", async (context) => {
+test("source files of every package are read, but not output, dependencies or samples", async (context) => {
   const use = "require('util').isArray(x);\n";
   const { session } = await open(context, {
     "src/a.ts": use,
@@ -94,9 +94,11 @@ test("only source files of the analyzed package are read", async (context) => {
     "node_modules/dep/index.js": use,
     "packages/other/package.json": "{}",
     "packages/other/index.js": use,
+    "examples/demo/package.json": "{}",
+    "examples/demo/index.js": use,
   });
   session.setTarget("24");
-  assert.deepEqual(session.state.codeChanges.map(({ change }) => change.file), ["src/a.ts"]);
+  assert.deepEqual(session.state.codeChanges.map(({ change }) => change.file).sort(), ["packages/other/index.js", "src/a.ts"]);
 });
 
 test("source files that may hold secrets are never opened, and nothing is called unused because of it", async (context) => {

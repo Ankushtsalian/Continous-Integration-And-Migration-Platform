@@ -72,6 +72,57 @@ test("falls back to installed direct dependencies and says that the result is in
   assert.match(metadata.warnings.join(), /Only 1 of 2 direct dependencies/);
 });
 
+test("completes an npm 6 lockfile with the installed packages", async (context) => {
+  const lockfile = JSON.stringify({
+    lockfileVersion: 1,
+    dependencies: {
+      a: { version: "1.0.0", dependencies: { b: { version: "2.0.0" } } },
+      addon: { version: "3.0.0" },
+      skipped: { version: "4.0.0", optional: true },
+    },
+  });
+  const installed = {
+    "backend/package.json": manifest({ a: "1", addon: "3" }),
+    "backend/package-lock.json": lockfile,
+    "backend/node_modules/a/package.json": JSON.stringify({ version: "1.0.0", engines: { node: "<17" } }),
+    "backend/node_modules/addon/package.json": JSON.stringify({ version: "3.0.0" }),
+    "backend/node_modules/addon/binding.gyp": "{}",
+  };
+  const nested = { "backend/node_modules/a/node_modules/b/package.json": JSON.stringify({ version: "2.0.0" }) };
+  const { dependencies } = await discover(await temporaryWorkspace(context, { ...installed, ...nested }));
+  assert.equal(dependencies.complete, true);
+  assert.deepEqual(dependencies.oldNpmLockfiles, ["backend/package-lock.json"]);
+  assert.deepEqual(
+    dependencies.packages.map((item) => [item.name, item.version, item.direct, item.engines, item.native?.certainty]),
+    [
+      ["a", "1.0.0", true, "<17", undefined],
+      ["b", "2.0.0", false, undefined, undefined],
+      ["addon", "3.0.0", true, undefined, "possible"],
+      ["skipped", "4.0.0", false, undefined, "possible"],
+    ],
+  );
+
+  const partial = await discover(await temporaryWorkspace(context, installed));
+  assert.equal(partial.dependencies.complete, false, "a package that is not installed is unknown");
+  assert.equal(partial.dependencies.versionsComplete, true);
+  assert.match(partial.warnings.join(), /1 of 4 packages are not installed/);
+});
+
+test("lists the packages of several lockfiles together", async (context) => {
+  const lock = (name) => JSON.stringify({ lockfileVersion: 3, packages: { [`node_modules/${name}`]: { version: "1.0.0" } } });
+  const { dependencies } = await discover(
+    await temporaryWorkspace(context, {
+      "a/package.json": manifest({ x: "1" }),
+      "a/package-lock.json": lock("x"),
+      "b/package.json": manifest({ y: "1" }),
+      "b/package-lock.json": lock("y"),
+    }),
+  );
+  assert.deepEqual(dependencies.files, ["a/package-lock.json", "b/package-lock.json"]);
+  assert.deepEqual(dependencies.packages.map((item) => [item.name, item.direct]), [["x", true], ["y", true]]);
+  assert.equal(dependencies.complete, true);
+});
+
 test("says when dependencies could not be checked at all", async (context) => {
   const root = await temporaryWorkspace(context, {
     "package.json": manifest({ a: "1" }),
@@ -89,7 +140,7 @@ test("separates excluded, allowed and unknown, and never turns unknown into allo
   const result = assessDependencies(
     {
       source: "lockfile",
-      file: "package-lock.json",
+      files: ["package-lock.json"],
       complete: true,
       packages: [
         item("open", ">=10"),

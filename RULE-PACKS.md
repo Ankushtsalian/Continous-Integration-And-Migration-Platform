@@ -76,6 +76,7 @@ A pack is accepted completely or not at all. The message names the rule or the l
 | `project-file` | `names` | Lockfiles and tool configuration files with these names |
 | `tool` | `name` | A development tool that CIMP recognizes |
 | `native-addon` | none | Native addons |
+| `old-npm-lockfile` | none | Lockfiles that npm 6 or older wrote |
 | `source-code` | `target` | What a source rule finds. Without one, the result is "Not checked" |
 | `manual` | `target` | Nothing. A person has to check `target` |
 

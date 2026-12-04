@@ -216,3 +216,114 @@ test("the bundle is self-contained and loads no network module", () => {
   assert.deepEqual([...required].filter((name) => !allowed.includes(name)), []);
   assert.doesNotMatch(bundle, /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew WebSocket\b/);
 });
+
+test("npm commands are typed into a terminal for each package and never started", async (context) => {
+  const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cimp-terminal-")));
+  context.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const workspace = path.join(temporary, "project");
+  for (const name of ["backend", "frontend"]) {
+    fs.mkdirSync(path.join(workspace, name), { recursive: true });
+    fs.writeFileSync(path.join(workspace, name, "package.json"), "{}");
+  }
+  fs.writeFileSync(path.join(workspace, "backend/package-lock.json"), '{"lockfileVersion":1,"dependencies":{"a":{"version":"1.0.0"}}}');
+  fs.writeFileSync(path.join(workspace, "frontend/package-lock.json"), '{"lockfileVersion":3,"packages":{}}');
+  const { stub, commands, errors } = createVscodeStub(workspace);
+  const typed = [];
+  stub.window.createTerminal = ({ cwd }) => ({
+    show() {},
+    sendText: (text, execute) => typed.push([path.basename(cwd.fsPath), text, execute]),
+  });
+  const load = Module._load;
+  context.mock.method(Module, "_load", function (request, ...rest) {
+    return request === "vscode" ? stub : load.call(this, request, ...rest);
+  });
+  delete require.cache[bundlePath];
+  const subscriptions = [];
+  await require(bundlePath).activate({
+    subscriptions,
+    extensionUri: { fsPath: repositoryRoot },
+    globalStorageUri: { fsPath: path.join(temporary, "storage") },
+    asAbsolutePath: (relative) => path.join(repositoryRoot, relative),
+  });
+  await commands.get("cimp.analyzeWorkspace")();
+  await commands.get("cimp.preparePackageTask")("install");
+  assert.deepEqual(typed, [["backend", "npm install", false]]);
+  typed.length = 0;
+  await commands.get("cimp.preparePackageTask")("rebuild");
+  assert.deepEqual(typed, [["backend", "npm rebuild", false], ["frontend", "npm rebuild", false]]);
+  typed.length = 0;
+  await commands.get("cimp.preparePackageTask")("rm -rf /");
+  assert.deepEqual(typed, [["backend", "npm install", false]], "only fixed commands are possible");
+  assert.deepEqual(errors, []);
+  subscriptions.forEach((item) => item.dispose());
+});
+
+test("auto-fix changes one finding or everything, of every risk, after one confirmation", async (context) => {
+  const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cimp-autofix-")));
+  context.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const workspace = path.join(temporary, "project");
+  fs.mkdirSync(workspace);
+  fs.writeFileSync(path.join(workspace, "package.json"), '{"name":"x"}');
+  fs.writeFileSync(path.join(workspace, ".nvmrc"), "14.21.3\n");
+  const code = "const util = require('util');\nconst os = require('os');\nutil.isString(a);\nutil.isNull(b);\nos.hostname();\n";
+  const file = path.join(workspace, "a.js");
+  fs.writeFileSync(file, code);
+  const { stub, commands, errors, answers } = createVscodeStub(workspace);
+  const questions = [];
+  stub.window.showWarningMessage = async (message, options) => (questions.push([message, options?.detail]), answers.shift());
+  const load = Module._load;
+  context.mock.method(Module, "_load", function (request, ...rest) {
+    return request === "vscode" ? stub : load.call(this, request, ...rest);
+  });
+  delete require.cache[bundlePath];
+  const subscriptions = [];
+  const api = await require(bundlePath).activate({
+    subscriptions,
+    extensionUri: { fsPath: repositoryRoot },
+    globalStorageUri: { fsPath: path.join(temporary, "storage") },
+    asAbsolutePath: (relative) => path.join(repositoryRoot, relative),
+  });
+  const packs = [
+    createPack("acme", [{ id: "acme-host", effectiveIn: ["20.0.0"], severity: "breaking", detection: { kind: "source-code", target: "x" } }]),
+    {
+      schemaVersion: 1, kind: "source-rule-pack", technology: "nodejs", id: "acme-code", title: "acme-code",
+      rules: [{ id: "host", title: "Replace hostname", appliesTo: ["acme-host"], guidance: "x", patterns: [{ match: { kind: "member", module: "os", names: ["hostname"], use: "any" }, fix: { action: { kind: "rename", to: "machine" }, risk: "high", confidence: "high", availableSince: ["10.0.0"] } }] }],
+    },
+  ].map((pack) => {
+    const name = path.join(temporary, `${pack.id}.json`);
+    fs.writeFileSync(name, JSON.stringify(pack));
+    return name;
+  });
+  answers.push("Import");
+  await commands.get("cimp.importRulePacks")(packs);
+  await commands.get("cimp.analyzeWorkspace")();
+  await commands.get("cimp.selectTargetVersion")("24");
+  const all = () => [...api.getState().codeChanges, ...api.getState().configurationChanges];
+  assert.equal(all().length, 4);
+
+  const one = all().find(({ change }) => /isString/.test(change.title)).change.id;
+  await commands.get("cimp.autoFix")({ changeIds: [one] });
+  assert.equal(fs.readFileSync(file, "utf8"), code, "a dismissed dialog changes nothing");
+  assert.ok(all().every((item) => item.decision === "pending"));
+  answers.push("Fix Now");
+  await commands.get("cimp.autoFix")({ changeIds: [one] });
+  assert.match(fs.readFileSync(file, "utf8"), /typeof a === 'string'[\s\S]*util\.isNull\(b\)/);
+
+  await commands.get("cimp.autoFix")({ changeIds: ["unknown"] });
+  questions.length = 0;
+  answers.push("Fix Now");
+  await commands.get("cimp.autoFix")();
+  assert.equal(questions.length, 1, "one question for everything");
+  assert.match(questions[0][1], /High risk, check these afterwards:\nReplace hostname, a\.js:5/);
+  assert.match(fs.readFileSync(file, "utf8"), /b === null[\s\S]*os\.machine\(\)/);
+  assert.equal(fs.readFileSync(path.join(workspace, ".nvmrc"), "utf8"), "24\n");
+  assert.deepEqual(all(), []);
+
+  for (const run of [...api.getState().runs]) {
+    answers.push("Roll Back");
+    await commands.get("cimp.rollbackMigration")({ runId: run.id });
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), code);
+  assert.deepEqual(errors, []);
+  subscriptions.forEach((item) => item.dispose());
+});

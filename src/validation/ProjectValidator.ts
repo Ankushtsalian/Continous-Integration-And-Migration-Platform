@@ -7,6 +7,7 @@ import type {
   ValidationHooks,
   ValidationRequest,
 } from "../core/contracts";
+import { owningPackage } from "../core/project-discovery/packageOwnership";
 import { parseNodeVersion } from "../core/version-management/nodeVersionParser";
 import type { ValidationProblem, ValidationReport, ValidationResult, ValidationStatus } from "../models/execution";
 import type { LocalRuntime } from "../models/localRuntime";
@@ -92,16 +93,62 @@ export class ProjectValidator implements ProjectValidation {
   }
 
   private async createChecks(request: ValidationRequest): Promise<Check[]> {
-    const { files, metadata, target, targetRuntimes, stage } = request;
+    const { metadata, target, targetRuntimes, stage } = request;
+    const [targetRuntime] = targetRuntimes;
+    const changed = request.changedFiles;
+    const packages = await Promise.all(
+      metadata.analyzedPackages.map(async (directory) => ({ directory, checks: await this.packageChecks(request, directory) })),
+    );
+    return [
+      {
+        id: "runtime",
+        title: "Target runtime",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        ...(targetRuntime
+          ? { run: (hooks) => this.checkRuntime(targetRuntime, hooks) }
+          : { outcome: missingRuntime(target.text) }),
+      },
+      {
+        id: "syntax",
+        title: "Syntax of changed files",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        ...(changed.length > 0
+          ? { run: (hooks) => this.checkSyntax(request, hooks) }
+          : { outcome: { status: "not-available", detail: "CIMP has not changed any source file." } }),
+      },
+      {
+        id: "apis",
+        title: "Deprecated and removed APIs",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        outcome: checkApis(request),
+      },
+      {
+        id: "engines",
+        title: "Versions that dependencies support",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        outcome: checkEngines(stage, target.text),
+      },
+      ...combine(packages),
+      ...manualChecks(stage),
+    ];
+  }
+
+  /** The checks that use the scripts, tools and lockfile of one package. */
+  private async packageChecks(request: ValidationRequest, directory: string): Promise<Check[]> {
+    const { files, metadata, target, targetRuntimes } = request;
     const [targetRuntime] = targetRuntimes;
     const anyRuntime = targetRuntime ?? request.otherRuntimes[0];
     const npm = targetRuntime && (await findNpm(targetRuntime.executable));
-    const scripts = await this.readScripts(request);
-    const missingRuntime: Outcome = {
-      status: "not-available",
-      detail: `Node.js ${target.text} is not installed on this machine, so this was not checked. CIMP never downloads runtimes.`,
-    };
-    const cwd = path.join(files.root, metadata.projectRoot);
+    const scripts = await this.readScripts(request, directory);
+    const cwd = path.join(files.root, directory);
     const onRuntime = (runtime: LocalRuntime): string =>
       `Ran on Node.js ${runtime.version.text}${runtime === targetRuntime ? "" : ", which is not the target version"}.`;
 
@@ -117,7 +164,7 @@ export class ProjectValidator implements ProjectValidation {
           selectable: false,
           outcome: targetRuntime
             ? { status: "not-available", detail: `npm was not found next to Node.js ${targetRuntime.version.text}.` }
-            : missingRuntime,
+            : missingRuntime(target.text),
         };
       }
       return {
@@ -158,7 +205,7 @@ export class ProjectValidator implements ProjectValidation {
       if (configured !== undefined) {
         return unavailable(configured);
       }
-      const file = await findInstalled(files.root, metadata.projectRoot, ...segments);
+      const file = await findInstalled(files.root, directory, ...segments);
       if (file === undefined) {
         return unavailable("It is not installed in this project. Install the project's dependencies first.");
       }
@@ -185,53 +232,22 @@ export class ProjectValidator implements ProjectValidation {
       };
     };
 
-    const hasTool = (name: string): boolean => metadata.tools.some((item) => item.name === name);
-    const tsconfig = [metadata.projectRoot, "tsconfig.json"].filter(Boolean).join("/");
-    const changed = request.changedFiles;
+    const hasTool = (name: string): boolean => metadata.tools.some(
+        (item) =>
+          item.name === name &&
+          item.evidence.some((file) => owningPackage(file, metadata.packageDirectories) === directory),
+      );
+    const tsconfig = [directory, "tsconfig.json"].filter(Boolean).join("/");
     const integration = INTEGRATION_SCRIPTS.find((name) => scripts.has(name));
     return [
-      {
-        id: "runtime",
-        title: "Target runtime",
-        startsProjectCode: false,
-        selectable: false,
-        recommended: true,
-        ...(targetRuntime ? { run: (hooks) => this.checkRuntime(targetRuntime, hooks) } : { outcome: missingRuntime }),
-      },
-      {
-        id: "syntax",
-        title: "Syntax of changed files",
-        startsProjectCode: false,
-        selectable: false,
-        recommended: true,
-        ...(changed.length > 0
-          ? { run: (hooks) => this.checkSyntax(request, hooks) }
-          : { outcome: { status: "not-available", detail: "CIMP has not changed any source file." } }),
-      },
-      {
-        id: "apis",
-        title: "Deprecated and removed APIs",
-        startsProjectCode: false,
-        selectable: false,
-        recommended: true,
-        outcome: checkApis(request),
-      },
-      {
-        id: "engines",
-        title: "Versions that dependencies support",
-        startsProjectCode: false,
-        selectable: false,
-        recommended: true,
-        outcome: checkEngines(stage, target.text),
-      },
-      await this.dependencyTree(request, anyRuntime),
+      await this.dependencyTree(request, directory, anyRuntime),
       await tool(
         "types",
         "Type check",
         metadata.files.configurationFiles.includes(tsconfig) ? undefined : "The project has no tsconfig.json.",
         ["typescript", "bin", "tsc"],
         ["--noEmit", "--pretty", "false", "-p", "tsconfig.json"],
-        (result, where) => withProblems(describeExit(result, where), typeProblems(result.stdout, metadata.projectRoot)),
+        (result, where) => withProblems(describeExit(result, where), typeProblems(result.stdout, directory)),
         "tsc --noEmit",
       ),
       await tool(
@@ -240,21 +256,20 @@ export class ProjectValidator implements ProjectValidation {
         hasTool("ESLint") ? undefined : "The project does not use ESLint.",
         ["eslint", "bin", "eslint.js"],
         [".", "--format", "json"],
-        (result, where) => describeLint(result, where, files.root, metadata.projectRoot),
+        (result, where) => describeLint(result, where, files.root, directory),
         "eslint .",
       ),
       script("build", "Build", "build", true),
       script("test", "Tests", "test", true),
       script("integration", "Integration tests", integration, false),
-      ...manualChecks(stage),
     ];
   }
 
-  private async readScripts({ files, metadata }: ValidationRequest): Promise<Map<string, string>> {
+  private async readScripts({ files, metadata }: ValidationRequest, directory: string): Promise<Map<string, string>> {
     if (!metadata.packageManifest.found) {
       return new Map();
     }
-    const manifest = parseManifest(await files.readText(path.posix.join(metadata.projectRoot, "package.json")));
+    const manifest = parseManifest(await files.readText(path.posix.join(directory, "package.json")));
     return new Map(
       Object.entries(asRecord(manifest.scripts)).flatMap(([name, text]): [string, string][] =>
         typeof text === "string" ? [[name, text]] : [],
@@ -315,7 +330,11 @@ export class ProjectValidator implements ProjectValidation {
     };
   }
 
-  private async dependencyTree(request: ValidationRequest, runtime: LocalRuntime | undefined): Promise<Check> {
+  private async dependencyTree(
+    request: ValidationRequest,
+    directory: string,
+    runtime: LocalRuntime | undefined,
+  ): Promise<Check> {
     const { files, metadata } = request;
     const base = { id: "dependencies", title: "Installed dependencies", startsProjectCode: false, recommended: true };
     const unavailable = (detail: string): Check => ({
@@ -323,7 +342,7 @@ export class ProjectValidator implements ProjectValidation {
       selectable: false,
       outcome: { status: "not-available", detail },
     });
-    const lockfile = [metadata.projectRoot, "package-lock.json"].filter(Boolean).join("/");
+    const lockfile = [directory, "package-lock.json"].filter(Boolean).join("/");
     if (!metadata.files.lockfiles.includes(lockfile)) {
       return unavailable("CIMP can check this only for projects with a package-lock.json.");
     }
@@ -339,7 +358,7 @@ export class ProjectValidator implements ProjectValidation {
         const { exitCode, problem, stdout } = await this.run({
           executable: runtime.executable,
           args: [npm, "ls", "--all", "--json"],
-          cwd: path.join(files.root, metadata.projectRoot),
+          cwd: path.join(files.root, directory),
           timeoutMs: 2 * MINUTE,
           signal: hooks.signal,
         });
@@ -361,6 +380,30 @@ export class ProjectValidator implements ProjectValidation {
       },
     };
   }
+}
+
+function missingRuntime(target: string): Outcome {
+  return {
+    status: "not-available",
+    detail: `Node.js ${target} is not installed on this machine, so this was not checked. CIMP never downloads runtimes.`,
+  };
+}
+
+/** With several packages, each check names its package. One that no package can run is listed once. */
+function combine(packages: readonly { readonly directory: string; readonly checks: readonly Check[] }[]): Check[] {
+  const [first] = packages;
+  if (!first || packages.length === 1) {
+    return [...(first?.checks ?? [])];
+  }
+  return first.checks.flatMap((check, index) => {
+    const usable = packages.flatMap(({ directory, checks }) => {
+      const item = checks[index];
+      return item?.selectable === true
+        ? [{ ...item, id: `${item.id}@${directory}`, title: `${item.title} (${directory || "workspace root"})` }]
+        : [];
+    });
+    return usable.length > 0 ? usable : [check];
+  });
 }
 
 function describeExit({ exitCode, problem }: ProcessResult, where: string): Outcome {
@@ -427,7 +470,7 @@ function checkApis({ stage, sourceCode, metadata }: ValidationRequest): Outcome 
   const places = (selected: typeof findings): number =>
     new Set(selected.flatMap((finding) => finding.usages ?? []).map((use) => `${use.file}:${use.line}:${use.column}`)).size;
   const breaking = findings.filter((finding) => finding.status === "affected" && finding.rule.severity === "breaking");
-  const incomplete = sourceCode.skippedFiles.length > 0 || metadata.truncated || metadata.otherPackageSources > 0;
+  const incomplete = sourceCode.skippedFiles.length > 0 || metadata.truncated;
   if (breaking.length > 0) {
     return { status: "failed", detail: `${places(breaking)} places still use APIs that break in this version.` };
   }

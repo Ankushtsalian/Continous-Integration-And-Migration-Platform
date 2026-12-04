@@ -119,7 +119,14 @@ const emptyProject = {
   nativeDependencies: [],
   tools: [],
   files: { lockfiles: [], configurationFiles: [] },
-  dependencies: { source: "lockfile", file: "package-lock.json", complete: true, packages: [] },
+  dependencies: {
+    source: "lockfile",
+    files: ["package-lock.json"],
+    complete: true,
+    versionsComplete: true,
+    packages: [],
+    oldNpmLockfiles: [],
+  },
 };
 
 /** A project that uses exactly what a detection looks for. */
@@ -136,6 +143,8 @@ function projectUsing(detection) {
       };
     case "native-addon":
       return { nativeDependencies: [{ name: "addon", certainty: "likely", evidence: "x" }] };
+    case "old-npm-lockfile":
+      return { dependencies: { ...emptyProject.dependencies, oldNpmLockfiles: ["package-lock.json"] } };
     case "tool":
       return { tools: [{ name: detection.name, evidence: ["package.json"] }] };
     case "project-file":
@@ -163,7 +172,7 @@ test("every bundled rule that reads project files has a positive and a negative 
 });
 
 test("missing dependency data leads to review, not to a clean result", () => {
-  const project = { ...emptyProject, dependencies: { source: "none", complete: false, packages: [] } };
+  const project = { ...emptyProject, dependencies: { source: "none", files: [], complete: false, versionsComplete: false, packages: [], oldNpmLockfiles: [] } };
   assert.equal(detectInProject({ kind: "native-addon" }, project).status, "review");
   assert.equal(detectInProject({ kind: "dependency", package: "webpack", versions: "<5" }, project).status, "review");
 });

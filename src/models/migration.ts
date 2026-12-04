@@ -67,6 +67,11 @@ export function reviewedChanges(
   return [...state.codeChanges, ...state.configurationChanges];
 }
 
+/** What one click can change now: everything that was not rejected and does not wait for a later stage. */
+export function fixableChanges(changes: readonly ReviewedChange[]): readonly ReviewedChange[] {
+  return changes.filter((item) => item.decision !== "rejected" && item.waitsForStage === undefined);
+}
+
 /** Approved, and not waiting for a later stage. */
 export function applicableChanges(
   state: Pick<MigrationSessionState, "codeChanges" | "configurationChanges">,

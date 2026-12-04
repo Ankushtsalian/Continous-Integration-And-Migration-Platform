@@ -11,6 +11,7 @@ import {
 } from "./commands/codeChanges";
 import {
   applyApprovedChanges,
+  autoFix,
   compareWithSnapshot,
   deleteMigration,
   recoverMigration,
@@ -18,6 +19,7 @@ import {
   validateProject,
   watchForInterruption,
 } from "./commands/execution";
+import { preparePackageTask } from "./commands/packageTasks";
 import { selectMigrationScope, selectMigrationStrategy } from "./commands/planOptions";
 import { importRulePacks, removeRulePack, type RuleUser } from "./commands/rulePacks";
 import { overrideSourceVersion, selectTargetVersion } from "./commands/selectVersions";
@@ -171,6 +173,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.resetChange", (input?: unknown) => resetChanges(session, input)),
     registerCommand("cimp.approveAllChanges", () => approveAllChanges(session)),
     registerCommand("cimp.previewApprovedChanges", () => previewApprovedChanges(session)),
+    registerCommand("cimp.autoFix", (input?: unknown) => autoFix(session, input)),
+    registerCommand("cimp.preparePackageTask", (input?: unknown) => preparePackageTask(session, input)),
     registerCommand("cimp.applyApprovedChanges", () => applyApprovedChanges(session)),
     registerCommand("cimp.rollbackMigration", (input?: unknown) => rollbackMigration(session, input)),
     registerCommand("cimp.rollbackFile", (input?: unknown) => rollbackMigration(session, input)),

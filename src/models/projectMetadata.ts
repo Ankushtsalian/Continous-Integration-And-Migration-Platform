@@ -23,7 +23,7 @@ export interface ProjectFileInventory {
   readonly lockfiles: readonly string[];
   readonly configurationFiles: readonly string[];
   readonly runtimeConfigFiles: readonly RuntimeConfigFile[];
-  /** JavaScript and TypeScript files of the analyzed package, without type declarations and minified files. */
+  /** JavaScript and TypeScript files of the analyzed packages, without type declarations and minified files. */
   readonly sourceFiles: readonly string[];
   readonly sourceDirectories: readonly string[];
   readonly testDirectories: readonly string[];
@@ -74,18 +74,23 @@ export interface ResolvedPackage {
 
 export interface DependencyInventory {
   readonly source: "lockfile" | "installed-packages" | "none";
-  readonly file?: string;
-  /** False when some installed packages could not be listed. */
+  /** The lockfiles that were read. */
+  readonly files: readonly string[];
+  /** False when something is unknown about some installed packages. */
   readonly complete: boolean;
+  /** True when every package is listed with its version, even if nothing else is known about it. */
+  readonly versionsComplete: boolean;
   readonly packages: readonly ResolvedPackage[];
+  /** Lockfiles that npm 5 or 6 wrote. */
+  readonly oldNpmLockfiles: readonly string[];
 }
 
 export interface ProjectMetadata {
   readonly projectName: string;
-  /** Workspace-relative directory of the analyzed package; "" is the root. */
-  readonly projectRoot: string;
-  /** Source files that belong to other packages of the workspace, and are therefore not analyzed. */
-  readonly otherPackageSources: number;
+  /** Workspace-relative folders of the analyzed packages; "" is the root. Never empty. */
+  readonly analyzedPackages: readonly string[];
+  /** Source files of packages that are samples or test data, and are therefore not analyzed. */
+  readonly samplePackageSources: number;
   /** Every directory that contains a package.json. */
   readonly packageDirectories: readonly string[];
   readonly scannedFileCount: number;
