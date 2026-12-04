@@ -6,7 +6,12 @@ const { scanPath, toScanPath } = require("../../out/core/path-scan/pathScan.js")
 const { uniqueFindings } = require("../../out/core/reporting/releaseImpact.js");
 const { reviewedChanges } = require("../../out/models/migration.js");
 const { renderDashboard } = require("../../out/providers/dashboard/dashboardView.js");
-const { createSession, temporaryWorkspace } = require("../helpers.cjs");
+const { createTaskList } = require("../../out/core/handoff/claudeTasks.js");
+const { checkTasks } = require("../../out/core/handoff/checkTasks.js");
+const { readAnswers } = require("../../out/core/handoff/answers.js");
+const { writeTaskFolder } = require("../../out/core/handoff/TaskFolder.js");
+const { WorkspaceReader } = require("../../out/core/workspace/WorkspaceReader.js");
+const { createPlanner, createSession, temporaryWorkspace } = require("../helpers.cjs");
 
 const FILES = {
   "package.json": JSON.stringify({ name: "api", engines: { node: "14.21.3" } }),
@@ -97,4 +102,43 @@ test("the dashboard fixes only the scanned path, and the result follows the proj
   assert.equal(await fs.readFile(path.join(project, "src/auth-old/date.js"), "utf8"), FILES["src/auth-old/date.js"]);
   assert.equal(await fs.readFile(path.join(project, ".nvmrc"), "utf8"), FILES[".nvmrc"]);
   assert.equal(places(scanPath(session.state, "src/auth.js")).length, 1, "only the cipher is left");
+});
+
+test("Claude gets everything that is open in the scanned path, and nothing else", async (context) => {
+  const { project, session } = await analyzed(context);
+  // The same problem outside the path must not keep the check from finishing.
+  await fs.writeFile(path.join(project, "lib/cipher.js"), "require('crypto').createCipher('aes192', key);\n");
+  await session.analyze(project);
+  const limited = scanPath(session.state, "src").state;
+  const list = createTaskList(limited, undefined, "src");
+  assert.equal(list.count, 1);
+  assert.match(list.content, /^- \[ \] T1 `DEP0106-removed` .*src\/auth\.js:4/m);
+  assert.doesNotMatch(list.content, /lib\/|To search for/);
+  assert.match(list.content, /Work only in `src`/);
+  assert.match(list.prompt, /^[\w ./,-]+$/);
+  assert.ok(list.prompt.includes(list.file) && list.file !== createTaskList(limited, "DEP0106-removed", "src").file);
+  assert.ok(createTaskList(session.state).content.includes("lib/cipher.js"), "the list of the project stays complete");
+
+  const { findings } = renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true }, scannedPath: "src" });
+  assert.match(findings, /data-action="claude" data-argument="{&quot;path&quot;:&quot;src&quot;}"[^>]*>Fix 1 open issue with Claude</);
+  assert.match(findings, /&quot;ruleId&quot;:&quot;DEP0106-removed&quot;,&quot;path&quot;:&quot;src&quot;/);
+
+  const { registry } = await createPlanner();
+  const ticked = list.content.replaceAll("- [ ]", "- [x]");
+  const check = (usages) => checkTasks(ticked, usages, (id) => registry.sourceRulesFor(id), [], new Set(["DEP0106-removed"]));
+  const early = check(session.state.sourceCode.usages);
+  assert.match(early.output, /^STILL THERE T1 .*src\/auth\.js:4/);
+  assert.doesNotMatch(early.output, /lib\//);
+  assert.equal(check(session.state.sourceCode.usages.filter(({ file }) => file !== "src/auth.js")).done, true);
+
+  await writeTaskFolder(project, { ...list, content: list.content.replaceAll("- [ ]", "- [!]") }, { runtime: "node", script: "x", storage: "x" });
+  assert.equal((await readAnswers(await WorkspaceReader.open(project), [])).size, 0, "an answer for a path is none for the project");
+});
+
+test("a path with unusual characters survives the task list", async (context) => {
+  const { session } = await analyzed(context);
+  const { state } = scanPath(session.state, "src");
+  const name = "a b/--> `x`/ü%.js";
+  const [first] = createTaskList(state, undefined, name).content.split("\n");
+  assert.equal(decodeURIComponent(/ path=(\S*) -->$/.exec(first)[1]), name);
 });

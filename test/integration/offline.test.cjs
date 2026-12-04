@@ -109,6 +109,8 @@ function createVscodeStub(workspace) {
       onDidOpenTextDocument: () => disposable,
       onDidChangeTextDocument: () => disposable,
       onDidCloseTextDocument: () => disposable,
+      onDidChangeConfiguration: () => disposable,
+      getConfiguration: () => ({ get: () => undefined }),
       workspaceFolders: [{ name: "fixture", uri: { scheme: "file", fsPath: workspace } }],
       createFileSystemWatcher: () => ({ onDidCreate: () => disposable, onDidChange: () => disposable, dispose() {} }), registerTextDocumentContentProvider: () => disposable,
     },

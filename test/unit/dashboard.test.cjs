@@ -43,7 +43,7 @@ test("text from a project or a rule pack cannot become markup or a script link",
 
 test("without an analysis the page offers one, and other sections are empty", () => {
   const sections = renderDashboard({ state: undefined, targets: [], importedPacks: [], filter: ALL });
-  assert.deepEqual(buttons(sections).map((item) => item.action), ["analyze", "importRules"]);
+  assert.deepEqual(buttons(sections).map((item) => item.action), ["analyze", "importRules", "teamFolder"]);
   assert.equal(sections.findings, "");
 });
 

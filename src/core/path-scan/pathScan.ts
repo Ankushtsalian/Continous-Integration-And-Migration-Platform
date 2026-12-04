@@ -51,8 +51,8 @@ export function scanPath(state: MigrationSessionState, requested: string): PathS
           ? {
               ...planning,
               plans: {
-                direct: limitFindings(planning.plans.direct, isIncluded),
-                sequential: limitFindings(planning.plans.sequential, isIncluded),
+                direct: limitPlan(planning.plans.direct, isIncluded),
+                sequential: limitPlan(planning.plans.sequential, isIncluded),
               },
             }
           : planning,
@@ -60,12 +60,13 @@ export function scanPath(state: MigrationSessionState, requested: string): PathS
   };
 }
 
-/** Findings without a place belong to the whole project, so they are left out. */
-function limitFindings(plan: MigrationPlan, isIncluded: (place: { readonly file?: string }) => boolean): MigrationPlan {
+/** Findings without a place and packages belong to the whole project, so they are left out. */
+function limitPlan(plan: MigrationPlan, isIncluded: (place: { readonly file?: string }) => boolean): MigrationPlan {
   return {
     ...plan,
-    stages: plan.stages.map((stage) => ({
+    stages: plan.stages.map(({ dependencies: _, ...stage }) => ({
       ...stage,
+      configurationChanges: stage.configurationChanges.filter(isIncluded),
       findings: stage.findings
         .map((finding) => ({
           ...finding,
@@ -77,7 +78,8 @@ function limitFindings(plan: MigrationPlan, isIncluded: (place: { readonly file?
   };
 }
 
-function contains(scanned: string, file: string): boolean {
+/** Both paths are relative to the workspace. */
+export function contains(scanned: string, file: string): boolean {
   return scanned === "" || file === scanned || file.startsWith(`${scanned}/`);
 }
 

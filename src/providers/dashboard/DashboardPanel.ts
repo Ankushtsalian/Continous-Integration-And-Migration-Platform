@@ -46,6 +46,9 @@ const COMMANDS: Readonly<Record<string, string>> = {
   showToolOutput: "cimp.showValidationOutput",
   importRules: "cimp.importRulePacks",
   removeRules: "cimp.removeRulePack",
+  teamFolder: "cimp.selectTeamRulesFolder",
+  shareRules: "cimp.shareRules",
+  getTeamRules: "cimp.getTeamRules",
 };
 
 /** One page that shows the whole migration. It renders the session's state and runs commands. */
@@ -66,6 +69,7 @@ export class DashboardPanel implements vscode.Disposable {
     private readonly assessor: TargetAssessor,
     private readonly knowledge: KnowledgeBase,
     private readonly waitingFixes: () => number,
+    private readonly teamFolder: () => string | undefined,
   ) {
     this.subscription = session.onDidChange(() => this.refresh());
   }
@@ -117,12 +121,14 @@ export class DashboardPanel implements vscode.Disposable {
       return;
     }
     const { state } = this.session;
+    const teamFolder = this.teamFolder();
     const sections = renderDashboard({
       state,
       targets: state ? buildTargetChoices(state, this.assessor) : [],
       importedPacks: this.knowledge.imported.map(({ pack }) => ({ id: pack.id, title: pack.title, rules: pack.rules.length, learned: isLearned(pack.id) })),
       filter: this.filter,
       waitingFixes: this.waitingFixes(),
+      ...(teamFolder === undefined ? {} : { teamFolder }),
       ...(this.scan && this.scan.root === state?.workspaceRoot ? { scannedPath: this.scan.path } : {}),
     });
     const changed = Object.fromEntries(Object.entries(sections).filter(([id, content]) => this.sent[id] !== content));

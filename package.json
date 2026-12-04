@@ -243,8 +243,34 @@
         "command": "cimp.saveLearnedFixes",
         "title": "Save Fixes That Claude Found",
         "category": "CIMP"
+      },
+      {
+        "command": "cimp.selectTeamRulesFolder",
+        "title": "Select Team Rules Folder",
+        "category": "CIMP"
+      },
+      {
+        "command": "cimp.shareRules",
+        "title": "Share Rules with Team",
+        "category": "CIMP"
+      },
+      {
+        "command": "cimp.getTeamRules",
+        "title": "Get Team Rules",
+        "category": "CIMP"
       }
     ],
+    "configuration": {
+      "title": "CIMP",
+      "properties": {
+        "cimp.teamRulesFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of a folder that your team shares, for example a synchronized OneDrive or SharePoint folder. **CIMP: Share Rules with Team** writes to it, and CIMP tells you about new rules in it. Leave it empty to share nothing."
+        }
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         {

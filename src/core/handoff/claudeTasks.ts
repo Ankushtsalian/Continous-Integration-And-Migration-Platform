@@ -3,10 +3,12 @@ import type { TaskAnswer } from "../../models/taskAnswer";
 import type { Finding, MigrationPlan } from "../../models/migrationPlan";
 import type { ProjectLinks } from "../../models/sourceAnalysis";
 import { unique } from "../../utils/guards";
+import { hashText } from "../../utils/hash";
 import { uniqueFindings } from "../reporting/releaseImpact";
 import { GUIDE_FILE, LEARNED_FILE, TASK_FOLDER } from "./answers";
 
 export const CHECK_FILE = "check.cjs";
+const DEFAULT_FILE = "tasks.md";
 /** The check prints the places that are left, so a long list is not needed here. */
 const MAX_PLACES = 25;
 const MAX_TEXT = 320;
@@ -36,9 +38,10 @@ interface Task {
 
 /**
  * Creates the work for one finding, or for everything that needs attention and has no
- * automatic change. Names places and never quotes source code.
+ * automatic change. Names places and never quotes source code. `path` is the file or folder
+ * to which `scanPath` limited the state.
  */
-export function createTaskList(state: MigrationSessionState, ruleId?: string): TaskList | undefined {
+export function createTaskList(state: MigrationSessionState, ruleId?: string, path?: string): TaskList | undefined {
   if (state.planning.status !== "ready") {
     return undefined;
   }
@@ -60,8 +63,8 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string): T
   if (count === 0) {
     return undefined;
   }
-  const file = ruleId === undefined ? "tasks.md" : `tasks-${ruleId.replace(/[^\w.-]/g, "_")}.md`;
-  const check = `node ${TASK_FOLDER}/${CHECK_FILE}${ruleId === undefined ? "" : ` ${file}`}`;
+  const file = fileName(ruleId, path);
+  const check = `node ${TASK_FOLDER}/${CHECK_FILE}${file === DEFAULT_FILE ? "" : ` ${file}`}`;
   let number = 0;
   const answered = single
     ? []
@@ -70,10 +73,13 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string): T
         return finding.status !== "not-found" && answer && !isOutdated(finding, answer) ? [{ id: finding.rule.id, answer }] : [];
       });
   const lines = [
-    `<!-- cimp-tasks scope=${single ? "all" : "manual"} -->`,
+    `<!-- cimp-tasks scope=${single ? "all" : "manual"}${path === undefined ? "" : ` path=${encodeURIComponent(path)}`} -->`,
     `# ${versionsOf(stage)}: ${count === 1 ? "1 task" : `${count} tasks`}`,
     "",
     ...instructions(state, stage, check),
+    ...(path === undefined || path === ""
+      ? []
+      : [`- Work only in \`${oneLine(path).replaceAll("`", "'")}\`. Change another file only if your fix would break it.`]),
     ...used.flatMap(({ title, note, tasks }: Section) => [
       "",
       `## ${title}`,
@@ -95,6 +101,14 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string): T
     count,
     prompt: `Read ${TASK_FOLDER}/${file} and follow it. Work through the tasks until the command ${check} prints DONE.`,
   };
+}
+
+/** `readAnswers` leaves out the lists of a path, because they say nothing about the rest of the project. */
+function fileName(ruleId: string | undefined, path: string | undefined): string {
+  if (path !== undefined) {
+    return `path-${hashText(JSON.stringify([path, ruleId])).slice(0, 10)}.md`;
+  }
+  return ruleId === undefined ? DEFAULT_FILE : `tasks-${ruleId.replace(/[^\w.-]/g, "_")}.md`;
 }
 
 interface Section {

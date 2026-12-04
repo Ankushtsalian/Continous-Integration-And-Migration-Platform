@@ -1,8 +1,11 @@
 import type { SourceUsage } from "../../models/sourceAnalysis";
 import { GUIDE_FILE, LEARNED_FILE, TASK_FOLDER } from "./answers";
 import type { SourceRule } from "../../models/sourceRule";
+import { contains } from "../path-scan/pathScan";
 
 const TASK = /^\s*- \[([ xX!])\] (T\d+) `([^`]+)`/;
+/** Only the first line can limit the list. */
+const PATH = /^<!-- cimp-tasks scope=\w+ path=(\S*) -->/;
 const MAX_LINES = 15;
 
 export interface TaskCheck {
@@ -30,11 +33,12 @@ export function checkTasks(
   }
   // In a list of everything, places with an automatic change are left to CIMP.
   const withAutomatic = taskFile.includes("cimp-tasks scope=all");
+  const path = decodeURIComponent(PATH.exec(taskFile)?.[1] ?? "");
   const left = tasks.map((task) => {
     const ids = new Set(sourceRulesFor(task.ruleId).map((rule) => rule.id));
     const places = usages.filter(
       (usage) =>
-        ids.has(usage.sourceRuleId) && usage.certainty === "certain" && (withAutomatic || usage.changeId === undefined),
+        ids.has(usage.sourceRuleId) && contains(path, usage.file) && usage.certainty === "certain" && (withAutomatic || usage.changeId === undefined),
     );
     return { ...task, places };
   });

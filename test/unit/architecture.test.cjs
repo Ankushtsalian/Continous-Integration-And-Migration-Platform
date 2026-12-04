@@ -54,7 +54,7 @@ test("there are no circular imports", () => {
 
 test("only approved modules can start processes or write files", () => {
   const users = (specifier) => sources.filter(({ imports }) => imports.some((item) => item.endsWith(specifier))).map(({ name }) => name).sort();
-  assert.deepEqual(users("/atomicFile"), ["core/handoff/TaskFolder.ts", "core/workspace/WorkspaceWriter.ts", "rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts"]);
+  assert.deepEqual(users("/atomicFile"), ["core/handoff/TaskFolder.ts", "core/workspace/WorkspaceWriter.ts", "rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts", "rules/imported/TeamFolder.ts"]);
   assert.deepEqual(users("/WorkspaceWriter"), ["core/migration-executor/MigrationExecutor.ts"]);
   for (const { name, text, imports } of sources) {
     if (imports.includes("node:child_process")) {

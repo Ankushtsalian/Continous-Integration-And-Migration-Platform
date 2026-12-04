@@ -27,6 +27,7 @@ import { preparePackageTask } from "./commands/packageTasks";
 import { selectMigrationScope, selectMigrationStrategy } from "./commands/planOptions";
 import { importRulePacks, removeRulePack, type RuleUser } from "./commands/rulePacks";
 import { scanFileOrFolder } from "./commands/scanPath";
+import { TeamRules } from "./commands/teamRules";
 import { overrideSourceVersion, selectTargetVersion } from "./commands/selectVersions";
 import type { RuleCompiler, SourceAnalyzer, SyntaxChecker } from "./core/contracts";
 import { HandoverTracker } from "./core/migration-executor/HandoverTracker";
@@ -115,7 +116,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
   const reports = new ReportDocumentProvider(session);
   const previews = new ChangePreviewProvider(session);
   const analyze = (): Promise<void> => analyzeWorkspace(session, logger);
-  const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge, () => lessons.waiting);
+  const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge, () => lessons.waiting, () => team.folder);
   const assistant = new MigrationAssistant(
     session,
     () => ({ analyzer: sourceAnalyzer, sourceRulesFor: (ruleId) => knowledge.registry.sourceRulesFor(ruleId) }),
@@ -133,6 +134,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     },
   };
   const lessons = new LessonKeeper(session, knowledge, ruleUser, context.workspaceState, logger);
+  const team = new TeamRules(knowledge, ruleUser, context.globalState, logger);
+  const analyzeAndCheckTeam = async (): Promise<void> => {
+    await analyze();
+    void team.check();
+  };
   const checkProgram = {
     runtime: process.execPath,
     script: context.asAbsolutePath("dist/check.js"),
@@ -148,6 +154,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     assistant,
     lessons,
     lessons.onDidChange(() => dashboard.refresh()),
+    team,
+    team.onDidChange(() => dashboard.refresh()),
     vscode.window.createTreeView("cimp.projectAnalysis", { treeDataProvider: tree, showCollapseAll: true }),
     vscode.workspace.registerTextDocumentContentProvider(ReportDocumentProvider.scheme, reports),
     vscode.workspace.registerTextDocumentContentProvider(ChangePreviewProvider.scheme, previews),
@@ -184,8 +192,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
         state?.runs.some((run) => run.status === "applying") === true,
       );
     }),
-    registerCommand("cimp.analyzeWorkspace", analyze),
-    registerCommand("cimp.refreshAnalysis", analyze),
+    registerCommand("cimp.analyzeWorkspace", analyzeAndCheckTeam),
+    registerCommand("cimp.refreshAnalysis", analyzeAndCheckTeam),
     registerCommand("cimp.scanPath", (input?: unknown) => scanFileOrFolder(session, logger, (path) => dashboard.showScan(path), input)),
     registerCommand("cimp.selectTargetVersion", (input?: unknown) => selectTargetVersion(session, assessor, input)),
     registerCommand("cimp.overrideSourceVersion", (input?: unknown) => overrideSourceVersion(session, assessor, input)),
@@ -228,6 +236,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.openDashboard", () => dashboard.show()),
     registerCommand("cimp.importRulePacks", (input?: unknown) => importRulePacks(knowledge, ruleUser, input)),
     registerCommand("cimp.removeRulePack", (input?: unknown) => removeRulePack(knowledge, ruleUser, input)),
+    registerCommand("cimp.selectTeamRulesFolder", (input?: unknown) => team.selectFolder(input)),
+    registerCommand("cimp.shareRules", () => team.share()),
+    registerCommand("cimp.getTeamRules", () => team.review()),
     registerCommand("cimp.showOutput", () => output.show()),
   );
   logger.log("info", "CIMP activated", {
@@ -242,6 +253,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
       `CIMP could not load these imported rule packs: ${notLoaded.map(({ id, reason }) => `${id} (${reason})`).join(" ")}`,
     );
   }
+  void team.check();
   return { getState: () => session.state };
 }
 

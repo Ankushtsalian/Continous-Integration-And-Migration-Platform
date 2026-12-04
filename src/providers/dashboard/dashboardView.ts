@@ -42,6 +42,8 @@ export interface DashboardInput {
   readonly waitingFixes?: number;
   /** A file or folder of the project, to which the lists of changes are limited. */
   readonly scannedPath?: string;
+  /** Through which the rules of a team are shared. */
+  readonly teamFolder?: string;
 }
 
 const STATUSES: readonly { status: FindingStatus; label: string; icon: string }[] = [
@@ -74,13 +76,13 @@ export function renderDashboard(input: DashboardInput): DashboardSections {
     overview: state ? renderOverview(state, plan) : empty,
     scan: renderScan(state, scan),
     impact: shownPlan ? renderImpact(shownPlan, filter) : empty,
-    findings: shown && shownPlan ? renderFindings(shown, shownPlan, filter, input.waitingFixes ?? 0, scan !== undefined) : empty,
+    findings: shown && shownPlan ? renderFindings(shown, shownPlan, filter, input.waitingFixes ?? 0, scan?.path) : empty,
     changes: shown ? renderChanges(shown, scan !== undefined) : empty,
     plan: state ? renderPlan(state, plan) : empty,
     evidence: state ? renderEvidence(state) : empty,
     validation: state?.target ? renderValidation(state) : empty,
     history: state ? renderHistory(state.runs) : empty,
-    rules: renderRules(importedPacks),
+    rules: renderRules(importedPacks, input.teamFolder),
   };
   return Object.fromEntries(Object.entries(sections).map(([id, markup]) => [id, markup.toString()]));
 }
@@ -322,7 +324,8 @@ function renderFindings(
   plan: MigrationPlan,
   filter: DashboardFilter,
   waiting: number,
-  isLimited: boolean,
+  /** Set if the state is limited to it. */
+  path: string | undefined,
 ): Markup {
   const changes = reviewedChanges(state);
   const changesOf = ({ usages = [] }: Finding): readonly ReviewedChange[] => {
@@ -350,7 +353,7 @@ function renderFindings(
   const list = (items: typeof findings): Markup =>
     html`<ul class="findings">${items
       .slice(0, MAX_FINDINGS)
-      .map(({ finding, proposed }) => renderFinding(finding, proposed, taskFor(finding, state.metadata), answerFor(state, finding), stageOf(finding)))}</ul>
+      .map(({ finding, proposed }) => renderFinding(finding, proposed, taskFor(finding, state.metadata), answerFor(state, finding), stageOf(finding), path))}</ul>
       ${items.length > MAX_FINDINGS && html`<p>${items.length - MAX_FINDINGS} more are in the migration plan.</p>`}`;
   return html`<h2>${filter.severity === "breaking" ? "Breaking changes" : "Changes"} (${findings.length})</h2>
     ${findings.length === 0 && html`<p>No change matches the filter.</p>`}
@@ -364,8 +367,8 @@ function renderFindings(
           }</p>`
     }
     ${waiting > 0 && html`<p class="buttons">${button(`Save ${waiting === 1 ? "1 fix" : `${waiting} fixes`} from Claude`, "saveFixes", undefined, { primary: true })}<span class="muted">Not saved yet. Auto-fix can use them only after this</span></p>`}
-    ${changes.length > 0 && renderReviewButtons(state, isLimited)}
-    ${!isLimited && renderClaudeButton(state)}
+    ${changes.length > 0 && renderReviewButtons(state, path !== undefined)}
+    ${renderClaudeButton(state, path)}
     ${list(checked)}
     ${
       unchecked.length > 0 &&
@@ -375,12 +378,12 @@ function renderFindings(
 }
 
 /** Claude Code gets only what CIMP cannot change itself. */
-function renderClaudeButton(state: MigrationSessionState): Markup | false {
-  const tasks = createTaskList(state);
+function renderClaudeButton(state: MigrationSessionState, path: string | undefined): Markup | false {
+  const tasks = createTaskList(state, undefined, path);
   if (!tasks) {
-    return state.answers.size > 0 && html`<p>Nothing is left for Claude. Its answers are kept until the code changes.</p>`;
+    return path === undefined && state.answers.size > 0 && html`<p>Nothing is left for Claude. Its answers are kept until the code changes.</p>`;
   }
-  return html`<p class="buttons">${button(`Fix ${plural(tasks.count, "open issue")} with Claude`, "claude", undefined, { primary: true, title: "Prepare everything that needs attention for Claude Code" })}<span class="muted">Everything marked By hand, and what needs your review. You start it in Claude Code</span></p>`;
+  return html`<p class="buttons">${button(`Fix ${plural(tasks.count, "open issue")} with Claude`, "claude", path === undefined ? undefined : { path }, { primary: true, title: "Prepare everything that needs attention for Claude Code" })}<span class="muted">Everything marked By hand${path !== undefined && " in the scanned path"}, and what needs your review. You start it in Claude Code</span></p>`;
 }
 
 /** For all changes, including those of version files, which belong to no entry of the list. */
@@ -480,6 +483,7 @@ function renderFinding(
   task: PackageTask | undefined,
   answer: TaskAnswer | undefined,
   stage: number,
+  path: string | undefined,
 ): Markup {
   const { rule, status, evidence, explanation, solutions = [] } = finding;
   const look = STATUSES.find((item) => item.status === status);
@@ -522,7 +526,7 @@ function renderFinding(
   }${
     status !== "not-found" &&
     !isAutomatic(finding, proposed) &&
-    button("Claude", "claude", { ruleId: rule.id }, { title: `Fix with Claude: ${plain(rule.title)}` })
+    button("Claude", "claude", { ruleId: rule.id, ...(path === undefined ? {} : { path }) }, { title: `Fix with Claude: ${plain(rule.title)}` })
   }</div></li>`;
 }
 
@@ -692,7 +696,7 @@ function renderHistory(runs: readonly MigrationRun[]): Markup {
     })}`;
 }
 
-function renderRules(all: DashboardInput["importedPacks"]): Markup {
+function renderRules(all: DashboardInput["importedPacks"], teamFolder: string | undefined): Markup {
   const packs = all.filter((pack) => !pack.learned);
   const learned = all.filter((pack) => pack.learned);
   const items = (list: typeof all): Markup =>
@@ -701,5 +705,13 @@ function renderRules(all: DashboardInput["importedPacks"]): Markup {
     <p>CIMP contains rules for Node.js. You can add rules of your own from local files.</p>
     ${packs.length > 0 && items(packs)}
     ${learned.length > 0 && html`<details data-key="learned"><summary><span class="title">Learned from Claude (${learned.length})</span> <span class="muted">Used in every project</span></summary>${items(learned)}</details>`}
-    <p class="buttons">${button("Import rule packs", "importRules")}${all.length > 0 && button("Remove a rule pack", "removeRules")}</p>`;
+    <p class="buttons">${button("Import rule packs", "importRules")}${all.length > 0 && button("Remove a rule pack", "removeRules")}</p>
+    <h3>Team</h3>
+    ${
+      teamFolder === undefined
+        ? html`<p>Share your rules, and what Claude solved, through a folder that your team has in OneDrive, SharePoint or on a network drive.</p>
+          <p class="buttons">${button("Select the team folder", "teamFolder")}</p>`
+        : html`<p>Team folder: ${teamFolder}</p>
+          <p class="buttons">${button("Share with team", "shareRules")}${button("Get team rules", "getTeamRules")}${button("Change the folder", "teamFolder")}</p>`
+    }`;
 }

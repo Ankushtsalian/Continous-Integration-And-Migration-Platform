@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { TASK_FOLDER } from "../core/handoff/answers";
 import { createTaskList } from "../core/handoff/claudeTasks";
 import { writeTaskFolder, type CheckProgram } from "../core/handoff/TaskFolder";
+import { scanPath } from "../core/path-scan/pathScan";
 import { KEEP_FIXES, type LessonKeeper } from "./learn";
 import type { Logger } from "../core/contracts";
 import type { MigrationSession } from "../core/migration-orchestrator/MigrationSession";
@@ -14,6 +15,7 @@ const CONSENT = "cimp.claudeExplained.3";
 
 /**
  * Prepares work for Claude Code, for one finding or for everything that needs attention.
+ * `input` can also limit it to one file or folder.
  * CIMP only writes the task list and opens Claude Code with a prompt. The developer sends it.
  */
 export async function fixWithClaude(
@@ -29,6 +31,7 @@ export async function fixWithClaude(
     return;
   }
   const ruleId = isRecord(input) && typeof input.ruleId === "string" ? input.ruleId : undefined;
+  const path = isRecord(input) && typeof input.path === "string" ? input.path : undefined;
   // What Claude solved before must not go to Claude again.
   await lessons.keeper.update();
   if (!session.state) {
@@ -42,15 +45,15 @@ export async function fixWithClaude(
     void vscode.window.showErrorMessage(`The project could not be analyzed. ${error instanceof Error ? error.message : ""}`);
     return;
   }
-  const tasks = createTaskList(state, ruleId);
+  const tasks = createTaskList(limit(state, path), ruleId, path);
   if (!tasks) {
     void vscode.window.showInformationMessage(
-      state.planning.status === "ready" ? "There is nothing open for Claude." : "Select a source and a target version first.",
+      state.planning.status === "ready" ? `There is nothing open for Claude${path ? ` in ${path}` : ""}.` : "Select a source and a target version first.",
     );
     return;
   }
   if (ruleId === undefined) {
-    const choice = await offerAutoFix(session);
+    const choice = await offerAutoFix(session, path);
     if (choice === "fixed") {
       // The rest, if there is any, goes to Claude.
       return fixWithClaude(session, program, memory, lessons, logger, input);
@@ -92,10 +95,16 @@ export async function fixWithClaude(
   await openClaude(state.workspaceRoot, tasks.prompt, tasks.count);
 }
 
+function limit(state: MigrationSessionState, path: string | undefined): MigrationSessionState {
+  return path === undefined ? state : scanPath(state, path).state;
+}
+
 /** Whatever CIMP can do itself comes first, including fixes that it learned from Claude. */
-async function offerAutoFix(session: MigrationSession): Promise<"fixed" | "continue" | "stop"> {
-  const count = (): number => (session.state ? fixableChanges(reviewedChanges(session.state)).length : 0);
-  const automatic = count();
+async function offerAutoFix(session: MigrationSession, path: string | undefined): Promise<"fixed" | "continue" | "stop"> {
+  const fixable = (): string[] =>
+    session.state ? fixableChanges(reviewedChanges(limit(session.state, path))).map(({ change }) => change.id) : [];
+  const changeIds = fixable();
+  const automatic = changeIds.length;
   if (automatic === 0) {
     return "continue";
   }
@@ -106,8 +115,8 @@ async function offerAutoFix(session: MigrationSession): Promise<"fixed" | "conti
     "Continue with Claude",
   );
   if (choice === "Auto-Fix First") {
-    await vscode.commands.executeCommand("cimp.autoFix");
-    return count() < automatic ? "fixed" : "stop";
+    await vscode.commands.executeCommand("cimp.autoFix", { changeIds });
+    return fixable().length < automatic ? "fixed" : "stop";
   }
   return choice === "Continue with Claude" ? "continue" : "stop";
 }

@@ -154,6 +154,9 @@ exports.run = async () => {
     assert.match(questions.at(-1), /Press Enter in the terminal/);
     assert.match(await readTasks(), /^- \[ \] T1 /m);
     assert.ok(vscode.window.terminals.some(({ name }) => name === "CIMP: Claude"));
+    // A scanned path gets its own list, or the message that nothing is open there.
+    await vscode.commands.executeCommand("cimp.fixWithClaude", { path: "src/legacy.js" });
+    assert.match(questions.at(-1), /nothing open for Claude in src\/legacy\.js/);
     // After a handover, fixes are saved without a question.
     questions.length = 0;
     await writeDown(2);
@@ -234,6 +237,31 @@ exports.run = async () => {
     }
     const hasRule = () => JSON.stringify(api.getState().planning).includes('"acme-client"');
     assert.ok(hasRule(), questions.at(-1));
+
+    // Team rules: share the pack, lose it, and get it back from the folder.
+    const teamFolder = fs.mkdtempSync(path.join(os.tmpdir(), "cimp-smoke-team-"));
+    const { showQuickPick } = vscode.window;
+    const isAcme = (item) => item.candidate?.item.id === "acme-rules" || item.offer?.file.id === "acme-rules";
+    vscode.window.showQuickPick = async (items) => items.filter(isAcme);
+    vscode.window.showInformationMessage = async (message, options, ...items) =>
+      (questions.push(message), options?.modal ? items.find((item) => ["Share", "Use Rules"].includes(item)) : undefined);
+    try {
+      await vscode.commands.executeCommand("cimp.selectTeamRulesFolder", teamFolder);
+      assert.ok(questions.some((text) => /team folder is ready/.test(text)), questions.join(" | "));
+      await vscode.commands.executeCommand("cimp.shareRules");
+      assert.ok(questions.some((text) => /put 1 rule into the team folder/.test(text)), questions.join(" | "));
+      assert.equal(fs.readdirSync(teamFolder).length, 1);
+      await vscode.commands.executeCommand("cimp.removeRulePack", "acme-rules");
+      assert.ok(!hasRule());
+      await vscode.commands.executeCommand("cimp.getTeamRules");
+      assert.ok(questions.some((text) => /rules of your team are active/.test(text)), questions.join(" | "));
+      assert.ok(hasRule());
+      await vscode.commands.executeCommand("cimp.getTeamRules");
+      assert.ok(questions.some((text) => /You have all usable rules/.test(text)), questions.join(" | "));
+    } finally {
+      vscode.window.showQuickPick = showQuickPick;
+      fs.rmSync(teamFolder, { recursive: true, force: true });
+    }
     await vscode.commands.executeCommand("cimp.removeRulePack", "acme-rules");
     assert.ok(!hasRule());
   } finally {

@@ -20,6 +20,7 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 - **Finds affected code** with a JavaScript and TypeScript parser, not text search. 136 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
 - **Proposes code changes** for 65 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
 - **Scans one file or folder.** Type a path in the dashboard, or right-click it in the Explorer. The lists of changes then show only that path, and Auto-fix above them changes only that path.
+- **Shares rules in a team** through a folder in OneDrive, SharePoint, a network drive or another Git repository. Nothing is added to your project, and CIMP itself uses no network.
 - **Works in the editor.** Outdated code is underlined while you type, and the light bulb (`Ctrl+.`) updates one place or the whole file. `source.fixAll.cimp` does it on save.
 - **Hands the rest to Claude Code.** One button prepares a short task list with a check that Claude repeats until everything is done. CIMP stays offline: you start Claude Code, which sends the code it reads to Anthropic.
 - **Remembers what Claude found.** You agree to this once, before the first handover. Then a fix becomes an automatic change for every project, so Claude is asked only once. Fixes that differ in each place become a known solution for the next task list. Answers are kept until the code changes.
@@ -42,6 +43,9 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 | --- | --- |
 | CIMP: Open Dashboard | See and control the whole migration on one page |
 | CIMP: Analyze Workspace | Scan the project |
+| CIMP: Select Team Rules Folder | Choose the folder through which your team shares rules |
+| CIMP: Share Rules with Team | Copy your rules, and fixes from Claude, to that folder |
+| CIMP: Get Team Rules | Review and take over the rules of your team |
 | CIMP: Scan File or Folder | See and fix only what the migration changes in one path |
 | CIMP: Refresh Analysis | Scan again and keep your selections |
 | CIMP: Select Target Node.js Version | Choose or type a target; does not rescan |

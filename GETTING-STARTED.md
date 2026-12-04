@@ -146,7 +146,7 @@ To update code on every save, add this to your VS Code settings. It leaves out h
 
 1. Right-click a file or folder in the Explorer and select **Scan File or Folder**. Or type its path under **Scan a file or folder** in the dashboard, such as `src/auth.js`, `src` or a full path.
 2. If you have not set a target yet, choose one.
-3. The lists of changes now show only that path. **Auto-fix** changes only that path too.
+3. The lists of changes now show only that path. **Auto-fix** and **Fix ... open issues with Claude** cover only that path too. Claude then gets only the places that CIMP found there. Changes that CIMP has no check for are in the list for the whole project.
 4. Select **Show the whole project** to see everything again.
 
 CIMP reads the saved files. Save your edits and select **Scan again** to update the list. The path must be in the folder that is open in VS Code. CIMP still analyzes the whole project, because other files can decide what one file needs.
@@ -243,7 +243,7 @@ The **CIMP** icon on the left opens the same information as a list. Use it if yo
 - Hover over an item to see details and its buttons.
 - Select an item under **Version evidence** to open the file it came from.
 
-You can also add rules about your own libraries. See [RULE-PACKS.md](RULE-PACKS.md).
+You can also add rules about your own libraries, and share them and the fixes from Claude with your team. See [RULE-PACKS.md](RULE-PACKS.md).
 
 ## If something goes wrong
 

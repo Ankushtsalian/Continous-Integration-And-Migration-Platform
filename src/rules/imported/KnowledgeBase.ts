@@ -3,14 +3,16 @@ import path from "node:path";
 import type { Logger, RuleCompiler } from "../../core/contracts";
 import type { RulePack } from "../../models/migrationRule";
 import type { SourceRulePack } from "../../models/sourceRule";
-import { errorCode, unique } from "../../utils/guards";
+import { asRecord, errorCode, unique } from "../../utils/guards";
 import { RulePackError } from "../loader/fields";
 import { parsePack, type Knowledge } from "../loader/rulePackLoader";
 import { RuleRegistry } from "../registry/RuleRegistry";
-import { readLessons, type LessonProblem } from "./lessons";
+import { isLearned, readLessons, type LessonProblem } from "./lessons";
 import type { ImportedPackStore, StoredPack } from "./ImportedPackStore";
 
 const MAX_BYTES = 2_000_000;
+/** Tells fixes that this person got from Claude from those of somebody else. */
+const OWN_LESSONS = "learned.json";
 export const RULE_PACK_EXTENSIONS = ["json", "js", "cjs", "mjs", "ts", "cts", "mts"] as const;
 
 type AnyPack = RulePack | SourceRulePack;
@@ -126,10 +128,11 @@ export class KnowledgeBase {
     const accepted = new Map<string, LearnedLesson>();
     for (const { ruleId, document, pack, solution, example } of lessons) {
       const known = this.active.find(({ id }) => id === pack.id);
-      if (known && JSON.stringify(known.document) === JSON.stringify(document)) {
+      // The person chose the version of the team. An older file in a project must not undo that.
+      if (known && (known.fileName !== OWN_LESSONS || JSON.stringify(known.document) === JSON.stringify(document))) {
         continue;
       }
-      const item = { id: pack.id, importedAt: this.now().toISOString(), fileName: "learned.json", document, pack };
+      const item = { id: pack.id, importedAt: this.now().toISOString(), fileName: OWN_LESSONS, document, pack };
       const [rule] = "coverage" in pack ? [] : pack.rules;
       try {
         await this.select([item]);
@@ -154,6 +157,68 @@ export class KnowledgeBase {
       problems,
       covered,
     };
+  }
+
+  /**
+   * Checks packs that other people shared, each on its own, so that one that does not fit
+   * stops no other. Changes nothing: `install` keeps the selection.
+   */
+  public async inspectShared(
+    files: readonly { readonly fileName: string; readonly document: unknown; readonly pack: AnyPack }[],
+  ): Promise<{
+    readonly selection?: PackImport;
+    readonly problems: readonly { readonly id: string; readonly reason: string }[];
+  }> {
+    const importedAt = this.now().toISOString();
+    let waiting: ImportedPack[] = files.map(({ fileName, document, pack }) => ({
+      id: pack.id,
+      importedAt,
+      fileName: fileName === OWN_LESSONS ? `team-${fileName}` : fileName,
+      document,
+      pack,
+    }));
+    let selection: PackImport | undefined;
+    let problems: { id: string; reason: string }[] = [];
+    let progress = true;
+    // A pack can refer to rules of another one, so failed ones get another chance.
+    while (waiting.length > 0 && progress) {
+      progress = false;
+      problems = [];
+      const failed: ImportedPack[] = [];
+      for (const item of waiting) {
+        try {
+          const next = await this.select([...(selection?.packs ?? []), item]);
+          await this.checkLesson(item);
+          selection = next;
+          progress = true;
+        } catch (error) {
+          failed.push(item);
+          problems.push({ id: item.id, reason: reasonOf(error) });
+        }
+      }
+      waiting = failed;
+    }
+    return { ...(selection ? { selection } : {}), problems };
+  }
+
+  /** A shared fix from Claude has to meet the same conditions as one that was just written down. */
+  private async checkLesson({ id, document, pack }: ImportedPack): Promise<void> {
+    if (!isLearned(id) || "coverage" in pack) {
+      return;
+    }
+    const { before, after } = asRecord(asRecord(document).example);
+    for (const rule of pack.rules) {
+      if (rule.patterns.some(({ fix }) => fix && fix.risk !== "high")) {
+        throw new RulePackError("A learned fix must be high risk.");
+      }
+      if (typeof before !== "string" || typeof after !== "string") {
+        throw new RulePackError("A learned rule needs its example.");
+      }
+      const problem = await this.compiler.testExample(rule, { before, after });
+      if (problem !== undefined) {
+        throw new RulePackError(problem);
+      }
+    }
   }
 
   private async select(packs: readonly ImportedPack[]): Promise<PackImport> {

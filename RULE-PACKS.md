@@ -133,3 +133,27 @@ A pattern can describe an automatic replacement with `fix`: an `action`, `risk`,
 A source rule pack can also have `solutions`, a list of `{ appliesTo, text }`. The dashboard and the task lists for Claude show the text with the rule. CIMP creates such packs itself from fixes that Claude found. Their ids start with `learned/`.
 
 The built-in packs in `migration-rules/node/source-rules` have an example of each.
+
+## Share rules with your team
+
+CIMP can share rule packs, and what Claude solved, through a folder that everyone in the team has. It does not matter who synchronizes the folder: OneDrive, SharePoint, a network drive, or a Git repository only for rules. Your project does not change.
+
+Set it up once:
+
+1. Create a folder in a SharePoint or Teams library. Give edit permission to those who share rules, and view permission to the others.
+2. Everyone opens the folder in SharePoint and selects **Sync** or **Add shortcut to OneDrive**.
+3. In the File Explorer, right-click the folder and select **Always keep on this device**.
+4. In VS Code, run **CIMP: Select Team Rules Folder**. The setting `cimp.teamRulesFolder` belongs to your computer, because the path is different for everyone.
+
+Then:
+
+- **Share:** run **CIMP: Share Rules with Team**, or use **Share with team** in the dashboard. Choose the rules. **Show Contents** shows exactly what the others can read. Check it for secrets and private names.
+- **Get:** CIMP looks into the folder when it starts and when you analyze the project, and tells you about new, changed and removed rules. Nothing is used before you agree. **CIMP: Get Team Rules** shows every difference, also rules that you declined before.
+
+Good to know:
+
+- Each rule pack is one JSON file. You can also import it with **CIMP: Import Rule Packs**.
+- CIMP keeps its own copy, so accepted rules work without the folder.
+- If two people save the same rule at the same time, OneDrive can keep two files. CIMP shows both versions. Take over the right one, and then share it to replace both.
+- A rule that you took over from the team is not replaced by a later answer of Claude. Remove it first if you want your own.
+- Everyone with edit permission can share rules. CIMP tests learned fixes on their example again, but only you can decide whether a rule is right.
