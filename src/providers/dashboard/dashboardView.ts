@@ -1,0 +1,474 @@
+import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
+import { isWebLink } from "../../core/reporting/markdown";
+import { releaseImpact, uniqueFindings } from "../../core/reporting/releaseImpact";
+import { STATUS_TEXT } from "../../core/reporting/validationReport";
+import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
+import type { MigrationRun, ValidationResult, ValidationStatus } from "../../models/execution";
+import { applicableChanges, reviewedChanges, type MigrationSessionState } from "../../models/migration";
+import { PLAN_AREAS, type Finding, type FindingStatus, type MigrationPlan } from "../../models/migrationPlan";
+import type { RuleSeverity } from "../../models/migrationRule";
+import type { ReviewedChange } from "../../models/sourceAnalysis";
+import { unique } from "../../utils/guards";
+import type { VersionChoice } from "../versionChoices";
+import { html, type Markup } from "./html";
+
+/** Long lists would make the page slow. The sidebar and the reports have everything. */
+const MAX_FINDINGS = 150;
+const MAX_FILES = 100;
+const MAX_EVIDENCE = 20;
+
+export const SEVERITY_FILTERS = {
+  breaking: { label: "Breaking", severities: ["breaking"] },
+  warning: { label: "Breaking and warnings", severities: ["breaking", "warning"] },
+  all: { label: "All", severities: ["breaking", "warning", "info"] },
+} as const satisfies Record<string, { label: string; severities: readonly RuleSeverity[] }>;
+
+export interface DashboardFilter {
+  readonly severity: keyof typeof SEVERITY_FILTERS;
+  /** Leaves out changes for which no use was found. */
+  readonly openOnly: boolean;
+}
+
+export interface DashboardInput {
+  readonly state: MigrationSessionState | undefined;
+  readonly targets: readonly VersionChoice[];
+  readonly importedPacks: readonly { readonly id: string; readonly title: string; readonly rules: number }[];
+  readonly filter: DashboardFilter;
+}
+
+const STATUSES: readonly { status: FindingStatus; label: string; icon: string }[] = [
+  { status: "affected", label: "Found in this project", icon: "✕" },
+  { status: "review", label: "Needs your review", icon: "!" },
+  { status: "not-checked", label: "Not checked", icon: "?" },
+  { status: "not-found", label: "No use found", icon: "✓" },
+];
+const VALIDATION_LOOK: Readonly<Record<ValidationStatus, { icon: string; tone: string }>> = {
+  failed: { icon: "✕", tone: "affected" },
+  warning: { icon: "!", tone: "review" },
+  "not-available": { icon: "?", tone: "not-checked" },
+  manual: { icon: "?", tone: "not-checked" },
+  passed: { icon: "✓", tone: "not-found" },
+};
+
+/** The sections of the page, by the id of the element they fill. */
+export type DashboardSections = Readonly<Record<string, string>>;
+
+export function renderDashboard(input: DashboardInput): DashboardSections {
+  const { state, filter, importedPacks } = input;
+  const empty = html``;
+  const plan = state?.planning.status === "ready" ? state.planning.plans[state.planning.selected] : undefined;
+  const sections: Record<string, Markup> = {
+    header: renderHeader(input),
+    progress: state ? renderProgress(state) : empty,
+    overview: state ? renderOverview(state, plan) : empty,
+    impact: plan ? renderImpact(plan, filter) : empty,
+    findings: plan ? renderFindings(plan, filter) : empty,
+    changes: state ? renderChanges(state) : empty,
+    plan: state ? renderPlan(state, plan) : empty,
+    evidence: state ? renderEvidence(state) : empty,
+    validation: state?.target ? renderValidation(state) : empty,
+    history: state ? renderHistory(state.runs) : empty,
+    rules: renderRules(importedPacks),
+  };
+  return Object.fromEntries(Object.entries(sections).map(([id, markup]) => [id, markup.toString()]));
+}
+
+/** `argument` reaches the extension as JSON, which checks it before it does anything. */
+function button(
+  label: string,
+  action: string,
+  argument?: unknown,
+  options: { primary?: boolean; pressed?: boolean; title?: string } = {},
+): Markup {
+  return html`<button type="button" data-action="${action}" data-argument="${JSON.stringify(argument ?? null)}"${
+    options.primary === true && html` class="primary"`
+  }${options.pressed !== undefined && html` aria-pressed="${String(options.pressed)}"`}${
+    options.title !== undefined && html` title="${options.title}" aria-label="${options.title}"`
+  }>${label}</button>`;
+}
+
+function fileLink(path: string, line?: number): Markup {
+  const label = line === undefined ? path : `${path}:${line}`;
+  return html`<button type="button" class="link" data-action="openFile" data-argument="${JSON.stringify({ path, line })}">${label}</button>`;
+}
+
+function badge(tone: string, icon: string, label: string): Markup {
+  return html`<span class="badge"><span class="mark ${tone}" aria-hidden="true">${icon}</span>${label}</span>`;
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** Rule titles mark code with backticks. */
+function plain(title: string): string {
+  return title.replaceAll("`", "");
+}
+
+function renderHeader({ state, targets }: DashboardInput): Markup {
+  if (!state) {
+    return html`<h1>CIMP: Node.js migration</h1>
+      <p>Analyze the workspace to find out which Node.js version it uses. The analysis is local and reads files only.</p>
+      <p>${button("Analyze workspace", "analyze", undefined, { primary: true })}</p>`;
+  }
+  const { source, target, planning, metadata } = state;
+  const origin = {
+    override: "set by you",
+    migration: "before the applied changes",
+    detected: `detected, ${state.detection.confidence} confidence`,
+    none: state.detection.explanation,
+  }[source.origin];
+  const scope = planning.status === "ready" ? planning.plans[planning.selected].scope : undefined;
+  return html`<h1>${metadata.projectName}</h1>
+    <div class="versions">
+      <div><span class="label">Source</span>
+        <strong class="version">${source.version ? `Node.js ${source.version.text}` : "Not known"}</strong>
+        <span class="muted">${origin}</span>
+        <span class="buttons">${button("Change", "overrideSource", undefined, { title: "Change the source version" })}${
+          (source.origin === "override" || source.origin === "migration") && button(source.origin === "migration" ? "Continue from the new version" : "Use detected", "clearSource")
+        }</span></div>
+      <form data-action="setTarget">
+        <label class="label" for="target">Target</label>
+        <input id="target" name="value" list="targets" autocomplete="off" spellcheck="false" placeholder="For example 24 or 22.15.0" value="${target?.version.text ?? ""}">
+        <datalist id="targets">${targets.map(({ version, description }) => html`<option value="${version}">${description}</option>`)}</datalist>
+        <button type="submit" class="primary">Set target</button>
+        <span class="muted">${target ? target.lifecycleDetail : "Choose any version. You can change it at any time."}</span>
+      </form>
+    </div>
+    ${
+      planning.status === "ready" &&
+      html`<div class="options">
+        <div role="group" aria-label="Strategy"><span class="label">Strategy</span>${(["direct", "sequential"] as const).map((strategy) =>
+          button(
+            strategy === "direct" ? "Direct" : `Sequential (${plural(planning.comparison.sequentialStages, "stage")})`,
+            "setStrategy",
+            strategy,
+            { pressed: planning.selected === strategy },
+          ),
+        )}</div>
+        <div role="group" aria-label="Scope"><span class="label">Scope</span>${PLAN_AREAS.map((area) => {
+          const selected = scope?.includes(area) === true;
+          return button(
+            area[0]?.toUpperCase() + area.slice(1),
+            "setScope",
+            PLAN_AREAS.filter((item) => (item === area ? !selected : scope?.includes(item))),
+            { pressed: selected },
+          );
+        })}</div>
+      </div>`
+    }
+    <p class="buttons">${button("Refresh analysis", "analyze")}${button("Discovery report", "showDiscovery")}</p>
+    ${
+      state.runs.some((run) => run.status === "applying") &&
+      html`<p class="notice" role="alert">A migration was interrupted while files were changed. ${button("Recover", "recover", undefined, { primary: true })}</p>`
+    }
+    ${
+      metadata.otherPackageSources > 0 &&
+      html`<p class="notice">Only the package at the workspace root is analyzed. ${plural(metadata.otherPackageSources, "source file")} in other packages are not. Open the folder of a package to migrate it.</p>`
+    }
+    ${(target?.notices ?? []).map((notice) => html`<p class="notice">${notice}</p>`)}
+    ${planning.status === "unavailable" && html`<p class="notice">${planning.reason}</p>`}`;
+}
+
+function renderProgress(state: MigrationSessionState): Markup {
+  const changes = reviewedChanges(state);
+  const decided = changes.filter((item) => item.decision !== "pending").length;
+  const applied = state.runs.find((run) => run.status === "applied");
+  const failed = state.validation?.results.filter((item) => item.status === "failed").length;
+  const steps: readonly { title: string; detail: string; done: boolean }[] = [
+    { title: "Analyze", detail: `${plural(state.metadata.scannedFileCount, "file")} seen`, done: true },
+    {
+      title: "Plan",
+      detail: state.planning.status === "ready" ? "ready" : "needs a source and a target",
+      done: state.planning.status === "ready",
+    },
+    {
+      title: "Review",
+      detail: changes.length === 0 ? "nothing to review" : `${decided} of ${changes.length} decided`,
+      done: state.planning.status === "ready" && decided === changes.length,
+    },
+    {
+      title: "Apply",
+      detail: applied ? `${plural(applied.files.length, "file")} changed` : "nothing applied",
+      done: applied !== undefined,
+    },
+    {
+      title: "Validate",
+      detail: failed === undefined ? "not validated" : failed > 0 ? `${failed} failed` : "no check failed",
+      done: failed === 0,
+    },
+  ];
+  return html`<h2 class="hidden">Progress</h2><ol class="steps">${steps.map(
+    ({ title, detail, done }) =>
+      html`<li class="${done ? "done" : "open"}"><span class="mark" aria-hidden="true">${done ? "✓" : ""}</span><span><strong>${title}</strong>${done && html`<span class="hidden"> (done)</span>`}<br><span class="muted">${detail}</span></span></li>`,
+  )}</ol>`;
+}
+
+function renderOverview(state: MigrationSessionState, plan: MigrationPlan | undefined): Markup {
+  if (!plan) {
+    return html``;
+  }
+  const { summary } = plan;
+  const dependencies = plan.stages.at(-1)?.dependencies;
+  const tiles: readonly { label: string; value: string | number; detail: string }[] = [
+    { label: "Overall risk", value: plan.risk[0]?.toUpperCase() + plan.risk.slice(1), detail: "from open breaking changes and packages" },
+    { label: "Open breaking changes", value: summary.openBreaking, detail: `${summary.affected} changes found in this project` },
+    { label: "Affected files", value: plan.affectedFiles.length, detail: "code and configuration" },
+    {
+      label: "Automatic changes",
+      value: reviewedChanges(state).length,
+      detail: `${summary.manualCodeTasks} more places to change by hand`,
+    },
+    {
+      label: "Packages that exclude the target",
+      value: dependencies?.excluded.length ?? "–",
+      detail: dependencies ? `${dependencies.counts.unknown} do not say` : "not in the scope",
+    },
+  ];
+  return html`<h2>Compatibility: Node.js ${plan.source.text} to ${plan.target.text}</h2>
+    <dl class="tiles">${tiles.map(
+      ({ label, value, detail }) =>
+        html`<div><dt>${label}</dt><dd class="value">${value}</dd><dd class="muted">${detail}</dd></div>`,
+    )}</dl>`;
+}
+
+function renderImpact(plan: MigrationPlan, filter: DashboardFilter): Markup {
+  const { severities } = SEVERITY_FILTERS[filter.severity];
+  const statuses = STATUSES.filter(({ status }) => !(filter.openOnly && status === "not-found"));
+  const rows = releaseImpact(plan, severities).map(({ line, counts }) => ({
+    line,
+    counts,
+    total: statuses.reduce((sum, { status }) => sum + counts[status], 0),
+  }));
+  const largest = Math.max(1, ...rows.map((row) => row.total));
+  const totals = (status: FindingStatus): number => rows.reduce((sum, row) => sum + row.counts[status], 0);
+  return html`<h2>Changes by release</h2>
+    <div class="options" role="group" aria-label="Filter changes"><span class="label">Show</span>${Object.entries(SEVERITY_FILTERS).map(
+      ([severity, item]) => button(item.label, "setFilter", { ...filter, severity }, { pressed: filter.severity === severity }),
+    )}${button("Hide changes with no use found", "setFilter", { ...filter, openOnly: !filter.openOnly }, { pressed: filter.openOnly })}</div>
+    <figure>
+      <figcaption>${{ breaking: "Breaking changes", warning: "Breaking changes and warnings", all: "All changes" }[filter.severity]} in each release line on the path</figcaption>
+      <ul class="legend">${statuses.map(({ status, label: name, icon }) => html`<li>${badge(status, icon, `${name}: ${totals(status)}`)}</li>`)}</ul>
+      <div class="chart">${rows.map((row) => {
+        const summary = statuses.map(({ status, label: name }) => `${name}: ${row.counts[status]}`).join(", ");
+        return html`<div class="row" tabindex="0" role="img" aria-label="Node.js ${row.line}. ${summary}" data-tip="${JSON.stringify([
+          `Node.js ${row.line}`,
+          ...statuses.map(({ status, label: name }) => `${row.counts[status]}  ${name}`),
+        ])}"><span class="name">${row.line}</span><span class="track"><span class="bar" data-grow="${row.total}">${statuses.filter(
+          ({ status }) => row.counts[status] > 0,
+        ).map(({ status }) => html`<span class="segment ${status}" data-grow="${row.counts[status]}"></span>`)}</span><span class="count">${row.total}</span><span data-grow="${largest - row.total}"></span></span></div>`;
+      })}</div>
+      <details data-key="impact-table"><summary>Show as a table</summary>
+        <table><thead><tr><th>Release line</th>${statuses.map((item) => html`<th class="number">${item.label}</th>`)}</tr></thead>
+        <tbody>${rows.map((row) => html`<tr><td>${row.line}</td>${statuses.map(({ status }) => html`<td class="number">${row.counts[status]}</td>`)}</tr>`)}</tbody></table>
+      </details>
+    </figure>`;
+}
+
+function renderFindings(plan: MigrationPlan, filter: DashboardFilter): Markup {
+  const severities: readonly RuleSeverity[] = SEVERITY_FILTERS[filter.severity].severities;
+  const order = (status: FindingStatus): number => STATUSES.findIndex((item) => item.status === status);
+  const findings = uniqueFindings(plan)
+    .filter(({ rule, status }) => severities.includes(rule.severity) && !(filter.openOnly && status === "not-found"))
+    .sort((left, right) => order(left.status) - order(right.status));
+  return html`<h2>${filter.severity === "breaking" ? "Breaking changes" : "Changes"} (${findings.length})</h2>
+    ${findings.length === 0 && html`<p>No change matches the filter.</p>`}
+    <ul class="findings">${findings.slice(0, MAX_FINDINGS).map(renderFinding)}</ul>
+    ${findings.length > MAX_FINDINGS && html`<p>${findings.length - MAX_FINDINGS} more are in the migration plan.</p>`}`;
+}
+
+function renderFinding({ rule, status, evidence, explanation }: Finding): Markup {
+  const look = STATUSES.find((item) => item.status === status);
+  const references = rule.references.map((reference) =>
+    isWebLink(reference) ? html`<a href="${reference}">${reference}</a>` : html`${reference}`,
+  );
+  return html`<li><details data-key="finding-${rule.id}"><summary>${badge(status, look?.icon ?? "", look?.label ?? status)}
+      <span class="title">${plain(rule.title)}</span><span class="muted">${rule.severity}, since ${rule.effectiveIn[0]}</span></summary>
+    <div class="body">
+      <p>${rule.description}</p>
+      <p><strong>What to do:</strong> ${rule.transformation.guidance}</p>
+      ${
+        evidence.length > 0
+          ? html`<p><strong>Evidence:</strong></p><ul>${evidence
+              .slice(0, MAX_EVIDENCE)
+              .map((item) => renderFindingEvidence(item))}</ul>
+            ${evidence.length > MAX_EVIDENCE && html`<p>${evidence.length - MAX_EVIDENCE} more are in the migration plan.</p>`}`
+          : html`<p>${explanation}.</p>`
+      }
+      <p><strong>Check afterwards:</strong> ${rule.validation.join(" ")}</p>
+      <p class="muted">Risk ${rule.risk}, confidence ${rule.confidence}, rule ${rule.id} (${rule.packId}). ${references.map(
+        (reference, index) => html`${index > 0 && ", "}${reference}`,
+      )}</p>
+    </div></details></li>`;
+}
+
+function renderFindingEvidence({ detail, file, line }: Finding["evidence"][number]): Markup {
+  if (file === undefined) {
+    return html`<li>${detail}</li>`;
+  }
+  // The link names the place already.
+  const place = ` in ${line === undefined ? file : `${file}:${line}`}`;
+  return html`<li>${detail.endsWith(place) ? detail.slice(0, -place.length) : detail === file ? "" : detail} ${fileLink(file, line)}</li>`;
+}
+
+function renderChanges(state: MigrationSessionState): Markup {
+  if (state.planning.status !== "ready") {
+    return html``;
+  }
+  const changes = reviewedChanges(state);
+  const applicable = applicableChanges(state).length;
+  const files = unique(changes.map((item) => item.change.file));
+  const approved = changes.filter((item) => item.decision === "approved").length;
+  return html`<h2>Proposed changes (${changes.length})</h2>
+    ${
+      changes.length === 0
+        ? html`<p>CIMP has no automatic change for this plan. The changes above say what to do by hand.</p>`
+        : html`<p class="buttons">${button("Approve all of low and medium risk", "approveAll")}${
+            approved > 0 && button("Preview approved changes", "previewApproved")
+          }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}`, "apply", undefined, { primary: true })}</p>
+          <p class="muted">Approving does not change files. Applying asks for confirmation and saves the original files first.</p>`
+    }
+    ${files.slice(0, MAX_FILES).map((file) => renderFile(file, changes.filter((item) => item.change.file === file)))}
+    ${files.length > MAX_FILES && html`<p>${files.length - MAX_FILES} more files are in the CIMP sidebar.</p>`}`;
+}
+
+function renderFile(file: string, changes: readonly ReviewedChange[]): Markup {
+  const count = (decision: ReviewedChange["decision"]): number => changes.filter((item) => item.decision === decision).length;
+  return html`<details class="file" data-key="file-${file}"><summary><span class="title">${file}</span>
+      <span class="muted">${plural(changes.length, "change")}: ${count("approved")} approved, ${count("rejected")} rejected, ${count("pending")} open</span></summary>
+    <table><thead><tr><th>Line</th><th>Change</th><th>Risk</th><th>Decision</th><th></th></tr></thead><tbody>${changes.map(
+      ({ change, decision, worksOnSource, waitsForStage }) => {
+        const argument = { changeIds: [change.id] };
+        const where = `${change.title}, line ${change.line}`;
+        return html`<tr><td class="number">${change.line}</td><td>${change.title}<br><span class="muted">${
+          waitsForStage === undefined
+            ? worksOnSource
+              ? "Also works on the source version"
+              : "Needs the new version"
+            : `Can be applied at stage ${waitsForStage}`
+        }${change.note !== undefined && `. ${plain(change.note)}`}</span></td><td>${change.risk}</td><td>${decision}</td>
+        <td class="buttons">${button("Preview", "preview", argument, { title: `Preview: ${where}` })}${
+          decision !== "approved" && button("Approve", "approve", argument, { title: `Approve: ${where}` })
+        }${decision !== "rejected" && button("Reject", "reject", argument, { title: `Reject: ${where}` })}${
+          decision !== "pending" && button("Reset", "reset", argument, { title: `Reset: ${where}` })
+        }</td></tr>`;
+      },
+    )}</tbody></table></details>`;
+}
+
+function renderPlan(state: MigrationSessionState, plan: MigrationPlan | undefined): Markup {
+  if (!plan || state.planning.status !== "ready") {
+    return html``;
+  }
+  const { direct, sequential } = state.planning.plans;
+  const row = (title: string, value: (item: MigrationPlan) => string | number): Markup =>
+    html`<tr><th scope="row">${title}</th><td>${value(direct)}</td><td>${value(sequential)}</td></tr>`;
+  const list = (title: string, items: readonly string[]): Markup | false =>
+    items.length > 0 && html`<h3>${title}</h3><ul>${items.map((item) => html`<li>${item}</li>`)}</ul>`;
+  return html`<h2>Migration plan</h2>
+    <p class="buttons">${button("Open the full plan", "showPlan")}${button("Open the comparison", "showComparison")}</p>
+    <ol class="stages">${plan.stages.map((stage) => {
+      const open = stage.findings.filter((finding) => finding.status !== "not-found").length;
+      return html`<li><strong>Node.js ${stage.from.text} to ${stage.to.text}</strong><br>
+        ${plural(open, "open item")}, ${plural(stage.codeChanges.length, "automatic code change")}, ${plural(stage.configurationChanges.length, "configuration change")}<br>
+        <span class="muted">${stage.lifecycle}. ${stage.localRuntimes.length > 0 ? "Installed on this machine." : "Not installed on this machine."}</span></li>`;
+    })}</ol>
+    <h3>Direct or sequential</h3>
+    <table><thead><tr><td></td><th scope="col">Direct</th><th scope="col">Sequential</th></tr></thead><tbody>
+      ${row("Path", (item) => [item.source.text, ...item.stages.map((stage) => stage.to.text)].join(" → "))}
+      ${row("Rounds of testing", (item) => item.stages.length)}
+      ${row("Open breaking changes", (item) => item.summary.openBreaking)}
+      ${row("Overall risk", (item) => item.risk)}
+    </tbody></table>
+    ${list("Risks", plan.risks)}
+    ${list("What CIMP does not know", plan.knowledgeGaps)}
+    ${
+      plan.affectedFiles.length > 0 &&
+      html`<details data-key="affected-files"><summary>Affected files (${plan.affectedFiles.length})</summary><ul>${plan.affectedFiles
+        .slice(0, MAX_FILES)
+        .map((file) => html`<li>${fileLink(file)}</li>`)}</ul>${
+        plan.affectedFiles.length > MAX_FILES && html`<p>${plan.affectedFiles.length - MAX_FILES} more are in the migration plan.</p>`
+      }</details>`
+    }`;
+}
+
+function renderEvidence({ detection, metadata, localRuntimes }: MigrationSessionState): Markup {
+  const warnings = [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings];
+  return html`<h2>Version evidence</h2>
+    <p>${detection.explanation} Confidence: ${detection.confidence}.</p>
+    ${detection.conflicts.map((conflict) => html`<p class="notice">${conflict.message}</p>`)}
+    ${
+      detection.evidence.length > 0 &&
+      html`<table><thead><tr><th>Version</th><th>Source</th><th>Place</th><th>Use</th></tr></thead><tbody>${detection.evidence.map(
+        (item) =>
+          html`<tr><td>${item.spec.text || "(not set)"}</td><td>${evidenceLabel(item)}</td><td>${
+            item.file === undefined ? item.location : fileLink(item.file, item.line)
+          }</td><td>${describeEvidenceUse(item)}</td></tr>`,
+      )}</tbody></table>`
+    }
+    ${warnings.length > 0 && html`<h3>Warnings from the analysis</h3><ul>${warnings.map((warning) => html`<li>${warning}</li>`)}</ul>`}`;
+}
+
+function renderValidation({ validation, target }: MigrationSessionState): Markup {
+  const run = button(validation ? "Validate again" : "Validate project", "validate", undefined, { primary: !validation });
+  if (!validation) {
+    return html`<h2>Validation</h2>
+      <p>The project has not been validated for Node.js ${target?.version.text} in its current state. You choose which checks run.</p><p>${run}</p>`;
+  }
+  const { results, runtime, finishedAt } = validation;
+  return html`<h2>Validation: Node.js ${validation.target}</h2>
+    <p>${runtime === undefined ? "This version is not installed, so nothing was verified on it." : `Node.js ${runtime} is installed on this machine.`}
+      Finished ${new Date(finishedAt).toLocaleString()}.</p>
+    <ul class="legend">${(Object.keys(VALIDATION_LOOK) as ValidationStatus[]).map((status) => {
+      const { tone, icon } = VALIDATION_LOOK[status];
+      return html`<li>${badge(tone, icon, `${STATUS_TEXT[status]}: ${results.filter((item) => item.status === status).length}`)}</li>`;
+    })}</ul>
+    <table><thead><tr><th>Check</th><th>Result</th><th>Detail</th><th class="number">Time</th></tr></thead><tbody>${results.map(renderResult)}</tbody></table>
+    <p class="muted">Passed checks do not prove that the application works on the target version. Do the manual checks too.</p>
+    <p class="buttons">${run}${button("Open the report", "showValidation")}${button("Tool output", "showToolOutput")}</p>`;
+}
+
+function renderResult({ title, status, detail, command, durationMs, problems = [] }: ValidationResult): Markup {
+  const { tone, icon } = VALIDATION_LOOK[status];
+  return html`<tr><td>${title}${command !== undefined && html`<br><code>${command}</code>`}</td><td>${badge(tone, icon, STATUS_TEXT[status])}</td>
+    <td>${detail}${
+      problems.length > 0 &&
+      html`<details data-key="problems-${title}"><summary>${plural(problems.length, "place")}</summary><ul>${problems.map(
+        ({ code, file, line }) => html`<li>${code}${file !== undefined && html` ${fileLink(file, line)}`}</li>`,
+      )}</ul></details>`
+    }</td><td class="number">${durationMs === undefined ? "" : durationMs < 1000 ? `${durationMs} ms` : `${(durationMs / 1000).toFixed(1)} s`}</td></tr>`;
+}
+
+function renderHistory(runs: readonly MigrationRun[]): Markup {
+  return html`<h2>Migration history (${runs.length})</h2>
+    ${runs.length === 0 && html`<p>No migration was applied in this workspace yet.</p>`}
+    ${runs.map((run) => {
+      const restored = run.files.filter((file) => file.restored).length;
+      const status = run.status === "applying" ? "interrupted" : run.status.replace("-", " ");
+      return html`<details class="run" data-key="run-${run.id}"><summary><span class="title">Node.js ${run.source} to ${run.target}</span>
+          <span class="muted">${new Date(run.createdAt).toLocaleString()}, ${status}, ${plural(run.files.length, "file")}${restored > 0 && `, ${restored} restored`}</span></summary>
+        <div class="body">
+          <p class="buttons">${run.status === "applying" && button("Recover", "recover", undefined, { primary: true })}${
+            run.status !== "applying" && restored < run.files.length && button("Roll back", "rollback", { runId: run.id })
+          }${run.status !== "applying" && button("Delete from history", "deleteRun", { runId: run.id })}</p>
+          <table><thead><tr><th>File</th><th>Changes</th><th></th></tr></thead><tbody>${run.files.map((file) => {
+            const argument = { runId: run.id, runFile: file.path };
+            return html`<tr><td>${fileLink(file.path)}</td><td>${run.changes
+              .filter((change) => change.file === file.path)
+              .map((change) => html`<div>Line ${change.line}: ${change.title}</div>`)}</td>
+              <td class="buttons">${button("Compare", "compare", argument, { title: `Compare ${file.path} with its snapshot` })}${
+                file.restored ? "restored" : button("Roll back", "rollback", argument, { title: `Roll back ${file.path}` })
+              }</td></tr>`;
+          })}</tbody></table>
+          <h3>Log</h3>
+          <ol class="log">${run.events.map((event) => html`<li><span class="muted">${new Date(event.at).toLocaleString()}</span> ${event.message}</li>`)}</ol>
+        </div></details>`;
+    })}`;
+}
+
+function renderRules(packs: DashboardInput["importedPacks"]): Markup {
+  return html`<h2>Rule packs</h2>
+    <p>CIMP contains rules for Node.js. You can add rules of your own from local files.</p>
+    ${packs.length > 0 && html`<ul>${packs.map((pack) => html`<li><strong>${pack.title}</strong> <span class="muted">${pack.id}, ${plural(pack.rules, "rule")}</span></li>`)}</ul>`}
+    <p class="buttons">${button("Import rule packs", "importRules")}${packs.length > 0 && button("Remove a rule pack", "removeRules")}</p>`;
+}

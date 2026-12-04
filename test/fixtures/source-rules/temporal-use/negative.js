@@ -1,0 +1,2 @@
+const Temporal = {};
+Temporal.now;

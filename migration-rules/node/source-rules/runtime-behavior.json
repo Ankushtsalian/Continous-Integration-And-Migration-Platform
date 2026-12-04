@@ -1,0 +1,539 @@
+{
+  "schemaVersion": 1,
+  "kind": "source-rule-pack",
+  "technology": "nodejs",
+  "id": "node-behavior-source-rules",
+  "title": "Code that runtime behavior changes can affect",
+  "rules": [
+    {
+      "id": "openssl-legacy-algorithms",
+      "title": "Uses an algorithm that OpenSSL 3 disables",
+      "appliesTo": [
+        "openssl-3"
+      ],
+      "guidance": "Use a current algorithm. Data that was encrypted with the old one must be converted first.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "crypto",
+            "names": [
+              "createHash",
+              "createHmac"
+            ],
+            "use": "call",
+            "when": {
+              "argument": 0,
+              "values": [
+                "md4",
+                "MD4",
+                "RSA-MD4",
+                "mdc2",
+                "MDC2",
+                "whirlpool",
+                "WHIRLPOOL"
+              ]
+            }
+          }
+        },
+        {
+          "match": {
+            "kind": "member",
+            "module": "crypto",
+            "names": [
+              "createCipheriv",
+              "createDecipheriv"
+            ],
+            "use": "call",
+            "when": {
+              "argument": 0,
+              "values": [
+                "bf-cbc",
+                "BF-CBC",
+                "bf-cfb",
+                "BF-CFB",
+                "bf-ecb",
+                "BF-ECB",
+                "bf-ofb",
+                "BF-OFB",
+                "cast5-cbc",
+                "CAST5-CBC",
+                "cast5-cfb",
+                "CAST5-CFB",
+                "cast5-ecb",
+                "CAST5-ECB",
+                "cast5-ofb",
+                "CAST5-OFB",
+                "des-cbc",
+                "DES-CBC",
+                "des-cfb",
+                "DES-CFB",
+                "des-ecb",
+                "DES-ECB",
+                "des-ofb",
+                "DES-OFB",
+                "idea-cbc",
+                "IDEA-CBC",
+                "idea-cfb",
+                "IDEA-CFB",
+                "idea-ecb",
+                "IDEA-ECB",
+                "idea-ofb",
+                "IDEA-OFB",
+                "rc2-cbc",
+                "RC2-CBC",
+                "rc2-cfb",
+                "RC2-CFB",
+                "rc2-ecb",
+                "RC2-ECB",
+                "rc2-ofb",
+                "RC2-OFB",
+                "seed-cbc",
+                "SEED-CBC",
+                "seed-cfb",
+                "SEED-CFB",
+                "seed-ecb",
+                "SEED-ECB",
+                "seed-ofb",
+                "SEED-OFB",
+                "rc4",
+                "RC4"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "tls-connections",
+      "title": "Opens TLS connections",
+      "appliesTo": [
+        "tls-minimum-1-2",
+        "tls-1-3-default",
+        "openssl-3",
+        "openssl-security-level-2"
+      ],
+      "guidance": "Check that the other side supports the TLS versions, algorithms and key sizes of the target version.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "tls",
+            "names": [
+              "connect",
+              "createServer",
+              "Server"
+            ],
+            "use": "invoke"
+          },
+          "certainty": "possible"
+        },
+        {
+          "match": {
+            "kind": "member",
+            "module": "https",
+            "names": [
+              "request",
+              "get",
+              "createServer",
+              "Server"
+            ],
+            "use": "invoke"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "assert-if-error",
+      "title": "Uses assert.ifError",
+      "appliesTo": [
+        "assert-iferror-strict"
+      ],
+      "guidance": "Pass null or undefined when there is no error.",
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "assert",
+            "names": [
+              "ifError",
+              "strict.ifError"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "assert-deep-equal",
+      "title": "Uses the loose assert.deepEqual",
+      "appliesTo": [
+        "assert-loose-deep-equal-types"
+      ],
+      "guidance": "Run the tests. Prefer assert.deepStrictEqual.",
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "assert",
+            "names": [
+              "deepEqual",
+              "notDeepEqual"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "sync-child-process",
+      "title": "Runs a child process synchronously",
+      "appliesTo": [
+        "sync-child-process-max-buffer"
+      ],
+      "guidance": "Set maxBuffer if the command can write more than 1 MiB.",
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "child_process",
+            "names": [
+              "execSync",
+              "execFileSync",
+              "spawnSync"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "error-errno",
+      "title": "Reads errno",
+      "appliesTo": [
+        "error-errno-numeric"
+      ],
+      "guidance": "Compare error.code instead of error.errno.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "property",
+            "names": [
+              "errno"
+            ]
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "locale-formatting",
+      "title": "Formats or sorts for a language",
+      "appliesTo": [
+        "full-icu-default"
+      ],
+      "guidance": "Check the result for every supported language.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "property",
+            "names": [
+              "toLocaleString",
+              "toLocaleDateString",
+              "toLocaleTimeString",
+              "localeCompare"
+            ]
+          },
+          "certainty": "possible"
+        },
+        {
+          "match": {
+            "kind": "member",
+            "module": "global",
+            "names": [
+              "Intl.DateTimeFormat",
+              "Intl.NumberFormat",
+              "Intl.Collator",
+              "Intl.PluralRules"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "console-time",
+      "title": "Prints elapsed time",
+      "appliesTo": [
+        "console-time-units"
+      ],
+      "guidance": "Check programs that read this output.",
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "global",
+            "names": [
+              "console.timeEnd",
+              "console.timeLog"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "process-env-tz",
+      "title": "Uses process.env.TZ",
+      "appliesTo": [
+        "process-env-tz"
+      ],
+      "guidance": "Check that later code expects the assigned time zone.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "process",
+            "names": [
+              "env.TZ"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "custom-streams",
+      "title": "Creates a custom stream",
+      "appliesTo": [
+        "stream-auto-destroy"
+      ],
+      "guidance": "Check that the stream is not used after it ended.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "stream",
+            "names": [
+              "Readable",
+              "Writable",
+              "Duplex",
+              "Transform"
+            ],
+            "use": "invoke"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "stream-completion",
+      "title": "Waits for a stream to finish",
+      "appliesTo": [
+        "stream-finished-waits-for-close"
+      ],
+      "guidance": "Check that every stream involved emits 'close'.",
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "stream",
+            "names": [
+              "pipeline",
+              "finished",
+              "promises.pipeline",
+              "promises.finished"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "pbkdf2",
+      "title": "Uses PBKDF2",
+      "appliesTo": [
+        "pbkdf2-iterations-positive"
+      ],
+      "guidance": "Check that the number of iterations is positive.",
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "crypto",
+            "names": [
+              "pbkdf2",
+              "pbkdf2Sync"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "fs-write-conversion",
+      "title": "Writes a value that is not text or binary data",
+      "appliesTo": [
+        "fs-write-types"
+      ],
+      "guidance": "Convert the data with String() or JSON.stringify().",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "fs",
+            "names": [
+              "writeFile",
+              "writeFileSync",
+              "appendFile",
+              "appendFileSync"
+            ],
+            "use": "call",
+            "when": {
+              "argument": 1,
+              "kinds": [
+                "number",
+                "array"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "local-storage",
+      "title": "Uses localStorage",
+      "appliesTo": [
+        "local-storage-undefined",
+        "web-storage-default"
+      ],
+      "guidance": "Check that this code also works when localStorage is undefined or empty.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "global",
+            "names": [
+              "localStorage",
+              "sessionStorage"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "temporal-use",
+      "title": "Uses Temporal",
+      "appliesTo": [
+        "temporal-global"
+      ],
+      "guidance": "Check which implementation is used.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "member",
+            "module": "global",
+            "names": [
+              "Temporal"
+            ],
+            "use": "any"
+          },
+          "certainty": "possible"
+        },
+        {
+          "match": {
+            "kind": "module",
+            "names": [
+              "@js-temporal/polyfill",
+              "temporal-polyfill"
+            ]
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "http-upgrade",
+      "title": "Handles the upgrade event",
+      "appliesTo": [
+        "http-upgrade-body"
+      ],
+      "guidance": "Read the body from the request if clients send one.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "string",
+            "values": [
+              "upgrade"
+            ]
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "max-connections",
+      "title": "Sets maxConnections",
+      "appliesTo": [
+        "max-connections-zero"
+      ],
+      "guidance": "A value of 0 refuses every connection.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "property",
+            "names": [
+              "maxConnections"
+            ]
+          },
+          "certainty": "possible"
+        }
+      ]
+    },
+    {
+      "id": "fetch-polyfill",
+      "title": "Loads a fetch polyfill",
+      "appliesTo": [
+        "global-fetch"
+      ],
+      "guidance": "Decide between the polyfill and the built-in fetch.",
+      "complete": false,
+      "patterns": [
+        {
+          "match": {
+            "kind": "module",
+            "names": [
+              "node-fetch",
+              "cross-fetch",
+              "isomorphic-fetch",
+              "whatwg-fetch"
+            ]
+          },
+          "certainty": "possible"
+        }
+      ]
+    }
+  ]
+}

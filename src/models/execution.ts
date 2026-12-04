@@ -58,6 +58,13 @@ export interface RollbackResult {
 
 export type ValidationStatus = "passed" | "failed" | "warning" | "not-available" | "manual";
 
+/** Where a tool found something. Holds no message, because that could quote source code. */
+export interface ValidationProblem {
+  readonly code: string;
+  readonly file?: string;
+  readonly line?: number;
+}
+
 export interface ValidationResult {
   readonly title: string;
   readonly status: ValidationStatus;
@@ -65,6 +72,8 @@ export interface ValidationResult {
   readonly detail: string;
   readonly command?: string;
   readonly durationMs?: number;
+  /** The first problems, if the tool names them. */
+  readonly problems?: readonly ValidationProblem[];
 }
 
 export interface ValidationReport {

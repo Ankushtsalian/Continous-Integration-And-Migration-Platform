@@ -135,6 +135,25 @@ export async function recoverMigration(session: MigrationSession): Promise<void>
   }
 }
 
+export async function deleteMigration(session: MigrationSession, input: unknown): Promise<void> {
+  const { run } = selectRun(session, input) ?? {};
+  if (!run) {
+    void vscode.window.showInformationMessage("Select a migration in the Migration history of the CIMP view.");
+    return;
+  }
+  const choice = await vscode.window.showWarningMessage(
+    `Delete the migration from Node.js ${run.source} to ${run.target} from the history?`,
+    {
+      modal: true,
+      detail: "CIMP deletes the record and the saved original files. Your project does not change, but you can no longer roll this migration back.",
+    },
+    "Delete",
+  );
+  if (choice === "Delete") {
+    await attempt("The migration was not deleted.", () => session.deleteRun(run.id));
+  }
+}
+
 /** Shows a file before the migration next to its current content. */
 export async function compareWithSnapshot(session: MigrationSession, input: unknown): Promise<void> {
   const selection = selectRun(session, input);

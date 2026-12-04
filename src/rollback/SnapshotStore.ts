@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Logger, RunStore } from "../core/contracts";
 import type { MigrationRun } from "../models/execution";
-import { replaceFile } from "../utils/atomicFile";
+import { removeFile, removeFlatFolder, replaceFile } from "../utils/atomicFile";
 import { byText, errorCode } from "../utils/guards";
 import { hashBytes, hashText } from "../utils/hash";
 import { parseRun } from "./parseRun";
@@ -78,6 +78,13 @@ export class SnapshotStore implements RunStore {
       throw new Error(`The snapshot of ${file} is damaged.`);
     }
     return content;
+  }
+
+  /** The record goes first, so a partly deleted snapshot is never offered for a rollback. */
+  public async remove(run: MigrationRun): Promise<void> {
+    const directory = this.directoryOf(run);
+    await removeFile(path.join(directory, RECORD));
+    await removeFlatFolder(directory);
   }
 
   private directoryOf(run: MigrationRun): string {

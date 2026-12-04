@@ -1,0 +1,587 @@
+{
+  "schemaVersion": 1,
+  "kind": "rule-pack",
+  "id": "node-runtime-behavior-10-14",
+  "title": "Node.js runtime behavior changes, versions 10 to 14",
+  "technology": "nodejs",
+  "retrievedOn": "2026-12-04",
+  "sources": [
+    "https://github.com/nodejs/node/tree/main/doc/changelogs",
+    "https://nodejs.org/api/"
+  ],
+  "coverage": {
+    "area": "runtime behavior",
+    "fromLine": "10",
+    "toLine": "14",
+    "completeness": "curated",
+    "note": "A reviewed selection of changes with wide impact, not every change in the Node.js changelogs."
+  },
+  "defaults": {
+    "confidence": "high",
+    "rollback": "Restore the previous source code, dependencies and Node.js version."
+  },
+  "rules": [
+    {
+      "id": "readable-event-precedence",
+      "title": "The readable event takes precedence over flowing mode",
+      "description": "While a stream has a 'readable' listener, resume() has no effect and data flows only when read() is called.",
+      "category": "behavior",
+      "effectiveIn": [
+        "10.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Streams with a 'readable' listener that are also resumed, piped or read through 'data'"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Use either a 'readable' listener with read(), or 'data' events, for one stream."
+      },
+      "validation": [
+        "Read a stream to its end in every place that listens for 'readable'."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/18994",
+        "https://github.com/nodejs/node/blob/main/doc/api/stream.md"
+      ]
+    },
+    {
+      "id": "assert-iferror-strict",
+      "title": "assert.ifError throws for every value except null and undefined",
+      "description": "Before, falsy values such as 0, false and an empty string were accepted. The thrown error is now an AssertionError that wraps the original one.",
+      "category": "behavior",
+      "effectiveIn": [
+        "10.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Calls of assert.ifError"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Pass null or undefined when there is no error."
+      },
+      "validation": [
+        "Run the tests."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/18247"
+      ]
+    },
+    {
+      "id": "http-path-unescaped",
+      "title": "HTTP requests reject unescaped characters in the path",
+      "description": "Characters above one byte in a request path throw ERR_UNESCAPED_CHARACTERS. Before, Node.js cut off a part of each such character.",
+      "category": "behavior",
+      "effectiveIn": [
+        "10.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Request paths that are built from user input or contain non-ASCII characters"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Encode paths with encodeURI or the URL class."
+      },
+      "validation": [
+        "Request a path that contains a non-ASCII character."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/16237"
+      ]
+    },
+    {
+      "id": "buffer-no-assert-removed",
+      "title": "Buffer methods no longer skip range checks",
+      "description": "The noAssert argument of all Buffer read and write methods was removed. Offsets outside the buffer always throw.",
+      "category": "behavior",
+      "effectiveIn": [
+        "10.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Buffer read and write calls with a last argument of true (noAssert)"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Remove the argument and make sure that offsets are inside the buffer."
+      },
+      "validation": [
+        "Run the code that reads or writes binary data."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/18395"
+      ]
+    },
+    {
+      "id": "tls-minimum-1-2",
+      "title": "TLS 1.0 and 1.1 are disabled by default",
+      "description": "The default minimum protocol is TLS 1.2. Connections to or from systems that support only older versions fail.",
+      "category": "default",
+      "effectiveIn": [
+        "12.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": {
+        "kind": "source-code",
+        "target": "TLS and HTTPS connections, including those to databases and internal services"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Upgrade the other side. The minVersion option or --tls-min-v1.0 allow older versions for a limited time."
+      },
+      "validation": [
+        "Connect to every TLS service that the application uses, and from the oldest supported clients."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/23814"
+      ]
+    },
+    {
+      "id": "tls-1-3-default",
+      "title": "TLS 1.3 is used when both sides support it",
+      "description": "TLS 1.3 is the default maximum version. It has no renegotiation, delivers sessions after the handshake, and has different timing.",
+      "category": "default",
+      "effectiveIn": [
+        "12.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that uses TLS sessions, renegotiation, or the order of TLS events"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Test code that resumes sessions or asks for client certificates late. The maxVersion option limits the version."
+      },
+      "validation": [
+        "Test connections with client certificates and with session reuse."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/26209"
+      ]
+    },
+    {
+      "id": "sync-child-process-max-buffer",
+      "title": "Synchronous child processes have an output limit",
+      "description": "execSync, execFileSync and spawnSync had no output limit by default. The default is now 1 MiB, and a child process that writes more is ended with ENOBUFS.",
+      "category": "default",
+      "effectiveIn": [
+        "12.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Calls of execSync, execFileSync and spawnSync without maxBuffer"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Set maxBuffer for commands with much output."
+      },
+      "validation": [
+        "Run the commands with the largest output that you expect."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/23027",
+        "https://github.com/nodejs/node/pull/27179"
+      ]
+    },
+    {
+      "id": "http-parser-llhttp",
+      "title": "Node.js uses a new HTTP parser",
+      "description": "The default HTTP parser changed from http_parser to llhttp. It can treat malformed messages differently.",
+      "category": "behavior",
+      "effectiveIn": [
+        "12.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "HTTP connections with systems that send unusual or invalid messages"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Test with the oldest clients and servers that the application talks to."
+      },
+      "validation": [
+        "Exchange requests with old or custom HTTP systems."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/24870"
+      ]
+    },
+    {
+      "id": "write-file-descriptor-position",
+      "title": "fs.writeFile writes at the current position of a file descriptor",
+      "description": "When the first argument is a file descriptor, writing starts at its current position and no longer at the beginning of the file.",
+      "category": "behavior",
+      "effectiveIn": [
+        "12.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Calls of fs.writeFile and fs.writeFileSync with a file descriptor"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Pass a path, or use fs.write with a position."
+      },
+      "validation": [
+        "Write twice through the same file descriptor and check the file."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/23709"
+      ]
+    },
+    {
+      "id": "assert-loose-deep-equal-types",
+      "title": "assert.deepEqual compares object types",
+      "description": "The loose comparison now also compares type tags, so objects of different types are no longer equal only because their properties are.",
+      "category": "behavior",
+      "effectiveIn": [
+        "12.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Calls of assert.deepEqual and assert.notDeepEqual"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Correct the expected values. Prefer assert.deepStrictEqual."
+      },
+      "validation": [
+        "Run the tests."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/25008",
+        "https://github.com/nodejs/node/blob/main/doc/api/assert.md"
+      ]
+    },
+    {
+      "id": "util-inspect-compact",
+      "title": "util.inspect formats objects in fewer lines",
+      "description": "The default of compact changed to 3 and that of breakLength to 80. This also changes console.log.",
+      "category": "default",
+      "effectiveIn": [
+        "12.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "util.inspect or console.log output that other programs or snapshot tests read"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Use JSON for output that programs read, or set both options."
+      },
+      "validation": [
+        "Compare the output that is read by other programs."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/27109",
+        "https://github.com/nodejs/node/blob/main/doc/api/util.md"
+      ]
+    },
+    {
+      "id": "error-errno-numeric",
+      "title": "error.errno is a number",
+      "description": "The errno of system errors could be a text such as 'ENOENT'. It is now a negative number, or undefined for DNS errors.",
+      "category": "behavior",
+      "effectiveIn": [
+        "13.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Comparisons of error.errno with a text such as 'ENOENT'"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Compare error.code instead."
+      },
+      "validation": [
+        "Run the error handling for files, network connections and DNS."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/28140"
+      ]
+    },
+    {
+      "id": "http-server-timeout-removed",
+      "title": "HTTP servers do not close idle requests by default",
+      "description": "The default of server.timeout changed from 2 minutes to 0, which means no timeout.",
+      "category": "default",
+      "effectiveIn": [
+        "13.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "HTTP servers that depend on the default timeout"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Set server.setTimeout if the server must end inactive connections."
+      },
+      "validation": [
+        "Open a connection, send nothing, and check that it ends as you expect."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/27558",
+        "https://github.com/nodejs/node/blob/main/doc/api/http.md"
+      ]
+    },
+    {
+      "id": "full-icu-default",
+      "title": "Node.js includes all languages",
+      "description": "Official builds contained only English language data. They now contain all languages, so functions with a locale return localized results instead of English ones.",
+      "category": "default",
+      "effectiveIn": [
+        "13.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Dates, numbers and text that are formatted or sorted for a language"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Pass the locale that you want explicitly. Remove the full-icu package and NODE_ICU_DATA if they are used only for this."
+      },
+      "validation": [
+        "Compare formatted dates, numbers and sorted lists for every supported language."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/29887"
+      ]
+    },
+    {
+      "id": "console-time-units",
+      "title": "console.timeEnd uses suitable units",
+      "description": "Times are printed in seconds, minutes or hours when they are long, not always in milliseconds.",
+      "category": "behavior",
+      "effectiveIn": [
+        "13.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Output of console.timeEnd or console.timeLog that other programs read"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Measure with performance.now() if a program reads the value."
+      },
+      "validation": [
+        "Check programs that read this output."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/29251",
+        "https://github.com/nodejs/node/blob/main/doc/api/console.md"
+      ]
+    },
+    {
+      "id": "process-env-tz",
+      "title": "Setting process.env.TZ changes the time zone immediately",
+      "description": "An assignment to process.env.TZ now affects dates that are used afterwards.",
+      "category": "behavior",
+      "effectiveIn": [
+        "13.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that assigns process.env.TZ"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Check that later code expects the assigned time zone."
+      },
+      "validation": [
+        "Run the date tests."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/20026",
+        "https://github.com/nodejs/node/blob/main/doc/api/cli.md"
+      ]
+    },
+    {
+      "id": "stream-silent-after-error",
+      "title": "Streams emit fewer events after an error",
+      "description": "Streams no longer emit events such as 'prefinish' and 'finish' after 'error'.",
+      "category": "behavior",
+      "effectiveIn": [
+        "13.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Stream code that waits for 'end', 'finish' or 'data' after an error"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Handle 'error' and 'close', or use stream.pipeline."
+      },
+      "validation": [
+        "End a stream with an error and check that the code continues."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/28708",
+        "https://github.com/nodejs/node/pull/28979"
+      ]
+    },
+    {
+      "id": "stream-auto-destroy",
+      "title": "Streams are destroyed automatically",
+      "description": "The default of autoDestroy changed to true. A stream is destroyed and emits 'close' when it ended or failed.",
+      "category": "default",
+      "effectiveIn": [
+        "14.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Custom streams, and code that uses a stream after it ended"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Do not use a stream after it ended. Set autoDestroy to false only if a custom stream needs it."
+      },
+      "validation": [
+        "Run the code paths of every custom stream, including errors."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/30623",
+        "https://github.com/nodejs/node/blob/main/doc/api/stream.md"
+      ]
+    },
+    {
+      "id": "stream-finished-waits-for-close",
+      "title": "stream.pipeline and stream.finished wait for close",
+      "description": "The callback runs after the 'close' event of streams that are expected to emit it. With a custom stream that never closes, the callback may not run.",
+      "category": "behavior",
+      "effectiveIn": [
+        "14.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Calls of stream.pipeline and stream.finished"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Make sure that custom streams emit 'close' when they are destroyed."
+      },
+      "validation": [
+        "Check that each callback runs after success and after an error."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/32158",
+        "https://github.com/nodejs/node/blob/main/doc/api/stream.md"
+      ]
+    },
+    {
+      "id": "pbkdf2-iterations-positive",
+      "title": "crypto.pbkdf2 rejects an iteration count of 0",
+      "description": "The number of iterations must be positive. Earlier versions used 1 instead of other values.",
+      "category": "behavior",
+      "effectiveIn": [
+        "14.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Calls of crypto.pbkdf2 and crypto.pbkdf2Sync"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Pass the number that was really used, which is 1, to verify old hashes. Use a much higher one for new hashes."
+      },
+      "validation": [
+        "Verify an existing password hash."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/30578",
+        "https://github.com/nodejs/node/blob/main/doc/api/crypto.md"
+      ]
+    },
+    {
+      "id": "fs-write-types",
+      "title": "File functions do not convert data to text",
+      "description": "These functions throw a TypeError when the data is not a string, Buffer, TypedArray or DataView. Earlier versions converted it to text.",
+      "category": "behavior",
+      "effectiveIn": [
+        "14.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Writing numbers, booleans, arrays or objects with fs.write, fs.writeFile and fs.appendFile"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Convert the data with String() or JSON.stringify()."
+      },
+      "validation": [
+        "Run every code path that writes files."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/31030",
+        "https://github.com/nodejs/node/blob/main/doc/api/fs.md"
+      ]
+    },
+    {
+      "id": "windows-7-removed",
+      "title": "Windows 7, 8 and Server 2008 R2 are not supported",
+      "description": "Node.js does not start on Windows versions that are older than 8.1 and Server 2012 R2.",
+      "category": "platform",
+      "effectiveIn": [
+        "14.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "low",
+      "detection": {
+        "kind": "manual",
+        "target": "Windows versions of servers, build machines and client computers"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Upgrade Windows first."
+      },
+      "validation": [
+        "Start Node.js on each Windows machine."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/31954"
+      ]
+    }
+  ]
+}

@@ -12,7 +12,7 @@ const path = require("node:path");
 const tls = require("node:tls");
 const { test } = require("node:test");
 const packageJson = require("../../package.json");
-const { fixture, repositoryRoot } = require("../helpers.cjs");
+const { createPack, fixture, repositoryRoot } = require("../helpers.cjs");
 
 const bundlePath = path.join(repositoryRoot, "dist", "extension.js");
 
@@ -58,6 +58,7 @@ function createVscodeStub(workspace) {
   const answers = [];
   const ask = async () => answers.shift();
   const disposable = { dispose() {} };
+  const webview = { cspSource: "csp", messages: [], receive: undefined };
   class EventEmitter {
     event = () => disposable;
     fire() {}
@@ -67,6 +68,7 @@ function createVscodeStub(workspace) {
   const stub = {
     EventEmitter,
     ProgressLocation: {},
+    ViewColumn: {},
     Disposable: {},
     Uri: class Uri {
       static parse = (value) => ({ value });
@@ -75,11 +77,21 @@ function createVscodeStub(workspace) {
     },
     commands: {
       registerCommand: (id, handler) => (commands.set(id, handler), disposable),
-      executeCommand: async () => undefined,
+      executeCommand: async (id, ...args) => commands.get(id)?.(...args),
     },
     window: {
       createOutputChannel: () => ({ info: log, warn: log, error: log, show: log, clear: log, append: log, appendLine: log, dispose: log }),
-      showInformationMessage: async () => undefined,
+      showInformationMessage: async (_message, options) => (options?.modal ? answers.shift() : undefined),
+      createWebviewPanel: () => ({
+        reveal: log,
+        dispose: log,
+        onDidDispose: () => disposable,
+        webview: Object.assign(webview, {
+          asWebviewUri: (uri) => uri.fsPath,
+          onDidReceiveMessage: (listener) => ((webview.receive = listener), disposable),
+          postMessage: async (message) => webview.messages.push(message),
+        }),
+      }),
       showWarningMessage: ask,
       createTreeView: () => disposable,
       withProgress: (_options, task) => task({ report: log }, { onCancellationRequested: log }),
@@ -92,7 +104,7 @@ function createVscodeStub(workspace) {
       registerTextDocumentContentProvider: () => disposable,
     },
   };
-  return { stub, commands, errors, answers };
+  return { stub, commands, errors, answers, webview };
 }
 
 function snapshot(root) {
@@ -118,7 +130,7 @@ test("the shipped bundle migrates, validates and rolls back a project with the n
   const workspace = path.join(temporary, "project");
   fs.cpSync(fixture("consistent-node14"), workspace, { recursive: true });
   const before = snapshot(workspace);
-  const { stub, commands, errors, answers } = createVscodeStub(workspace);
+  const { stub, commands, errors, answers, webview } = createVscodeStub(workspace);
   const load = Module._load;
   context.mock.method(Module, "_load", function (request, ...rest) {
     return request === "vscode" ? stub : load.call(this, request, ...rest);
@@ -128,9 +140,36 @@ test("the shipped bundle migrates, validates and rolls back a project with the n
   const subscriptions = [];
   const api = await extension.activate({
     subscriptions,
+    extensionUri: { fsPath: repositoryRoot },
     globalStorageUri: { fsPath: path.join(temporary, "storage") },
     asAbsolutePath: (relative) => path.join(repositoryRoot, relative),
   });
+  // The dashboard can run only its own list of commands.
+  commands.get("cimp.openDashboard")();
+  const page = () => Object.assign({}, ...webview.messages.map((message) => message.sections));
+  await webview.receive({ action: "ready" });
+  assert.match(page().header, /Analyze workspace/);
+  for (const message of ["x", null, {}, { action: "cimp.analyzeWorkspace" }, { action: "constructor" }, { action: "__proto__" }]) {
+    await webview.receive(message);
+  }
+  assert.equal(api.getState(), undefined);
+  await webview.receive({ action: "analyze", argument: null });
+  await webview.receive({ action: "setTarget", argument: "20" });
+  assert.equal(api.getState().target.version.text, "20");
+
+  // A pack that is written in TypeScript is read by the bundled parser, and not run.
+  const pack = path.join(temporary, "acme.ts");
+  const rule = { ...createPack("acme", [{ id: "acme-rule" }]) };
+  fs.writeFileSync(pack, `const pack = ${JSON.stringify(rule)};\nexport default pack;\n`);
+  await commands.get("cimp.importRulePacks")([pack]);
+  assert.equal(fs.existsSync(path.join(temporary, "storage", "rule-packs")), false, "a dismissed dialog imports nothing");
+  answers.push("Import");
+  await commands.get("cimp.importRulePacks")([pack]);
+  const hasRule = () => JSON.stringify(api.getState().planning).includes('"acme-rule"');
+  assert.ok(hasRule());
+  await commands.get("cimp.removeRulePack")("acme");
+  assert.ok(!hasRule());
+
   await commands.get("cimp.analyzeWorkspace")();
   await commands.get("cimp.selectTargetVersion")("22.15.0");
 
@@ -154,6 +193,13 @@ test("the shipped bundle migrates, validates and rolls back a project with the n
   assert.ok(api.getState().validation.results.some((item) => item.title === "Syntax of changed files" && item.status === "passed"));
   answers.push("Roll Back");
   await commands.get("cimp.rollbackMigration")({ runId: api.getState().runs[0].id });
+  answers.push(undefined);
+  await commands.get("cimp.deleteMigration")({ runId: api.getState().runs[0].id });
+  assert.equal(api.getState().runs.length, 1);
+  answers.push("Delete");
+  await commands.get("cimp.deleteMigration")({ runId: api.getState().runs[0].id });
+  assert.deepEqual(api.getState().runs, []);
+  assert.deepEqual(errors, []);
   subscriptions.forEach((item) => item.dispose());
   extension.deactivate();
 

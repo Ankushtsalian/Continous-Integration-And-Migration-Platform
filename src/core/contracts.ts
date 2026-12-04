@@ -9,6 +9,7 @@ import type { MigrationStage, MigrationStrategy, PlanArea, PlanningState } from 
 import type { NodeVersion } from "../models/nodeVersion";
 import type { ProjectMetadata } from "../models/projectMetadata";
 import type { SourceAnalysis } from "../models/sourceAnalysis";
+import type { SourceRule } from "../models/sourceRule";
 import type { SourceVersionDetection, VersionEvidence } from "../models/versionEvidence";
 
 export type LogLevel = "info" | "warn" | "error";
@@ -52,6 +53,8 @@ export interface RunStore {
   /** Newest first. */
   list(workspaceRoot: string): Promise<MigrationRun[]>;
   readOriginal(run: MigrationRun, file: string): Promise<Buffer>;
+  /** Deletes the record and the original files. */
+  remove(run: MigrationRun): Promise<void>;
 }
 
 export interface ValidationRequest {
@@ -88,6 +91,14 @@ export interface ProjectValidation {
   listChecks(request: ValidationRequest): Promise<ValidationCheck[]>;
   /** Runs the selected checks and those that need no selection. Throws if aborted. */
   validate(request: ValidationRequest, selected: readonly string[], hooks?: ValidationHooks): Promise<ValidationReport>;
+}
+
+/** Prepares rule packs that a developer wrote. Never runs them. */
+export interface RuleCompiler {
+  /** The value that a JavaScript or TypeScript file exports. */
+  readModule(fileName: string, text: string): Promise<unknown>;
+  /** Throws if a source rule cannot be used. */
+  verify(rules: readonly SourceRule[]): Promise<void>;
 }
 
 export interface LocalRuntimeProbe {

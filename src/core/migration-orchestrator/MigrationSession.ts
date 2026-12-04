@@ -1,10 +1,10 @@
 import { applyChanges } from "../../codemod/generator/textEdits";
-import type { FileConflict, MigrationRun, RollbackResult } from "../../models/execution";
+import type { FileConflict, MigrationRun, RollbackResult, ValidationReport } from "../../models/execution";
 import { applicableChanges, reviewedChanges, type MigrationSessionState, type SourceSelection } from "../../models/migration";
 import { PLAN_AREAS, type MigrationStrategy, type PlanArea, type PlanningState } from "../../models/migrationPlan";
 import type { NodeVersion } from "../../models/nodeVersion";
 import type { ChangeDecision, CodeChange, ReviewedChange } from "../../models/sourceAnalysis";
-import { byText, unique } from "../../utils/guards";
+import { byText, errorCode, unique } from "../../utils/guards";
 import { hashText } from "../../utils/hash";
 import type {
   LocalRuntimeProbe,
@@ -60,6 +60,10 @@ export interface ChangePreview {
 export class MigrationSession {
   private readonly listeners = new Set<Listener>();
   private analysis: Analysis | undefined;
+  /** The workspace that the selections below belong to. */
+  private selectionRoot: string | undefined;
+  private planner: MigrationPlanner;
+  private sourceAnalyzer: SourceAnalyzer;
   private sourceOverride: NodeVersion | undefined;
   /** The source version before CIMP changed the declarations. */
   private heldSource: NodeVersion | undefined;
@@ -73,7 +77,10 @@ export class MigrationSession {
   /** Set while files are being written, or project tools run on them. */
   private exclusive: "writing" | "validating" | undefined;
 
-  public constructor(private readonly dependencies: MigrationSessionDependencies) {}
+  public constructor(private readonly dependencies: MigrationSessionDependencies) {
+    this.planner = dependencies.planner;
+    this.sourceAnalyzer = dependencies.sourceAnalyzer;
+  }
 
   public get state(): MigrationSessionState | undefined {
     return this.current;
@@ -86,14 +93,13 @@ export class MigrationSession {
 
   /** Starting a new analysis cancels one that is still running. */
   public async analyze(workspaceRoot: string, signal?: AbortSignal): Promise<MigrationSessionState> {
-    if (this.exclusive) {
-      throw new Error(BUSY[this.exclusive]);
-    }
+    this.requireIdle();
     this.running?.abort();
     const controller = new AbortController();
     this.running = controller;
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
-    const { discoverer, detector, runtimeProbe, sourceAnalyzer, logger } = this.dependencies;
+    const { discoverer, detector, runtimeProbe, logger } = this.dependencies;
+    const { sourceAnalyzer } = this;
     const startedAt = performance.now();
 
     try {
@@ -111,7 +117,8 @@ export class MigrationSession {
       const runs = await this.dependencies.runStore.list(files.root);
       combined.throwIfAborted();
 
-      if (this.analysis?.workspaceRoot !== files.root) {
+      if (this.selectionRoot !== files.root) {
+        this.selectionRoot = files.root;
         this.sourceOverride = undefined;
         this.heldSource = undefined;
         this.target = undefined;
@@ -137,6 +144,23 @@ export class MigrationSession {
       if (this.running === controller) {
         this.running = undefined;
       }
+    }
+  }
+
+  /**
+   * Uses other rules from now on. Results of the old rules must not be mixed with the new
+   * ones, so the current analysis ends. Selections and decisions stay for the next one.
+   */
+  public changeRules(planner: MigrationPlanner, sourceAnalyzer: SourceAnalyzer): void {
+    this.requireIdle();
+    this.running?.abort();
+    this.planner = planner;
+    this.sourceAnalyzer = sourceAnalyzer;
+    this.analysis = undefined;
+    this.validation = undefined;
+    this.current = undefined;
+    for (const listener of this.listeners) {
+      listener(undefined);
     }
   }
 
@@ -244,7 +268,8 @@ export class MigrationSession {
       return change;
     });
     const source = state.source.version;
-    const target = state.target?.version;
+    // A sequential migration reaches the target with its last stage.
+    const target = state.planning.status === "ready" ? state.planning.plans[state.planning.selected].stages[0]?.to : undefined;
     if (!source || !target) {
       throw new Error("Select the source and target versions first.");
     }
@@ -281,6 +306,18 @@ export class MigrationSession {
     return this.write((files) => this.dependencies.executor.keep(files, run));
   }
 
+  /** Deletes a run from the history with its saved originals. It can then not be rolled back. */
+  public async deleteRun(runId: string): Promise<void> {
+    this.requireIdle();
+    const run = this.requireRun(runId);
+    if (run.status === "applying") {
+      throw new Error("Recover the interrupted migration first.");
+    }
+    await this.dependencies.runStore.remove(run);
+    this.dependencies.logger.log("info", "Migration deleted from the history", { run: run.id });
+    await this.refreshRuns(run.workspaceRoot);
+  }
+
   /** The file before a run and now. */
   public async compareWithSnapshot(runId: string, file: string): Promise<ChangePreview> {
     const run = this.requireRun(runId);
@@ -293,9 +330,7 @@ export class MigrationSession {
   }
 
   public async validate(selected: readonly string[], hooks: ValidationHooks = {}): Promise<MigrationSessionState> {
-    if (this.exclusive) {
-      throw new Error(BUSY[this.exclusive]);
-    }
+    this.requireIdle();
     const analysis = this.requireAnalysis();
     this.exclusive = "validating";
     try {
@@ -303,6 +338,7 @@ export class MigrationSession {
       // The user may have chosen another target while the checks ran.
       if (this.validationStage().target?.text === report.target) {
         this.validation = report;
+        await this.recordValidation(report);
       }
       const count = (status: string): number => report.results.filter((item) => item.status === status).length;
       this.dependencies.logger.log("info", "Validation finished", {
@@ -311,7 +347,7 @@ export class MigrationSession {
         failed: count("failed"),
         warnings: count("warning"),
       });
-      return this.publish(analysis);
+      return this.publish({ ...analysis, runs: this.requireAnalysis().runs });
     } finally {
       this.exclusive = undefined;
     }
@@ -321,6 +357,13 @@ export class MigrationSession {
   public dispose(): void {
     this.running?.abort();
     this.listeners.clear();
+  }
+
+  /** Throws while files are being written, or project tools run on them. */
+  public requireIdle(): void {
+    if (this.exclusive) {
+      throw new Error(BUSY[this.exclusive]);
+    }
   }
 
   private requireAnalysis(): Analysis {
@@ -346,11 +389,33 @@ export class MigrationSession {
     return run;
   }
 
+  /** Adds the result to the newest applied migration, so the history shows what was verified. */
+  private async recordValidation(report: ValidationReport): Promise<void> {
+    const { runs, workspaceRoot } = this.requireAnalysis();
+    const run = runs.find((item) => item.status === "applied");
+    if (!run) {
+      return;
+    }
+    const count = (status: ValidationReport["results"][number]["status"]): number =>
+      report.results.filter((item) => item.status === status).length;
+    const message = `Validated for Node.js ${report.target}${report.runtime === undefined ? " without that runtime" : ""}: ${count("passed")} passed, ${count("failed")} failed, ${count("warning")} warnings, ${count("not-available")} not available.`;
+    try {
+      await this.dependencies.runStore.save({ ...run, events: [...run.events, { at: report.finishedAt, message }] });
+      this.analysis = { ...this.requireAnalysis(), runs: await this.dependencies.runStore.list(workspaceRoot) };
+    } catch (error) {
+      // The result itself is complete and shown.
+      this.dependencies.logger.log("warn", "The validation was not added to the history", { reason: errorCode(error) });
+    }
+  }
+
+  private async refreshRuns(workspaceRoot: string): Promise<void> {
+    const runs = await this.dependencies.runStore.list(workspaceRoot);
+    this.publish({ ...this.requireAnalysis(), runs });
+  }
+
   /** Runs one writing operation at a time, and then analyzes the new content. */
   private async write<T>(operation: (files: WorkspaceReader) => Promise<T>): Promise<T> {
-    if (this.exclusive) {
-      throw new Error(BUSY[this.exclusive]);
-    }
+    this.requireIdle();
     const { workspaceRoot } = this.requireAnalysis();
     this.running?.abort();
     this.exclusive = "writing";
@@ -362,9 +427,8 @@ export class MigrationSession {
     }
     // Published first, so that the run can be rolled back even if the new analysis fails.
     const runs = await this.dependencies.runStore.list(workspaceRoot);
-    this.analysis = { ...this.requireAnalysis(), runs };
     this.validation = undefined;
-    this.publish(this.analysis);
+    this.publish({ ...this.requireAnalysis(), runs });
     try {
       await this.analyze(workspaceRoot);
     } catch (error) {
@@ -450,8 +514,9 @@ export class MigrationSession {
   }
 
   private publish(analysis: Analysis): MigrationSessionState {
+    this.analysis = analysis;
     const source = this.selectSource(analysis);
-    const planning = this.dependencies.planner.plan({
+    const planning = this.planner.plan({
       source: source.version,
       target: this.target,
       strategy: this.strategy,

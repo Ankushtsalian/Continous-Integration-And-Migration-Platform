@@ -35,10 +35,13 @@ export async function loadKnowledge(directory: string): Promise<Knowledge> {
   return { packs, sourcePacks };
 }
 
+export function parsePack(document: unknown): RulePack | SourceRulePack {
+  return isSourceRulePack(document) ? parseSourceRulePack(document) : parseRulePack(document);
+}
+
 export async function loadRulePack(file: string): Promise<RulePack | SourceRulePack> {
   try {
-    const document: unknown = JSON.parse(await readFile(file, "utf8"));
-    return isSourceRulePack(document) ? parseSourceRulePack(document) : parseRulePack(document);
+    return parsePack(JSON.parse(await readFile(file, "utf8")));
   } catch (error) {
     const reason =
       error instanceof RulePackError

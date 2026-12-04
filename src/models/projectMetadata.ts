@@ -84,6 +84,8 @@ export interface ProjectMetadata {
   readonly projectName: string;
   /** Workspace-relative directory of the analyzed package; "" is the root. */
   readonly projectRoot: string;
+  /** Source files that belong to other packages of the workspace, and are therefore not analyzed. */
+  readonly otherPackageSources: number;
   /** Every directory that contains a package.json. */
   readonly packageDirectories: readonly string[];
   readonly scannedFileCount: number;

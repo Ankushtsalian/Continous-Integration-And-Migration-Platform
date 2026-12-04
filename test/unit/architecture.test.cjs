@@ -54,15 +54,15 @@ test("there are no circular imports", () => {
 
 test("only approved modules can start processes or write files", () => {
   const users = (specifier) => sources.filter(({ imports }) => imports.some((item) => item.endsWith(specifier))).map(({ name }) => name).sort();
-  assert.deepEqual(users("/atomicFile"), ["core/workspace/WorkspaceWriter.ts", "rollback/SnapshotStore.ts"]);
+  assert.deepEqual(users("/atomicFile"), ["core/workspace/WorkspaceWriter.ts", "rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts"]);
   assert.deepEqual(users("/WorkspaceWriter"), ["core/migration-executor/MigrationExecutor.ts"]);
   for (const { name, text, imports } of sources) {
     if (imports.includes("node:child_process")) {
       assert.match(name, /^(?:core\/version-management\/SystemRuntimeProbe|validation\/processRunner)\.ts$/);
     }
     if (imports.some((specifier) => /^(?:node:)?fs/.test(specifier)) && name !== "utils/atomicFile.ts") {
-      // The snapshot folder, which is outside the project, is the only one that CIMP creates.
-      const writes = name === "rollback/SnapshotStore.ts" ? text.replaceAll("mkdir", "") : text;
+      // CIMP creates folders only in its own storage, outside the project.
+      const writes = ["rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts"].includes(name) ? text.replaceAll("mkdir", "") : text;
       assert.doesNotMatch(writes, /\b(?:writeFile|appendFile|createWriteStream|unlink|rm|rmdir|mkdir|rename|copyFile|truncate)\b/, name);
     }
     assert.doesNotMatch(text, /\bWorkspaceEdit\b|\bapplyEdit\b|\bworkspace\.fs\b|\bts\.sys\b/, name);

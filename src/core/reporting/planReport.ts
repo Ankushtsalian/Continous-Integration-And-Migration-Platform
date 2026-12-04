@@ -8,7 +8,7 @@ import type {
   MigrationStage,
 } from "../../models/migrationPlan";
 import type { ReviewedChange } from "../../models/sourceAnalysis";
-import { escapeMarkdown, section } from "./markdown";
+import { escapeMarkdown, isWebLink, section } from "./markdown";
 
 const MAX_LISTED_PACKAGES = 50;
 const MAX_LISTED_EVIDENCE = 10;
@@ -188,7 +188,7 @@ function renderCode(lines: string[], stage: MigrationStage, reviewed: ReadonlyMa
 
 function renderFinding({ rule, status, evidence, explanation }: Finding): string {
   const releases = rule.effectiveIn.join(", ");
-  const [reference] = rule.references;
+  const [reference = ""] = rule.references;
   const parts = [
     `- **${escapeMarkdown(plain(rule.title))}** (since ${releases})`,
     `  ${escapeMarkdown(rule.description)}`,
@@ -200,7 +200,7 @@ function renderFinding({ rule, status, evidence, explanation }: Finding): string
           .map((item) => escapeMarkdown(item.detail))
           .join("; ")}${evidence.length > MAX_LISTED_EVIDENCE ? `; and ${evidence.length - MAX_LISTED_EVIDENCE} more` : ""}`
       : `  *${escapeMarkdown(explanation)}*`,
-    `  *Risk:* ${rule.risk}. *Confidence:* ${rule.confidence}. [Source](${reference}) \`${rule.id}\``,
+    `  *Risk:* ${rule.risk}. *Confidence:* ${rule.confidence}. ${isWebLink(reference) ? `[Source](${reference})` : `Source: ${escapeMarkdown(reference)}.`} \`${rule.id}\``,
   ];
   return parts.join("  \n");
 }

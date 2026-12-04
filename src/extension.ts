@@ -12,14 +12,16 @@ import {
 import {
   applyApprovedChanges,
   compareWithSnapshot,
+  deleteMigration,
   recoverMigration,
   rollbackMigration,
   validateProject,
   watchForInterruption,
 } from "./commands/execution";
 import { selectMigrationScope, selectMigrationStrategy } from "./commands/planOptions";
+import { importRulePacks, removeRulePack, type RuleUser } from "./commands/rulePacks";
 import { overrideSourceVersion, selectTargetVersion } from "./commands/selectVersions";
-import type { SyntaxChecker } from "./core/contracts";
+import type { RuleCompiler, SourceAnalyzer, SyntaxChecker } from "./core/contracts";
 import { MigrationExecutor } from "./core/migration-executor/MigrationExecutor";
 import { MigrationSession } from "./core/migration-orchestrator/MigrationSession";
 import { RuleBasedMigrationPlanner } from "./core/migration-planner/MigrationPlanner";
@@ -29,14 +31,17 @@ import { EvidenceBasedVersionDetector } from "./core/version-management/SourceVe
 import { SystemRuntimeProbe } from "./core/version-management/SystemRuntimeProbe";
 import { TargetAssessor } from "./core/version-management/TargetAssessor";
 import { applicableChanges, reviewedChanges, type MigrationSessionState } from "./models/migration";
+import { DashboardPanel } from "./providers/dashboard/DashboardPanel";
 import { OutputChannelLogger } from "./providers/OutputChannelLogger";
 import { ChangePreviewProvider } from "./providers/preview/ChangePreviewProvider";
 import { SnapshotProvider } from "./providers/preview/SnapshotProvider";
 import { ReportDocumentProvider } from "./providers/report/ReportDocumentProvider";
 import { MigrationTreeProvider } from "./providers/sidebar/MigrationTreeProvider";
+import { ImportedPackStore } from "./rules/imported/ImportedPackStore";
+import { KnowledgeBase } from "./rules/imported/KnowledgeBase";
 import { loadKnowledge } from "./rules/loader/rulePackLoader";
 import { SnapshotStore } from "./rollback/SnapshotStore";
-import { RuleRegistry } from "./rules/registry/RuleRegistry";
+import type { RuleRegistry } from "./rules/registry/RuleRegistry";
 import { ProjectValidator } from "./validation/ProjectValidator";
 
 export interface CimpApi {
@@ -52,14 +57,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
   context.subscriptions.push(output, toolOutput);
   const logger = new OutputChannelLogger(output);
 
-  const [catalog, knowledge] = await Promise.all([
+  const [catalog, bundled] = await Promise.all([
     LocalReleaseCatalog.load(context.asAbsolutePath("migration-rules/node/releases/release-lines.json")),
     loadKnowledge(context.asAbsolutePath("migration-rules/node")),
   ]);
-  const registry = new RuleRegistry(knowledge.packs, knowledge.sourcePacks);
+  // The parser is loaded on first use, so that it does not slow down activation.
+  const compiler: RuleCompiler = {
+    readModule: async (...request) => (await import("./codemod/readRuleModule")).readRuleModule(...request),
+    verify: async (rules) => {
+      if (rules.length > 0) {
+        const { SourceCodeAnalyzer } = await import("./codemod/SourceCodeAnalyzer");
+        new SourceCodeAnalyzer(rules);
+      }
+    },
+  };
+  const knowledge = new KnowledgeBase(
+    bundled,
+    new ImportedPackStore(path.join(context.globalStorageUri.fsPath, "rule-packs"), logger),
+    compiler,
+    logger,
+  );
+  const notLoaded = await knowledge.load();
   const assessor = new TargetAssessor(catalog);
   const runStore = new SnapshotStore(path.join(context.globalStorageUri.fsPath, "migrations"), logger);
-  // The parser is loaded on first use, so that it does not slow down activation.
   const syntax: SyntaxChecker = {
     findError: async (...request) => {
       const { ParserSyntaxChecker } = await import("./codemod/ParserSyntaxChecker");
@@ -71,13 +91,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     detector: new EvidenceBasedVersionDetector(catalog),
     runtimeProbe: new SystemRuntimeProbe(),
     assessor,
-    planner: new RuleBasedMigrationPlanner(registry, assessor),
-    sourceAnalyzer: {
-      analyze: async (...request) => {
-        const { SourceCodeAnalyzer } = await import("./codemod/SourceCodeAnalyzer");
-        return new SourceCodeAnalyzer(registry.sourceRules).analyze(...request);
-      },
-    },
+    planner: new RuleBasedMigrationPlanner(knowledge.registry, assessor),
+    sourceAnalyzer: createSourceAnalyzer(knowledge.registry),
     executor: new MigrationExecutor(runStore, syntax, logger),
     runStore,
     validator: new ProjectValidator(syntax),
@@ -88,12 +103,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
   const reports = new ReportDocumentProvider(session);
   const previews = new ChangePreviewProvider(session);
   const analyze = (): Promise<void> => analyzeWorkspace(session, logger);
+  const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge);
+  const ruleUser: RuleUser = {
+    requireIdle: () => session.requireIdle(),
+    useChangedRules: async () => {
+      const repeat = session.state !== undefined;
+      session.changeRules(
+        new RuleBasedMigrationPlanner(knowledge.registry, assessor),
+        createSourceAnalyzer(knowledge.registry),
+      );
+      if (repeat) {
+        await analyze();
+      }
+    },
+  };
   const { registerCommand } = vscode.commands;
 
   context.subscriptions.push(
     session,
     tree,
     reports,
+    dashboard,
     vscode.window.createTreeView("cimp.projectAnalysis", { treeDataProvider: tree, showCollapseAll: true }),
     vscode.workspace.registerTextDocumentContentProvider(ReportDocumentProvider.scheme, reports),
     vscode.workspace.registerTextDocumentContentProvider(ChangePreviewProvider.scheme, previews),
@@ -145,21 +175,44 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.rollbackMigration", (input?: unknown) => rollbackMigration(session, input)),
     registerCommand("cimp.rollbackFile", (input?: unknown) => rollbackMigration(session, input)),
     registerCommand("cimp.recoverMigration", () => recoverMigration(session)),
+    registerCommand("cimp.deleteMigration", (input?: unknown) => deleteMigration(session, input)),
     registerCommand("cimp.compareWithSnapshot", (input?: unknown) => compareWithSnapshot(session, input)),
     registerCommand("cimp.validateProject", (input?: unknown) => validateProject(session, toolOutput, input)),
     registerCommand("cimp.showValidationReport", () => reports.show("validation")),
     registerCommand("cimp.showMigrationPlan", () => reports.show("plan")),
     registerCommand("cimp.comparePlans", () => reports.show("comparison")),
     registerCommand("cimp.showDiscoveryReport", () => reports.show("discovery")),
+    registerCommand("cimp.showValidationOutput", () => toolOutput.show()),
+    registerCommand("cimp.openDashboard", () => dashboard.show()),
+    registerCommand("cimp.importRulePacks", (input?: unknown) => importRulePacks(knowledge, ruleUser, input)),
+    registerCommand("cimp.removeRulePack", (input?: unknown) => removeRulePack(knowledge, ruleUser, input)),
     registerCommand("cimp.showOutput", () => output.show()),
   );
   logger.log("info", "CIMP activated", {
     releaseCatalog: catalog.retrievedOn,
-    rulePacks: knowledge.packs.length + knowledge.sourcePacks.length,
-    rules: registry.rules.length,
-    sourceRules: registry.sourceRules.length,
+    rulePacks: bundled.packs.length + bundled.sourcePacks.length,
+    importedRulePacks: knowledge.imported.length,
+    rules: knowledge.registry.rules.length,
+    sourceRules: knowledge.registry.sourceRules.length,
   });
+  if (notLoaded.length > 0) {
+    void vscode.window.showWarningMessage(
+      `CIMP could not load these imported rule packs: ${notLoaded.map(({ id, reason }) => `${id} (${reason})`).join(" ")}`,
+    );
+  }
   return { getState: () => session.state };
+}
+
+/** One analyzer per set of rules, because it remembers its results for unchanged files. */
+function createSourceAnalyzer({ sourceRules }: RuleRegistry): SourceAnalyzer {
+  let analyzer: SourceAnalyzer | undefined;
+  return {
+    analyze: async (...request) => {
+      const { SourceCodeAnalyzer } = await import("./codemod/SourceCodeAnalyzer");
+      analyzer ??= new SourceCodeAnalyzer(sourceRules);
+      return analyzer.analyze(...request);
+    },
+  };
 }
 
 /** Everything is disposed through `context.subscriptions`, including running analysis. */

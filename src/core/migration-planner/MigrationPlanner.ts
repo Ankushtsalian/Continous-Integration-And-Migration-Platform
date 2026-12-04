@@ -120,6 +120,11 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
       ...(request.metadata.truncated
         ? ["The workspace scan was incomplete, so some source files were not analyzed. The discovery report says why."]
         : []),
+      ...(request.metadata.otherPackageSources > 0
+        ? [
+            `This plan is only about the package at the workspace root. ${request.metadata.otherPackageSources} source files in other packages were not analyzed.`,
+          ]
+        : []),
       ...(skippedFiles.length > 0
         ? [`Source files that could not be analyzed: ${skippedFiles.length}. The discovery report lists them.`]
         : []),
@@ -230,16 +235,24 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
     }
 
     const checked = lines.length > 0 ? lines : [this.catalog.lineOf(end.version)].flatMap((line) => line ?? []);
-    for (const { coverage } of this.registry.packs) {
-      const covered = new Set(
-        this.linesInRange(coverage.fromLine, coverage.toLine).map((line) => line.id),
-      );
-      const missing = checked.filter((line) => line.releases.length > 0 && !covered.has(line.id)).map((line) => line.id);
+    // Several packs can describe one area, each for other release lines.
+    for (const area of unique(this.registry.packs.map((pack) => pack.coverage.area))) {
+      const packs = this.registry.packs
+        .filter((pack) => pack.coverage.area === area)
+        .map(({ coverage }) => ({
+          coverage,
+          covered: new Set(this.linesInRange(coverage.fromLine, coverage.toLine).map((line) => line.id)),
+        }));
+      const missing = checked
+        .filter((line) => line.releases.length > 0 && !packs.some(({ covered }) => covered.has(line.id)))
+        .map((line) => line.id);
       if (missing.length > 0) {
-        gaps.push(`There is no ${coverage.area} knowledge for Node.js ${missing.join(", ")}.`);
+        gaps.push(`There is no ${area} knowledge for Node.js ${missing.join(", ")}.`);
       }
-      if (coverage.completeness === "curated" && missing.length < checked.length) {
-        gaps.push(`Knowledge of ${coverage.area} is partial. ${coverage.note}`);
+      for (const { coverage, covered } of packs) {
+        if (coverage.completeness === "curated" && checked.some((line) => covered.has(line.id))) {
+          gaps.push(`Knowledge of ${area} is partial. ${coverage.note}`);
+        }
       }
     }
     if (scope.length < PLAN_AREAS.length) {

@@ -1,0 +1,118 @@
+# Write your own rule packs
+
+CIMP contains rules about Node.js itself. You can add rules about your own libraries, base images or conventions. A rule pack is one local file. CIMP treats its rules like the built-in ones: they appear in the plan, in the dashboard and in the reports, and you review every change that they propose.
+
+There are two kinds of packs:
+
+- A **rule pack** says what changes in which Node.js release, and what to do.
+- A **source rule pack** says how to find such a change in code. It can also replace code. Use it if your rules have `"kind": "source-code"`.
+
+## Import a pack
+
+1. Run **CIMP: Import Rule Packs**, or use the button in the dashboard.
+2. Select one or more files. If packs refer to each other, select them together.
+3. CIMP checks the files and shows what it found. Select **Import**.
+
+The rules are active in every project. CIMP keeps its own copy, so import the file again after you edit it. An import with the same pack id replaces the earlier one. To remove a pack, run **CIMP: Remove Rule Pack**.
+
+A pack is accepted completely or not at all. The message names the rule or the line with the problem.
+
+## A rule pack
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "rule-pack",
+  "technology": "nodejs",
+  "id": "acme-runtime",
+  "title": "Acme rules for Node.js upgrades",
+  "retrievedOn": "2026-12-04",
+  "sources": ["Acme platform handbook"],
+  "coverage": {
+    "area": "Acme libraries",
+    "fromLine": "14",
+    "toLine": "26",
+    "completeness": "curated",
+    "note": "Covers the libraries of the platform team."
+  },
+  "defaults": {
+    "confidence": "high",
+    "rollback": "Restore the previous version of the library."
+  },
+  "rules": [
+    {
+      "id": "acme-old-client",
+      "title": "The old Acme client does not work on Node.js 20",
+      "description": "The client uses an API that Node.js 20 changed.",
+      "category": "behavior",
+      "effectiveIn": ["20.0.0"],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": { "kind": "source-code", "target": "Imports of @acme/old-client" },
+      "transformation": { "kind": "manual", "guidance": "Use @acme/client." },
+      "validation": ["Place a test order."],
+      "references": ["https://handbook.acme.example/node-20"]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `defaults` | Values for every rule that does not set them itself |
+| `effectiveIn` | Exact releases that first have the change, one for each release line. A rule applies if the target has the change and the source does not |
+| `until` | Optional. Releases that took the change back |
+| `category` | `removed-api`, `deprecated-api`, `behavior`, `default`, `cli-flag`, `module-system`, `crypto`, `native`, `platform` or `toolchain` |
+| `severity` | `breaking`, `warning` or `info` |
+| `confidence`, `risk` | `high`, `medium` or `low` |
+| `requires`, `supersedes`, `conflictsWith` | Optional. Ids of other rules, also built-in ones |
+
+`detection` says how CIMP decides whether a project is affected:
+
+| Kind | Other fields | Finds |
+| --- | --- | --- |
+| `dependency` | `package`, `versions` | An installed package in a version range |
+| `runtime-flag` | `flags` | Node.js options in scripts and Dockerfiles |
+| `project-file` | `names` | Lockfiles and tool configuration files with these names |
+| `tool` | `name` | A development tool that CIMP recognizes |
+| `native-addon` | none | Native addons |
+| `source-code` | `target` | What a source rule finds. Without one, the result is "Not checked" |
+| `manual` | `target` | Nothing. A person has to check `target` |
+
+## A source rule pack
+
+Packs can also be JavaScript or TypeScript files. **CIMP reads them as data and never runs them.** They can contain literal values, constants of the same file, spreads and joined text. They cannot contain functions or imports of other values.
+
+```ts
+const guidance = "Use @acme/client. The options have the same names.";
+
+export default {
+  schemaVersion: 1,
+  kind: "source-rule-pack",
+  technology: "nodejs",
+  id: "acme-runtime-code",
+  title: "Code that uses old Acme libraries",
+  rules: [
+    {
+      id: "acme-old-client-import",
+      title: "Imports the old Acme client",
+      appliesTo: ["acme-old-client"],
+      guidance,
+      patterns: [{ match: { kind: "module", names: ["@acme/old-client"] } }],
+    },
+  ],
+};
+```
+
+`appliesTo` names the rules that this code is evidence for. A deprecation code such as `DEP0005` stands for all rules of that deprecation.
+
+| Match | Finds |
+| --- | --- |
+| `{ kind: "member", module, names, use }` | A member of a module, in every form of import. `use` is `any`, `call` or `invoke` (with or without `new`). `module: "global"` means global variables |
+| `{ kind: "module", names }` | An import of a module |
+| `{ kind: "property", names }` | A property with this name on any object. Always only a possible match |
+| `{ kind: "string", values }` | A text with exactly this value. Always only a possible match |
+
+Set `complete: false` on a source rule if finding nothing does not mean that the project is not affected. Set `certainty: "possible"` on a pattern if a person has to look at each place.
+
+The built-in packs in `migration-rules/node/source-rules` show how a pattern describes a replacement with `fix`.

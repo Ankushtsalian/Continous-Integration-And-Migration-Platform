@@ -9,7 +9,7 @@ import type {
   RuleSeverity,
 } from "../../models/migrationRule";
 import { asRecord, isRecord } from "../../utils/guards";
-import { choice, releases, RulePackError, text, texts } from "./fields";
+import { choice, identifier, releases, RulePackError, text, texts } from "./fields";
 
 const CATEGORIES: readonly RuleCategory[] = [
   "removed-api",
@@ -33,7 +33,7 @@ export function parseRulePack(document: unknown): RulePack {
   if (pack.kind !== "rule-pack" || pack.schemaVersion !== 1) {
     throw new RulePackError("The file is not a version 1 rule pack.");
   }
-  const id = text(pack, "id", "The rule pack");
+  const id = identifier(pack, "id", "The rule pack");
   const owner = `Rule pack ${id}`;
   if (pack.technology !== "nodejs") {
     throw new RulePackError(`${owner} is not for Node.js.`);
@@ -73,7 +73,7 @@ function parseRule(value: unknown, defaults: Record<string, unknown>, packId: st
     throw new RulePackError(`Rule pack ${packId} contains an entry that is not a rule.`);
   }
   const rule = { ...defaults, ...value };
-  const id = text(rule, "id", `A rule in ${packId}`);
+  const id = identifier(rule, "id", `A rule in ${packId}`);
   const owner = `Rule ${id}`;
   const transformation = asRecord(rule.transformation);
   if (transformation.kind !== "manual") {

@@ -35,6 +35,14 @@ export class ProjectDiscovery implements ProjectDiscoverer {
     const manifest = found ? await readManifest(files, manifestPath, warnings) : {};
     signal?.throwIfAborted();
 
+    const sourceFiles = scan.files.sourceFiles.filter((file) => isInScope(file, projectRoot, scan.packageDirectories));
+    const otherPackageSources = scan.files.sourceFiles.length - sourceFiles.length;
+    if (otherPackageSources > 0) {
+      warnings.push(
+        `Only the package at the workspace root was analyzed. ${otherPackageSources} source files belong to packages in subfolders. Open the folder of a package to migrate it.`,
+      );
+    }
+
     const declared = new Map<string, unknown>(
       DEPENDENCY_SECTIONS.flatMap((section) => Object.entries(asRecord(manifest[section]))),
     );
@@ -55,13 +63,14 @@ export class ProjectDiscovery implements ProjectDiscoverer {
     return {
       projectName: packageManifest.name ?? (path.basename(files.root) || "Workspace"),
       projectRoot,
+      otherPackageSources,
       packageDirectories: scan.packageDirectories,
       scannedFileCount: scan.scannedFileCount,
       truncated: scan.truncated,
       languages: scan.languages,
       files: {
         ...scan.files,
-        sourceFiles: scan.files.sourceFiles.filter((file) => isInScope(file, projectRoot, scan.packageDirectories)),
+        sourceFiles,
       },
       packageManifest,
       tools: findTools(manifest, manifestPath, declared, scan, projectRoot),

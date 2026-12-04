@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "kind": "rule-pack",
+  "id": "node-runtime-behavior-26",
+  "title": "Node.js runtime behavior changes, version 26",
+  "technology": "nodejs",
+  "retrievedOn": "2026-12-04",
+  "sources": [
+    "https://github.com/nodejs/node/tree/main/doc/changelogs",
+    "https://nodejs.org/api/"
+  ],
+  "coverage": {
+    "area": "runtime behavior",
+    "fromLine": "26",
+    "toLine": "26",
+    "completeness": "curated",
+    "note": "A reviewed selection of changes with wide impact, not every change in the Node.js changelogs."
+  },
+  "defaults": {
+    "confidence": "high",
+    "rollback": "Restore the previous source code, dependencies and Node.js version."
+  },
+  "rules": [
+    {
+      "id": "readable-read-one-chunk",
+      "title": "readable.read() returns one chunk",
+      "description": "Without a size, readable.read() returns one buffered chunk per call. Earlier versions joined everything in the buffer.",
+      "category": "behavior",
+      "effectiveIn": [
+        "26.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Calls of read() without a size on streams, and code that expects all buffered data from one call"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Call read() in a loop until it returns null. readable.read(readable.readableLength) is similar to the old behavior."
+      },
+      "validation": [
+        "Read a stream that receives many small chunks, and check that no data is missing."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/60441",
+        "https://github.com/nodejs/node/blob/main/doc/api/stream.md"
+      ]
+    },
+    {
+      "id": "local-storage-undefined",
+      "title": "localStorage is undefined without a file",
+      "description": "Without --localstorage-file, the global localStorage is undefined and reading it prints a warning once. In Node.js 25 it was an empty object.",
+      "category": "behavior",
+      "effectiveIn": [
+        "26.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that checks or uses localStorage in Node.js, such as server-side rendering"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Check the type of localStorage before you use it, and do not use it to detect a browser."
+      },
+      "validation": [
+        "Render pages on the server and check for warnings."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/61333",
+        "https://github.com/nodejs/node/blob/v26.0.0/lib/internal/webstorage.js"
+      ]
+    },
+    {
+      "id": "http-upgrade-body",
+      "title": "Bodies of HTTP upgrade requests are read separately",
+      "description": "An upgrade request can have a body. It is now available from the request, and no longer part of the upgraded stream.",
+      "category": "behavior",
+      "effectiveIn": [
+        "26.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "HTTP servers that handle the 'upgrade' event"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Read the body from the request if clients send one."
+      },
+      "validation": [
+        "Send an upgrade request with a body."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/60016"
+      ]
+    },
+    {
+      "id": "temporal-global",
+      "title": "Temporal is a global",
+      "description": "The Temporal date and time API is enabled by default. Polyfills that check for it may no longer load.",
+      "category": "behavior",
+      "effectiveIn": [
+        "26.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that checks whether Temporal exists, and Temporal polyfills"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Test date handling with the built-in version, or import the polyfill explicitly."
+      },
+      "validation": [
+        "Run the date and time tests."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/61806"
+      ]
+    }
+  ]
+}

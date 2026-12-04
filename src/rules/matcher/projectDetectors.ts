@@ -92,7 +92,8 @@ const DETECTORS: DetectorTable = {
         usages,
       };
     }
-    const sawEverything = !project.truncated && source?.analysis.skippedFiles.length === 0;
+    const sawEverything =
+      !project.truncated && project.otherPackageSources === 0 && source?.analysis.skippedFiles.length === 0;
     if (sawEverything && source?.rules.some((rule) => rule.complete)) {
       return {
         status: "not-found",

@@ -288,7 +288,8 @@ test("a sequential plan applies one stage at a time", async (context) => {
   const waiting = session.state.codeChanges.filter((item) => item.waitsForStage !== undefined);
   assert.ok(waiting.every((item) => !item.worksOnSource));
   session.decide([config.change.id], "approved");
-  await session.applyApproved([config.change.id]);
+  const run = await session.applyApproved([config.change.id]);
+  assert.equal(run.target, "16", "the history names the stage, not the final target");
   assert.match(await fs.readFile(path.join(root, ".nvmrc"), "utf8"), /^16/);
   assert.deepEqual(session.state.configurationChanges, [], "the next stage starts when this one is finished");
   session.clearSourceOverride();

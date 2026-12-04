@@ -4,7 +4,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { ProjectDiscovery } = require("../../out/core/project-discovery/ProjectDiscovery.js");
 const { WorkspaceReader } = require("../../out/core/workspace/WorkspaceReader.js");
-const { fixture, temporaryWorkspace } = require("../helpers.cjs");
+const { createSession, fixture, temporaryWorkspace } = require("../helpers.cjs");
 
 const discover = async (root, limits) => new ProjectDiscovery(limits).discover(await WorkspaceReader.open(root));
 
@@ -139,4 +139,22 @@ test("uses the only package when it is in a subfolder, and warns when there are 
 test("can be cancelled", async () => {
   const files = await WorkspaceReader.open(fixture("consistent-node14"));
   await assert.rejects(new ProjectDiscovery().discover(files, AbortSignal.abort()), { name: "AbortError" });
+});
+
+test("sources of other packages are never reported as checked", async (context) => {
+  const root = await temporaryWorkspace(context, {
+    "package.json": '{"name":"root","workspaces":["packages/*"]}',
+    ".nvmrc": "18.20.4",
+    "packages/a/package.json": '{"name":"a"}',
+    "packages/a/index.js": "require('util').isDate(1);",
+  });
+  const { session } = await createSession();
+  const state = await session.analyze(root);
+  session.setTarget("24");
+  assert.equal(state.metadata.otherPackageSources, 1);
+  assert.ok(state.metadata.warnings.some((warning) => /Only the package at the workspace root/.test(warning)));
+  const plan = session.state.planning.plans.direct;
+  assert.ok(plan.knowledgeGaps.some((gap) => /1 source files in other packages were not analyzed/.test(gap)));
+  const finding = plan.stages[0].findings.find((item) => item.rule.id === "DEP0047-removed");
+  assert.equal(finding.status, "not-checked");
 });

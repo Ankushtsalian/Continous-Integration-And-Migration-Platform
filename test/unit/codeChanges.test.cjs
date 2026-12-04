@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
+const { RuleIndex } = require("../../out/codemod/transformer/ruleIndex.js");
 const { ProjectDiscovery } = require("../../out/core/project-discovery/ProjectDiscovery.js");
 const { WorkspaceReader } = require("../../out/core/workspace/WorkspaceReader.js");
 const { renderDiscoveryReport } = require("../../out/core/reporting/discoveryReport.js");
@@ -125,11 +126,37 @@ test("a file name does not affect parsing, and a failure in one file does not st
   const [pattern] = sourceRules.find((rule) => rule.id === "util-isArray").patterns;
   const broken = { ...sourceRules[0], id: "broken", patterns: [{ ...pattern, fix: { ...pattern.fix, get action() { throw new TypeError("quotes source"); } } }] };
   const analyzer = new SourceCodeAnalyzer([]);
-  Object.assign(analyzer, { rules: [broken], relevant: /isArray/ });
+  Object.assign(analyzer, { index: new RuleIndex([broken]), isRelevant: () => true });
   const failed = await analyzer.analyze(files, Object.keys(texts));
   assert.equal(failed.skippedFiles.length, 2);
   assert.match(failed.skippedFiles[0].reason, /failed on this file \(TypeError\)/);
   assert.doesNotMatch(JSON.stringify(failed), /quotes source/);
+});
+
+test("an unchanged file is not analyzed again, and a changed or restored one is", async () => {
+  const { sourceRules } = (await createPlanner()).registry;
+  const texts = { "a.js": "require('util').isArray(x);\n", "b.js": "require('util').isNull(x);\n", "c.js": "nothing();\n" };
+  const files = { root: "/", readText: async (file) => texts[file] };
+  const analyzer = new SourceCodeAnalyzer(sourceRules);
+  const analyzed = [];
+  const { analyzeText } = SourceCodeAnalyzer.prototype;
+  analyzer.analyzeText = function (file, ...rest) {
+    analyzed.push(file);
+    return analyzeText.call(this, file, ...rest);
+  };
+  const first = await analyzer.analyze(files, Object.keys(texts));
+  assert.deepEqual(analyzed.splice(0), ["a.js", "b.js"], "a file without any known name is not parsed");
+  assert.deepEqual(await analyzer.analyze(files, Object.keys(texts)), first);
+  assert.deepEqual(analyzed.splice(0), []);
+
+  texts["a.js"] = "require('util').isDate(x);\n";
+  const second = await analyzer.analyze(files, Object.keys(texts));
+  assert.deepEqual(analyzed.splice(0), ["a.js"]);
+  assert.deepEqual(second.usages.map((usage) => usage.api), ["util.isDate", "util.isNull"]);
+  // An aborted analysis must not replace what is known.
+  await assert.rejects(analyzer.analyze(files, Object.keys(texts), AbortSignal.abort()), { name: "AbortError" });
+  await analyzer.analyze(files, Object.keys(texts));
+  assert.deepEqual(analyzed, []);
 });
 
 test("an incomplete scan never calls an API unused", async (context) => {

@@ -1,0 +1,174 @@
+import * as vscode from "vscode";
+import type { MigrationSession } from "../../core/migration-orchestrator/MigrationSession";
+import type { TargetAssessor } from "../../core/version-management/TargetAssessor";
+import { isWithin } from "../../core/workspace/WorkspaceReader";
+import { isSecretPath } from "../../core/workspace/secretFiles";
+import type { KnowledgeBase } from "../../rules/imported/KnowledgeBase";
+import { isRecord } from "../../utils/guards";
+import { buildTargetChoices } from "../versionChoices";
+import { renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardSections } from "./dashboardView";
+
+/**
+ * What a button of the page can do. The page cannot name other commands, and each
+ * command checks its argument and asks for confirmation as it does in the sidebar.
+ */
+const COMMANDS: Readonly<Record<string, string>> = {
+  analyze: "cimp.analyzeWorkspace",
+  setTarget: "cimp.selectTargetVersion",
+  overrideSource: "cimp.overrideSourceVersion",
+  clearSource: "cimp.clearSourceOverride",
+  setStrategy: "cimp.selectMigrationStrategy",
+  setScope: "cimp.selectMigrationScope",
+  preview: "cimp.previewChange",
+  approve: "cimp.approveChange",
+  reject: "cimp.rejectChange",
+  reset: "cimp.resetChange",
+  approveAll: "cimp.approveAllChanges",
+  previewApproved: "cimp.previewApprovedChanges",
+  apply: "cimp.applyApprovedChanges",
+  validate: "cimp.validateProject",
+  recover: "cimp.recoverMigration",
+  rollback: "cimp.rollbackMigration",
+  compare: "cimp.compareWithSnapshot",
+  deleteRun: "cimp.deleteMigration",
+  showDiscovery: "cimp.showDiscoveryReport",
+  showPlan: "cimp.showMigrationPlan",
+  showComparison: "cimp.comparePlans",
+  showValidation: "cimp.showValidationReport",
+  showToolOutput: "cimp.showValidationOutput",
+  importRules: "cimp.importRulePacks",
+  removeRules: "cimp.removeRulePack",
+};
+
+/** One page that shows the whole migration. It renders the session's state and runs commands. */
+export class DashboardPanel implements vscode.Disposable {
+  private panel: vscode.WebviewPanel | undefined;
+  private filter: DashboardFilter = { severity: "breaking", openOnly: true };
+  private sent: DashboardSections = {};
+  private pending: ReturnType<typeof setTimeout> | undefined;
+  private readonly subscription: vscode.Disposable;
+
+  public constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly session: MigrationSession,
+    private readonly assessor: TargetAssessor,
+    private readonly knowledge: KnowledgeBase,
+  ) {
+    this.subscription = session.onDidChange(() => this.schedule());
+  }
+
+  public show(): void {
+    if (this.panel) {
+      this.panel.reveal();
+      return;
+    }
+    const resources = vscode.Uri.joinPath(this.extensionUri, "resources", "dashboard");
+    const panel = vscode.window.createWebviewPanel("cimp.dashboard", "CIMP Dashboard", vscode.ViewColumn.Active, {
+      enableScripts: true,
+      localResourceRoots: [resources],
+    });
+    this.panel = panel;
+    panel.onDidDispose(() => {
+      this.panel = undefined;
+    });
+    panel.webview.onDidReceiveMessage((message: unknown) => this.receive(message));
+    const uri = (name: string): string => panel.webview.asWebviewUri(vscode.Uri.joinPath(resources, name)).toString();
+    panel.webview.html = createPage(panel.webview.cspSource, uri("dashboard.css"), uri("dashboard.js"));
+  }
+
+  public dispose(): void {
+    clearTimeout(this.pending);
+    this.subscription.dispose();
+    this.panel?.dispose();
+  }
+
+  /** Several changes of the state in a row need one update of the page. */
+  private schedule(): void {
+    clearTimeout(this.pending);
+    this.pending = setTimeout(() => this.update(), 30);
+  }
+
+  private update(): void {
+    if (!this.panel) {
+      return;
+    }
+    const { state } = this.session;
+    const sections = renderDashboard({
+      state,
+      targets: state ? buildTargetChoices(state, this.assessor) : [],
+      importedPacks: this.knowledge.imported.map(({ pack }) => ({ id: pack.id, title: pack.title, rules: pack.rules.length })),
+      filter: this.filter,
+    });
+    const changed = Object.fromEntries(Object.entries(sections).filter(([id, content]) => this.sent[id] !== content));
+    this.sent = sections;
+    void this.panel.webview.postMessage({ type: "update", sections: changed });
+  }
+
+  private async receive(message: unknown): Promise<void> {
+    if (!isRecord(message)) {
+      return;
+    }
+    const { action, argument } = message;
+    if (action === "ready") {
+      // A hidden page is created again when it is shown, and then needs everything.
+      this.sent = {};
+      this.update();
+    } else if (action === "setFilter") {
+      this.setFilter(argument);
+    } else if (action === "openFile") {
+      await this.openFile(argument);
+    } else if (typeof action === "string" && Object.hasOwn(COMMANDS, action)) {
+      try {
+        await vscode.commands.executeCommand(COMMANDS[action] ?? "", argument ?? undefined);
+      } finally {
+        void this.panel?.webview.postMessage({ type: "idle" });
+      }
+    }
+  }
+
+  private setFilter(value: unknown): void {
+    if (isRecord(value) && typeof value.severity === "string" && Object.hasOwn(SEVERITY_FILTERS, value.severity)) {
+      this.filter = { severity: value.severity as DashboardFilter["severity"], openOnly: value.openOnly === true };
+      this.update();
+    }
+  }
+
+  private async openFile(value: unknown): Promise<void> {
+    const root = this.session.state?.workspaceRoot;
+    if (root === undefined || !isRecord(value) || typeof value.path !== "string") {
+      return;
+    }
+    const uri = vscode.Uri.joinPath(vscode.Uri.file(root), value.path);
+    if (!isWithin(vscode.Uri.file(root).fsPath, uri.fsPath) || isSecretPath(value.path)) {
+      return;
+    }
+    const position = new vscode.Position(typeof value.line === "number" ? Math.max(0, value.line - 1) : 0, 0);
+    try {
+      await vscode.window.showTextDocument(uri, { selection: new vscode.Range(position, position), preview: true });
+    } catch {
+      // VS Code gives no reason that would help more than this.
+      void vscode.window.showWarningMessage(`${value.path} cannot be opened. It may have been moved or deleted.`);
+    }
+  }
+}
+
+/** Only the two bundled files can load. There is no inline code, and no connection is possible. */
+function createPage(source: string, style: string, script: string): string {
+  const sections = ["header", "progress", "overview", "impact", "findings", "changes", "plan", "validation", "history", "evidence", "rules"];
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src ${source}; script-src ${source}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CIMP Dashboard</title>
+<link rel="stylesheet" href="${style}">
+</head>
+<body>
+<div id="busy" role="status" aria-live="polite"></div>
+<main>${sections.map((id) => `<section id="${id}"></section>`).join("")}</main>
+<div id="tip" aria-hidden="true" hidden></div>
+<script src="${script}"></script>
+</body>
+</html>`;
+}

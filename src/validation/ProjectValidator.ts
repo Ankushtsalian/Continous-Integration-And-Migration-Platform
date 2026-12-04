@@ -8,11 +8,12 @@ import type {
   ValidationRequest,
 } from "../core/contracts";
 import { parseNodeVersion } from "../core/version-management/nodeVersionParser";
-import type { ValidationReport, ValidationResult, ValidationStatus } from "../models/execution";
+import type { ValidationProblem, ValidationReport, ValidationResult, ValidationStatus } from "../models/execution";
 import type { LocalRuntime } from "../models/localRuntime";
 import type { MigrationStage } from "../models/migrationPlan";
 import { asRecord } from "../utils/guards";
 import { findInstalled, findNpm } from "./localTools";
+import { dependencyProblems, lintProblems, typeProblems } from "./problems";
 import { runProcess, type ProcessResult, type ProcessRunner } from "./processRunner";
 
 const MINUTE = 60_000;
@@ -23,6 +24,7 @@ const INTEGRATION_SCRIPTS = ["test:integration", "integration", "test:int", "tes
 interface Outcome {
   readonly status: ValidationStatus;
   readonly detail: string;
+  readonly problems?: readonly ValidationProblem[];
 }
 
 interface Check extends ValidationCheck {
@@ -75,7 +77,7 @@ export class ProjectValidator implements ProjectValidation {
       }
       results.push({
         title: check.title,
-        ...(outcome ?? { status: "not-available", detail: "This check cannot run." }),
+        ...(outcome ?? { status: "not-available" as const, detail: "This check cannot run." }),
         ...(check.command === undefined ? {} : { command: check.command }),
         ...(check.run ? { durationMs: Math.round(performance.now() - startedAt) } : {}),
       });
@@ -229,7 +231,7 @@ export class ProjectValidator implements ProjectValidation {
         metadata.files.configurationFiles.includes(tsconfig) ? undefined : "The project has no tsconfig.json.",
         ["typescript", "bin", "tsc"],
         ["--noEmit", "--pretty", "false", "-p", "tsconfig.json"],
-        describeExit,
+        (result, where) => withProblems(describeExit(result, where), typeProblems(result.stdout, metadata.projectRoot)),
         "tsc --noEmit",
       ),
       await tool(
@@ -238,7 +240,7 @@ export class ProjectValidator implements ProjectValidation {
         hasTool("ESLint") ? undefined : "The project does not use ESLint.",
         ["eslint", "bin", "eslint.js"],
         [".", "--format", "json"],
-        describeLint,
+        (result, where) => describeLint(result, where, files.root, metadata.projectRoot),
         "eslint .",
       ),
       script("build", "Build", "build", true),
@@ -344,14 +346,18 @@ export class ProjectValidator implements ProjectValidation {
         if (problem) {
           return describeExit({ problem, stdout }, "");
         }
-        const problems = countProblems(stdout);
+        const list = readProblems(stdout);
+        const problems = list?.length;
         if (exitCode === 0 && problems === 0) {
           return { status: "passed", detail: "The installed packages match package.json and the lockfile." };
         }
-        return {
-          status: "failed",
-          detail: `npm reports ${problems ?? "an unknown number of"} problems, such as missing or wrong versions. Run npm ls to see them.`,
-        };
+        return withProblems(
+          {
+            status: "failed",
+            detail: `npm reports ${problems ?? "an unknown number of"} problems, such as missing or wrong versions. Run npm ls to see them.`,
+          },
+          dependencyProblems(list ?? []),
+        );
       },
     };
   }
@@ -369,7 +375,11 @@ function describeExit({ exitCode, problem }: ProcessResult, where: string): Outc
     : { status: "failed", detail: `Exit code ${exitCode}. ${where} The CIMP Validation output has the details.` };
 }
 
-function describeLint(result: ProcessResult, where: string): Outcome {
+function withProblems(outcome: Outcome, problems: readonly ValidationProblem[]): Outcome {
+  return outcome.status === "passed" || problems.length === 0 ? outcome : { ...outcome, problems };
+}
+
+function describeLint(result: ProcessResult, where: string, root: string, projectRoot: string): Outcome {
   let report: unknown;
   try {
     report = JSON.parse(result.stdout);
@@ -386,16 +396,19 @@ function describeLint(result: ProcessResult, where: string): Outcome {
     report.reduce((total: number, file: unknown) => total + (Number(asRecord(file)[key]) || 0), 0);
   const errors = sum("errorCount");
   const warnings = sum("warningCount");
-  return {
-    status: errors > 0 ? "failed" : warnings > 0 ? "warning" : "passed",
-    detail: `${errors} errors and ${warnings} warnings in ${report.length} files. ${where}${errors + warnings > 0 ? " Run ESLint to see them." : ""}`,
-  };
+  return withProblems(
+    {
+      status: errors > 0 ? "failed" : warnings > 0 ? "warning" : "passed",
+      detail: `${errors} errors and ${warnings} warnings in ${report.length} files. ${where}${errors + warnings > 0 ? " Run ESLint to see the messages." : ""}`,
+    },
+    lintProblems(report, root, projectRoot),
+  );
 }
 
-function countProblems(stdout: string): number | undefined {
+function readProblems(stdout: string): readonly unknown[] | undefined {
   try {
     const { problems } = asRecord(JSON.parse(stdout));
-    return Array.isArray(problems) ? problems.length : 0;
+    return Array.isArray(problems) ? problems : [];
   } catch {
     // npm failed before it could print a report.
     return undefined;
@@ -414,7 +427,7 @@ function checkApis({ stage, sourceCode, metadata }: ValidationRequest): Outcome 
   const places = (selected: typeof findings): number =>
     new Set(selected.flatMap((finding) => finding.usages ?? []).map((use) => `${use.file}:${use.line}:${use.column}`)).size;
   const breaking = findings.filter((finding) => finding.status === "affected" && finding.rule.severity === "breaking");
-  const incomplete = sourceCode.skippedFiles.length > 0 || metadata.truncated;
+  const incomplete = sourceCode.skippedFiles.length > 0 || metadata.truncated || metadata.otherPackageSources > 0;
   if (breaking.length > 0) {
     return { status: "failed", detail: `${places(breaking)} places still use APIs that break in this version.` };
   }
@@ -422,7 +435,7 @@ function checkApis({ stage, sourceCode, metadata }: ValidationRequest): Outcome 
     return { status: "warning", detail: `${places(findings)} places use deprecated APIs, or may use changed ones.` };
   }
   return incomplete
-    ? { status: "warning", detail: "No use found, but some source files could not be analyzed." }
+    ? { status: "warning", detail: "No use found, but some source files were not analyzed." }
     : { status: "passed", detail: "No direct use found of the APIs that CIMP can recognize." };
 }
 

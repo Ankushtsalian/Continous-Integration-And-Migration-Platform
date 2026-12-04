@@ -9,7 +9,7 @@ import type {
   SourceRulePack,
 } from "../../models/sourceRule";
 import { asRecord, isRecord } from "../../utils/guards";
-import { choice, releases, RulePackError, text, texts } from "./fields";
+import { choice, identifier, releases, RulePackError, text, texts } from "./fields";
 
 const LEVELS = ["high", "medium", "low"] as const;
 const ARGUMENT_KINDS: readonly ArgumentKind[] = ["string", "number", "array", "object", "function", "unknown"];
@@ -21,7 +21,7 @@ export function parseSourceRulePack(document: unknown): SourceRulePack {
   if (pack.kind !== "source-rule-pack" || pack.schemaVersion !== 1) {
     throw new RulePackError("The file is not a version 1 source rule pack.");
   }
-  const id = text(pack, "id", "The source rule pack");
+  const id = identifier(pack, "id", "The source rule pack");
   if (pack.technology !== "nodejs" || !Array.isArray(pack.rules)) {
     throw new RulePackError(`Source rule pack ${id} is not for Node.js or has no rules.`);
   }
@@ -30,7 +30,7 @@ export function parseSourceRulePack(document: unknown): SourceRulePack {
 
 function parseRule(value: unknown, packId: string): SourceRule {
   const rule = asRecord(value);
-  const id = text(rule, "id", `A rule in ${packId}`);
+  const id = identifier(rule, "id", `A rule in ${packId}`);
   const owner = `Source rule ${id}`;
   if (!Array.isArray(rule.patterns) || rule.patterns.length === 0) {
     throw new RulePackError(`${owner} needs patterns.`);

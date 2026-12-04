@@ -6,6 +6,7 @@ const { before, test } = require("node:test");
 const { applyChanges, applyEdits, combineChanges, invertEdits } = require("../../out/codemod/generator/textEdits.js");
 const { parseSource } = require("../../out/codemod/parser/sourceParser.js");
 const { transformSource } = require("../../out/codemod/transformer/transformSource.js");
+const { RuleIndex } = require("../../out/codemod/transformer/ruleIndex.js");
 const { loadKnowledge } = require("../../out/rules/loader/rulePackLoader.js");
 const { isInEffect } = require("../../out/rules/matcher/versionWindow.js");
 const { createPlanner, fixture, rulesPath } = require("../helpers.cjs");
@@ -19,7 +20,7 @@ before(async () => {
 function transform(file, text, selected) {
   const parsed = parseSource(file, text);
   assert.equal(parsed.syntaxError, undefined, `${file} parses`);
-  return transformSource({ file, text, hash: "hash" }, parsed, selected);
+  return transformSource({ file, text, hash: "hash" }, parsed, new RuleIndex(selected));
 }
 
 /** Lines that carry a `// manual` or `// possible` marker. */

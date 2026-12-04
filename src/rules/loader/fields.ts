@@ -15,6 +15,15 @@ export function text(record: Record<string, unknown>, key: string, owner: string
   return value;
 }
 
+/** Ids appear in reports and commands, so they have no spaces, quotes or markup. */
+export function identifier(record: Record<string, unknown>, key: string, owner: string): string {
+  const value = text(record, key, owner);
+  if (!/^[\w@$][\w@$./:-]{0,199}$/.test(value)) {
+    throw new RulePackError(`${owner} has an invalid value for "${key}". Use letters, digits and . / : - _.`);
+  }
+  return value;
+}
+
 export function texts(record: Record<string, unknown>, key: string, owner: string, minimum = 0): string[] {
   const value = record[key] ?? [];
   if (!Array.isArray(value) || value.length < minimum) {

@@ -110,11 +110,11 @@ test("explains why there is no plan", () => {
 
 test("missing knowledge is stated", () => {
   const gaps = (source, target) => plan(source, target).plans.direct.knowledgeGaps.join("\n");
-  assert.match(gaps("22", "26"), /no runtime behavior knowledge for Node\.js 26/);
+  assert.doesNotMatch(gaps("10", "26"), /no runtime behavior knowledge/, "several packs cover the area together");
   assert.match(gaps("26", "27"), /27 had no stable release/);
   assert.match(gaps("24", "40"), /lines after 27 are not in the bundled catalog/);
   assert.match(gaps("22.1.0", "22.99.0"), /newer than the last release CIMP knows/);
-  assert.match(gaps("10", "14"), /no runtime behavior knowledge for Node\.js 11, 12, 13, 14/);
+  assert.match(gaps("7", "14"), /no runtime behavior knowledge for Node\.js 8, 9\./);
   assert.match(gaps("16", "18"), /runtime behavior is partial/);
 });
 

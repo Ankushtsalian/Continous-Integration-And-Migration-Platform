@@ -1,89 +1,205 @@
-# Getting started with CIMP
+# How to use CIMP, step by step
 
-This guide assumes no experience with VS Code extensions.
+CIMP moves a Node.js project from its current Node.js version to the version you choose. It finds what breaks, proposes changes, and can undo them.
 
-**What to expect:** CIMP finds out which Node.js version your project uses and lets you choose the version you want to move to. It creates a migration plan and proposes changes. It changes your files only after you approved the changes and confirmed, and it can undo them.
+**Your files change only when you select Apply or Roll back and confirm.** Everything before that is safe to try.
 
-## 1. Install
+- [Part 1: Install](#part-1-install)
+- [Part 2: Practice on a small project](#part-2-practice-on-a-small-project) (about 10 minutes)
+- [Part 3: Migrate your own project](#part-3-migrate-your-own-project)
+- [Part 4: Undo a migration](#part-4-undo-a-migration)
+- [Part 5: Work in the side bar](#part-5-work-in-the-side-bar)
+- [If something goes wrong](#if-something-goes-wrong)
 
-You need VS Code 1.90 or later and the file `cimp-0.5.0.vsix`.
+## Part 1: Install
 
-1. Open the **Extensions** view (`Ctrl+Shift+X`).
-2. Open the **...** menu at the top and choose **Install from VSIX...**.
-3. Select `cimp-0.5.0.vsix`, and reload VS Code if it asks.
+You need VS Code 1.90 or later and the file `cimp-0.6.0.vsix`.
 
-## 2. Analyze your project
+1. In VS Code, open the **Extensions** view (`Ctrl+Shift+X`).
+2. Select the **...** menu at the top of that view, then **Install from VSIX...**.
+3. Choose `cimp-0.6.0.vsix`.
+4. If VS Code asks you to reload, do it.
 
-1. Choose **File > Open Folder...** and open your Node.js project.
-2. If VS Code asks whether you trust the folder, accept only if you do. CIMP does not read untrusted folders.
-3. Select the **CIMP** icon in the Activity Bar on the left.
-4. Select **Analyze Workspace**.
+You now see a **CIMP** icon in the bar on the far left.
 
-## 3. Check the source version
+**To run any CIMP command:** press `Ctrl+Shift+P`, type `CIMP`, and choose it from the list.
 
-The first line of the CIMP view shows the version your project uses now.
+## Part 2: Practice on a small project
 
-| You see | Meaning | What to do |
+The CIMP source folder contains a small Node.js 14 project that does not work on Node.js 24. You will fix it and then undo the fix. To see the tests run, you need Node.js 24 on your machine.
+
+### Step 1: Copy and open the project
+
+1. Copy the folder `test/fixtures/end-to-end/commonjs-service/before` to another place, for example your desktop. Work only on the copy.
+2. In VS Code, choose **File > Open Folder...** and select the copy.
+3. VS Code asks whether you trust the authors. Select **Yes**. CIMP does not read folders you do not trust.
+
+### Step 2: Analyze it
+
+1. Press `Ctrl+Shift+P` and run **CIMP: Open Dashboard**.
+2. Select **Analyze workspace**.
+
+**You see:** `invoice-service`, and **Source: Node.js 14.21.3, detected, high confidence**.
+
+### Step 3: Choose the target
+
+1. Type `24` in the **Target** box.
+2. Select **Set target**.
+
+**You see:** risk **Medium**, a chart of the changes in each Node.js release, and **6** automatic changes.
+
+### Step 4: See it fail first
+
+1. Scroll down to **Validation** and select **Validate project**.
+2. Leave **Tests** checked and select **OK**.
+
+**You see:** **Tests: Failed**. The code uses functions that Node.js 24 no longer has.
+
+### Step 5: Review the changes
+
+1. Scroll up to **Proposed changes (6)** and open `src/invoice.js`.
+2. Select **Preview** on a line. Your code is on the left, the proposal is on the right.
+3. Go back to the **CIMP Dashboard** tab.
+4. Select **Approve all of low and medium risk**, then **Approve All**.
+
+No file has changed yet.
+
+### Step 6: Apply them
+
+1. Select **Apply 6 approved changes**.
+2. Read the list of files and select **Apply**.
+
+**You see:** a message that CIMP changed 4 files.
+
+### Step 7: Check the result
+
+1. Select **Validate again** under **Validation**, then **OK**.
+
+**You see:** **Tests: Passed**.
+
+### Step 8: Finish the part that CIMP leaves to you
+
+1. Under **Migration plan**, select **Open the full plan** and find **Configuration changes**.
+2. It says that `engines.node` in `package.json` is still `>=14 <15`. CIMP does not change such ranges, because only you know whether older versions stay supported.
+3. Open `package.json`, change the range to `>=24`, and save.
+
+### Step 9: Undo it
+
+1. In the dashboard, open the entry under **Migration history**.
+2. Select **Roll back**, then confirm with **Roll Back**.
+
+**You see:** the 4 files are as they were. Your own edit in `package.json` stays, because CIMP undoes only its own changes.
+
+## Part 3: Migrate your own project
+
+### Step 1: Prepare
+
+1. Commit your work if you use Git. CIMP has its own undo, but a commit also covers the changes you make by hand.
+2. Install the target Node.js version yourself. CIMP never installs anything. Without it you can still plan and apply, but not test.
+3. Open the project folder in VS Code. In a monorepo, open the folder of one package, because CIMP analyzes one package at a time.
+
+### Step 2: Analyze and check the source version
+
+Run **CIMP: Open Dashboard**, select **Analyze workspace**, and look at **Source**.
+
+| You see | What to do |
+| --- | --- |
+| A version with high confidence | Nothing |
+| A version with medium or low confidence | Check **Version evidence** further down |
+| **Not known** | Your files disagree or give only a range. Select **Change** and enter the version you use today |
+
+### Step 3: Choose target, strategy and scope
+
+1. Enter any version as the target, such as `24` or `22.15.0`. You can change it at any time.
+2. Choose a strategy:
+   - **Direct** goes there in one step. Use it for small projects or short distances.
+   - **Sequential** stops at each long-term support release. It takes more testing, but shows which release causes a problem.
+3. Leave all three **Scope** buttons on, unless you want to look at only one area.
+
+### Step 4: Read what breaks
+
+Go through the **Breaking changes** list from top to bottom. Select an entry to see the affected lines and what to do.
+
+| Mark | Meaning | What to do |
 | --- | --- | --- |
-| `Source: Node.js 14.21.3`, high confidence | Several files agree | Nothing |
-| `Source: Node.js 18`, medium or low confidence | Little evidence, or some could not be read | Check **Version evidence** |
-| `Source: not determined`, conflicting declarations | Files name different versions | Read **Conflicts**, then set the version |
-| `Source: not determined`, only a range is declared | For example `>=16` | Set the version |
+| Found in this project | It affects you | Fix it, or let CIMP propose a change |
+| Needs your review | CIMP cannot decide | Read it and decide |
+| Not checked | CIMP did not check your code for this | Search your project for the name (`Ctrl+Shift+F`) |
+| No use found | CIMP looked and found nothing | Usually nothing. Installed packages are not covered |
 
-To set the version yourself, select the pencil icon on the **Source** line. Selecting an item under **Version evidence** opens the file it came from.
+Then select **Open the full plan**. Two lists there are work for you: **Code to change by hand**, and the **Configuration changes** that CIMP does not propose itself.
 
-## 4. Choose a target version
+### Step 5: Review and approve
 
-1. Select the **Target** line, or run **CIMP: Select Target Node.js Version** from the Command Palette (`Ctrl+Shift+P`).
-2. Pick a release from the list, or type any version, such as `22.15.0`.
+1. Under **Proposed changes**, open each file and select **Preview**.
+2. Select **Approve** or **Reject**. **Reset** takes a decision back.
+3. High-risk changes ask for a separate confirmation.
 
-CIMP then shows whether that version is still supported, whether it is installed on your machine, and how many release lines you would cross. You can change the target at any time without another scan.
+If you edit a file, the decisions for that file start again.
 
-## 5. Read the migration plan
+### Step 6: Apply
 
-Once the source and target are set, a **Plan** line appears. Select **Open the full plan** below it.
+1. Save all open files.
+2. Select **Apply ... approved changes**, read the list, and confirm.
 
-1. Start with **Found in this project**. These changes apply to you.
-2. Answer **Needs your review**.
-3. Work through **Code to change by hand**. Each entry names the file, the line and what to do.
-4. Look at **Not checked**, breaking changes first. CIMP could not check your code for these, so search for each name in your project (`Ctrl+Shift+F`).
-5. Look at **Configuration changes**. CIMP can make most of them for you. The others say what to do.
+CIMP saves the original files outside your project first. It changes all files or none.
 
-**Direct or sequential?** Direct upgrades in one step. Sequential stops at each long-term support release, which means more testing but makes failures easier to trace. Run **CIMP: Compare Direct and Sequential Plans** to see both, and **CIMP: Select Migration Strategy** to switch.
+### Step 7: Reinstall your dependencies
 
-## 6. Review the proposed changes
+In a terminal, switch to the target Node.js version and reinstall your packages with it. Then select **Refresh analysis** in the dashboard.
 
-The view shows **Code changes** and **Configuration changes**, grouped by file, if CIMP has proposals.
+### Step 8: Validate
 
-1. Select a change. The editor shows your code on the left and the proposal on the right.
-2. Approve it with the check mark or reject it with the cross, in the view or at the top of the editor. The arrow takes a decision back.
-3. Hover over a change to see whether it already works on your current Node.js version. If it does, you can make it before the upgrade.
-4. Run **CIMP: Preview Approved Changes** to see everything you approved.
+Select **Validate project** and choose the checks. Your build and test scripts run as they would in a terminal.
 
-Approving does not change your files yet. If you edit a file, the decisions for that file start again, because CIMP reviews the new content.
+| Result | Meaning |
+| --- | --- |
+| Passed | The check found no problem |
+| Failed | Open the places listed, or select **Tool output** |
+| Warning | Something may matter. Read the detail |
+| Not available | **Not checked.** This is not a pass |
+| Manual verification required | Only you can check it, or you did not select it |
 
-## 7. Apply, check, and undo if needed
+Passed checks do not prove that everything works. Also start the application and try its main functions.
 
-Commit your work first if you use Git. CIMP has its own rollback, but a commit also covers changes you make by hand.
+### Step 9: Continue or finish
 
-1. Select **Apply approved changes**. Read the list of files and confirm.
-2. Install the target Node.js version yourself if you do not have it, and reinstall your dependencies with it. CIMP never installs anything.
-3. Run **CIMP: Refresh Analysis**, then **CIMP: Validate Project**. Choose the checks to run. Your build and test scripts run as they would in a terminal.
-4. Read the report. **Not available** means not checked, so it is not a pass.
+After CIMP changed your version files, **Source** still shows the old version, marked "before the applied changes". This keeps the remaining work visible.
 
-After CIMP changed your version files, the **Source** line keeps showing the old version, marked "before the applied changes". This keeps the rest of the plan visible. When you are done, or when you want to start the next stage of a sequential plan, select the arrow on that line.
+- **Sequential:** when a stage works, select **Continue from the new version** and repeat steps 4 to 8 for the next stage.
+- **Direct:** when everything works, commit the result. You are done.
 
-To undo, open **Migration history** and select the arrow next to a migration or a single file. Selecting a file shows it before the migration and now. CIMP does not overwrite files that you edited after the migration: it tells you which ones they are.
+## Part 4: Undo a migration
 
-## 8. Read the discovery report
+1. In the dashboard, open the migration under **Migration history**.
+2. To see what changed, select **Compare** next to a file.
+3. Select **Roll back** at the top for the whole migration, or next to one file for only that file. Then confirm.
 
-Run **CIMP: Show Discovery Report** for everything CIMP found in the project. Reports are not saved to your project.
+- CIMP does not overwrite a file that you edited after the migration. It tells you which files it left alone.
+- After a sequential migration, undo the newest stage first.
+- **Delete from history** removes the saved originals. After that, CIMP can no longer undo that migration.
+
+## Part 5: Work in the side bar
+
+The **CIMP** icon on the left opens the same information as a list. Use it if you prefer to keep your code in view.
+
+- Select a change to preview it. Use the check mark to approve it and the cross to reject it.
+- Hover over an item to see details and its buttons.
+- Select an item under **Version evidence** to open the file it came from.
+
+You can also add rules about your own libraries. See [RULE-PACKS.md](RULE-PACKS.md).
 
 ## If something goes wrong
 
-- **The CIMP icon is missing:** check that the extension is enabled, then run **Developer: Reload Window**.
-- **A command is missing:** the version and report commands appear only after an analysis, and the plan commands only when there is a plan.
-- **The plan is not available:** the **Plan** line says why, for example because the source version is not set.
-- **VS Code closed while changes were applied:** analyze the project again. CIMP offers to restore the original files or to keep them.
-- **The version looks wrong:** open **Version evidence**. Hover over an item to see whether it was used, and why not.
-- **Anything else:** run **CIMP: Show Output** to see the log.
+| Problem | Solution |
+| --- | --- |
+| The CIMP icon is missing | Check that the extension is enabled, then run **Developer: Reload Window** |
+| A command is missing | Analyze the project first. Plan commands also need a source and a target version |
+| There is no plan | The dashboard says why, for example because the source version is not set. CIMP plans upgrades only |
+| "Save or revert these files first" | Save your open files and try again |
+| A preview or apply is refused | The file changed since the analysis. Select **Refresh analysis** and review it again |
+| Tests are "Not available" | The target Node.js version is not installed, or `package.json` has no `test` script |
+| Changes are missing in a monorepo | Open the folder of the package |
+| Your selections are gone | They are kept only until the window is closed or reloaded. The migration history stays |
+| VS Code closed while changes were applied | Analyze the project again, then select **Recover** |
+| Anything else | Run **CIMP: Show Output** to see the log |

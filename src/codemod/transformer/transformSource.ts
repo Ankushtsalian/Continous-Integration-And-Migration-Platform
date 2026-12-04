@@ -11,6 +11,7 @@ import {
 } from "../parser/nodeApiResolver";
 import { lineOf, parseSource, type ParsedSource } from "../parser/sourceParser";
 import { invocationOf, meetsCondition } from "./callConditions";
+import type { RuleIndex } from "./ruleIndex";
 import { fixBinding, fixModule, fixReference, isInType, type FixContext, type FixResult } from "./createFix";
 
 export interface SourceInput {
@@ -34,7 +35,7 @@ interface Hit {
 }
 
 /** Finds uses of changed APIs in one parsed file and prepares the changes that are safe. */
-export function transformSource(input: SourceInput, parsed: ParsedSource, rules: readonly SourceRule[]): SourceResult {
+export function transformSource(input: SourceInput, parsed: ParsedSource, rules: RuleIndex): SourceResult {
   const { sourceFile } = parsed;
   const resolver = new NodeApiResolver(parsed);
   const hits = findHits(sourceFile, resolver, rules);
@@ -110,15 +111,16 @@ function canCombine(text: string, changes: readonly CodeChange[]): boolean {
   }
 }
 
-function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: readonly SourceRule[]): Hit[] {
+function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: RuleIndex): Hit[] {
   const hits: Hit[] = [];
   const report = (
+    candidates: readonly SourceRule[],
     matches: (match: SourceMatch) => boolean,
     api: string,
     nodes: readonly ts.Node[],
     fix: (pattern: SourcePattern, context: FixContext) => FixResult,
   ): void => {
-    for (const rule of rules) {
+    for (const rule of candidates) {
       const pattern = rule.patterns.find((candidate) => matches(candidate.match));
       if (pattern) {
         hits.push({ rule, pattern, api, nodes, fix: (context) => fix(pattern, context) });
@@ -133,6 +135,7 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: r
     }
     const uses = ts.isExportSpecifier(binding) ? [] : (resolver.references.get(binding) ?? []);
     report(
+      rules.member(reference),
       (match) => isMember(match, reference) && match.use === "any",
       apiName(reference),
       uses.length > 0 ? uses : [binding],
@@ -150,6 +153,7 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: r
     }
     const invocation = invocationOf(node);
     report(
+      rules.member(reference),
       (match) => {
         if (!isMember(match, reference)) {
           return false;
@@ -171,6 +175,17 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: r
     );
   };
 
+  const visitAssertion = (node: ts.Node, keyword: ts.Node): void => {
+    const start = keyword.getStart();
+    report(
+      rules.named("import-assertion"),
+      (match) => match.kind === "import-assertion",
+      "import assertion",
+      [node],
+      () => ({ edits: [{ start, end: start + "assert".length, text: "with" }] }),
+    );
+  };
+
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) {
       return;
@@ -186,6 +201,7 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: r
       // An object that is a known Node.js module cannot be the one that the rule is about.
       if (ts.isPropertyAccessExpression(node) && (resolver.resolve(node.expression)?.module ?? "global") === "global") {
         report(
+          rules.named("property", node.name.text),
           (match) => match.kind === "property" && match.names.includes(node.name.text),
           `.${node.name.text}`,
           [node.name],
@@ -197,6 +213,7 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: r
     } else if (ts.isStringLiteralLike(node)) {
       if (isModuleSpecifier(node, resolver)) {
         report(
+          rules.named("module", builtinName(node.text)),
           (match) => match.kind === "module" && match.names.includes(builtinName(node.text)),
           builtinName(node.text),
           [node],
@@ -205,23 +222,35 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: r
         );
       }
       report(
+        rules.named("string", node.text),
         (match) => match.kind === "string" && match.values.includes(node.text),
         node.text,
         [node],
         () => ({ reason: "" }),
       );
     } else if (ts.isImportAttributes(node) && node.token === ts.SyntaxKind.AssertKeyword) {
-      report(
-        (match) => match.kind === "import-assertion",
-        "import assertion",
-        [node],
-        () => ({ edits: [{ start: node.getStart(), end: node.getStart() + "assert".length, text: "with" }] }),
-      );
+      visitAssertion(node, node);
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const option = assertOption(node);
+      if (option) {
+        visitAssertion(option, option);
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
   return hits;
+}
+
+/** The name `assert` in `import(file, { assert: ... })`. It has no effect next to `with`. */
+function assertOption({ arguments: [, options] }: ts.CallExpression): ts.Identifier | undefined {
+  if (!options || !ts.isObjectLiteralExpression(options)) {
+    return undefined;
+  }
+  const names = options.properties.flatMap((property) =>
+    ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? [property.name] : [],
+  );
+  return names.some((name) => name.text === "with") ? undefined : names.find((name) => name.text === "assert");
 }
 
 function isMember(match: SourceMatch, reference: ApiReference): match is Extract<SourceMatch, { kind: "member" }> {

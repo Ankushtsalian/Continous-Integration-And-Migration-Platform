@@ -26,9 +26,26 @@ export function renderValidationReport({ validation }: Pick<MigrationSessionStat
     "| Check | Result | Detail |",
     "| --- | --- | --- |",
     ...results.map(renderResult),
+    ...results.flatMap(renderProblems),
     "",
     "Passed checks do not prove that the application works on the target version. Do the manual checks too.",
   ].join("\n")}\n`;
+}
+
+function renderProblems({ title, problems = [] }: ValidationResult): string[] {
+  return problems.length === 0
+    ? []
+    : [
+        "",
+        `## ${escapeMarkdown(title)}: first ${problems.length} problems`,
+        "",
+        "The messages are in the output of the tool.",
+        "",
+        ...problems.map(
+          ({ code, file, line }) =>
+            `- ${escapeMarkdown(code)}${file === undefined ? "" : ` in ${escapeMarkdown(`${file}${line === undefined ? "" : `:${line}`}`)}`}`,
+        ),
+      ];
 }
 
 function renderResult({ title, status, detail, command }: ValidationResult): string {

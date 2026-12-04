@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, open, readdir, rename, rm } from "node:fs/promises";
+import { chmod, open, readdir, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { errorCode } from "./guards";
 
@@ -33,6 +33,18 @@ export async function replaceFile(
     await rm(temporary, { force: true });
     throw error;
   }
+}
+
+export async function removeFile(file: string): Promise<void> {
+  await rm(file, { force: true });
+}
+
+/** Deletes the files of a folder, and then the folder. Never follows it into other folders. */
+export async function removeFlatFolder(directory: string): Promise<void> {
+  for (const name of await readdir(directory)) {
+    await rm(path.join(directory, name), { force: true });
+  }
+  await rmdir(directory);
 }
 
 /** Removes what `replaceFile` leaves in a folder if the process ends before it does. */

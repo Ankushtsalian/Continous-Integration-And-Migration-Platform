@@ -1,5 +1,8 @@
 // Runs inside a real VS Code extension host. See scripts/run-vscode-smoke.mjs.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const vscode = require("vscode");
 const packageJson = require("../../package.json");
 
@@ -12,6 +15,15 @@ exports.run = async () => {
   for (const { command } of packageJson.contributes.commands) {
     assert.ok(commands.has(command), `${command} is registered`);
   }
+
+  // The page is opened first, so it receives every state that follows.
+  await vscode.commands.executeCommand("cimp.openDashboard");
+  const isDashboard = (tab) => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.endsWith("cimp.dashboard");
+  const isOpen = () => vscode.window.tabGroups.all.some((group) => group.tabs.some(isDashboard));
+  for (let attempt = 0; attempt < 50 && !isOpen(); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(isOpen(), "the dashboard is open");
 
   // Focusing the view fails if the activity bar container or view is misdeclared.
   await vscode.commands.executeCommand("cimp.projectAnalysis.focus");
@@ -100,6 +112,25 @@ exports.run = async () => {
     await vscode.commands.executeCommand("cimp.rollbackMigration", { runId: run.id });
     assert.equal(await readFile(), before);
     assert.equal(api.getState().runs[0].status, "rolled-back");
+    answer = "Delete";
+    await vscode.commands.executeCommand("cimp.deleteMigration", { runId: run.id });
+    assert.deepEqual(api.getState().runs, []);
+    assert.equal(await readFile(), before);
+
+    // Rule packs: a TypeScript file is imported as data, used, and removed.
+    const pack = path.join(os.tmpdir(), `cimp-smoke-${process.pid}.ts`);
+    const guide = fs.readFileSync(path.join(__dirname, "../fixtures/rule-pack.ts"));
+    fs.writeFileSync(pack, guide);
+    vscode.window.showInformationMessage = async (message, options) => (questions.push(message), options?.modal ? "Import" : undefined);
+    try {
+      await vscode.commands.executeCommand("cimp.importRulePacks", [pack]);
+    } finally {
+      fs.rmSync(pack);
+    }
+    const hasRule = () => JSON.stringify(api.getState().planning).includes('"acme-client"');
+    assert.ok(hasRule(), questions.at(-1));
+    await vscode.commands.executeCommand("cimp.removeRulePack", "acme-rules");
+    assert.ok(!hasRule());
   } finally {
     Object.assign(vscode.window, { showInformationMessage, showWarningMessage });
   }

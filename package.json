@@ -1,8 +1,8 @@
 {
   "name": "cimp",
   "displayName": "CIMP - Node.js Runtime Modernization",
-  "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, migration planning, reviewed changes, validation and rollback.",
-  "version": "0.5.0",
+  "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, migration planning, reviewed changes, validation, rollback and dashboard.",
+  "version": "0.6.0",
   "private": true,
   "publisher": "cimp",
   "engines": {
@@ -173,6 +173,35 @@
         "command": "cimp.showOutput",
         "title": "Show Output",
         "category": "CIMP"
+      },
+      {
+        "command": "cimp.openDashboard",
+        "title": "Open Dashboard",
+        "category": "CIMP",
+        "icon": "$(dashboard)"
+      },
+      {
+        "command": "cimp.importRulePacks",
+        "title": "Import Rule Packs",
+        "category": "CIMP",
+        "icon": "$(add)"
+      },
+      {
+        "command": "cimp.removeRulePack",
+        "title": "Remove Rule Pack",
+        "category": "CIMP",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "cimp.deleteMigration",
+        "title": "Delete Migration from History",
+        "category": "CIMP",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "cimp.showValidationOutput",
+        "title": "Show Validation Output",
+        "category": "CIMP"
       }
     ],
     "viewsContainers": {
@@ -195,7 +224,7 @@
     "viewsWelcome": [
       {
         "view": "cimp.projectAnalysis",
-        "contents": "Analyze this workspace to detect its Node.js version. The scan is local and read-only.\n[Analyze Workspace](command:cimp.analyzeWorkspace)",
+        "contents": "Analyze this workspace to detect its Node.js version. The scan is local and read-only.\n[Analyze Workspace](command:cimp.analyzeWorkspace)\n[Open Dashboard](command:cimp.openDashboard)",
         "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
       },
       {
@@ -294,18 +323,31 @@
         {
           "command": "cimp.compareWithSnapshot",
           "when": "false"
+        },
+        {
+          "command": "cimp.deleteMigration",
+          "when": "false"
+        },
+        {
+          "command": "cimp.showValidationOutput",
+          "when": "cimp.hasValidation"
         }
       ],
       "view/title": [
         {
+          "command": "cimp.openDashboard",
+          "when": "view == cimp.projectAnalysis",
+          "group": "navigation@1"
+        },
+        {
           "command": "cimp.selectTargetVersion",
           "when": "view == cimp.projectAnalysis && cimp.hasAnalysis",
-          "group": "navigation@1"
+          "group": "navigation@2"
         },
         {
           "command": "cimp.showMigrationPlan",
           "when": "view == cimp.projectAnalysis && cimp.hasPlan",
-          "group": "navigation@2"
+          "group": "navigation@3"
         },
         {
           "command": "cimp.showDiscoveryReport",
@@ -315,7 +357,7 @@
         {
           "command": "cimp.refreshAnalysis",
           "when": "view == cimp.projectAnalysis",
-          "group": "navigation@3"
+          "group": "navigation@4"
         },
         {
           "command": "cimp.validateProject",
@@ -326,6 +368,16 @@
           "command": "cimp.applyApprovedChanges",
           "when": "view == cimp.projectAnalysis && cimp.canApply",
           "group": "2_run@2"
+        },
+        {
+          "command": "cimp.importRulePacks",
+          "when": "view == cimp.projectAnalysis",
+          "group": "3_rules@1"
+        },
+        {
+          "command": "cimp.removeRulePack",
+          "when": "view == cimp.projectAnalysis",
+          "group": "3_rules@2"
         }
       ],
       "view/item/context": [
@@ -403,6 +455,11 @@
           "command": "cimp.validateProject",
           "when": "view == cimp.projectAnalysis && viewItem == cimp.validation",
           "group": "inline@1"
+        },
+        {
+          "command": "cimp.deleteMigration",
+          "when": "view == cimp.projectAnalysis && viewItem =~ /^cimp\\.run(\\.restored)?$/",
+          "group": "inline@2"
         }
       ],
       "editor/title": [

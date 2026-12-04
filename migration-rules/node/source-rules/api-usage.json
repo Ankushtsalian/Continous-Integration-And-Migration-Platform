@@ -957,8 +957,8 @@
     {
       "id": "http-server-creation",
       "title": "Creates an HTTP server",
-      "appliesTo": ["http-request-timeout","http-host-header-required"],
-      "guidance": "Check that slow uploads and custom clients still work with this server.",
+      "appliesTo": ["http-request-timeout","http-host-header-required","http-server-timeout-removed"],
+      "guidance": "Check slow uploads, custom clients and inactive connections with this server.",
       "complete": false,
       "patterns": [
         {"match":{"kind":"member","module":"http","names":["createServer","Server"],"use":"invoke"},"certainty":"possible"},

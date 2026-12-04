@@ -7,6 +7,7 @@ const { ParserSyntaxChecker } = require("../../out/codemod/ParserSyntaxChecker.j
 const { renderValidationReport } = require("../../out/core/reporting/validationReport.js");
 const { parseNodeVersion } = require("../../out/core/version-management/nodeVersionParser.js");
 const { ProjectValidator } = require("../../out/validation/ProjectValidator.js");
+const { dependencyProblems, lintProblems, typeProblems } = require("../../out/validation/problems.js");
 const { createEnvironment, runProcess } = require("../../out/validation/processRunner.js");
 const { createSession, runtimes, temporaryWorkspace } = require("../helpers.cjs");
 
@@ -191,4 +192,33 @@ test("tools get an offline environment with the chosen runtime first", () => {
   assert.deepEqual(Object.keys(env).filter((name) => /^(?:path|node_options|vscode.*|electron.*)$/i.test(name)), ["PATH"]);
   assert.equal(env.PATH, [path.dirname(executable), "/usr/bin"].join(path.delimiter));
   assert.deepEqual([env.HOME, env.npm_config_offline, env.npm_config_yes, env.COREPACK_ENABLE_NETWORK], ["/h", "true", "false", "0"]);
+});
+
+test("problems name places and codes, and never messages or addresses", () => {
+  const types = "src/a.ts(3,7): error TS2322: Type 'do-not-leak' is wrong.\n  more\n../other/b.ts(1,1): error TS1: x\nerror TS18003: none\n";
+  assert.deepEqual(typeProblems(types, "app"), [
+    { code: "TS2322", file: "app/src/a.ts", line: 3 },
+    { code: "TS1", file: "other/b.ts", line: 1 },
+  ]);
+  assert.equal(typeProblems(types, "").length, 1, "files outside the workspace are left out");
+
+  const root = path.resolve("project");
+  const report = [
+    { filePath: path.join(root, "a.js"), messages: [{ ruleId: "no-undef", line: 2, message: "do-not-leak" }, { ruleId: null, line: 1, message: "do-not-leak" }] },
+    { filePath: path.resolve("elsewhere.js"), messages: [{ ruleId: "x", line: 1 }] },
+  ];
+  assert.deepEqual(lintProblems(report, root, ""), [
+    { code: "no-undef", file: "a.js", line: 2 },
+    { code: "syntax or configuration", file: "a.js", line: 1 },
+  ]);
+
+  assert.deepEqual(
+    dependencyProblems([
+      "missing: left-pad@^1.3.0, required by app@1.0.0",
+      "invalid: @acme/client@2.0.0 /home/someone/app/node_modules/@acme/client",
+      "missing: private@git+https://user:do-not-leak@git.example/private.git, required by app@1.0.0",
+      "something else",
+    ]).map((problem) => problem.code),
+    ["left-pad@^1.3.0 (missing)", "@acme/client@2.0.0 (invalid)", "private (missing)"],
+  );
 });

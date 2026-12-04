@@ -499,7 +499,7 @@
     {
       "id": "import-assertions-removed",
       "title": "Import assertions are a syntax error",
-      "description": "The form import data from './data.json' assert { type: 'json' } no longer parses.",
+      "description": "The form import data from './data.json' assert { type: 'json' } no longer parses. In import(), the assert option is ignored, so importing JSON fails.",
       "category": "module-system",
       "effectiveIn": [
         "22.0.0"

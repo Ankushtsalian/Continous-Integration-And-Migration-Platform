@@ -1,0 +1,179 @@
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import type { Logger, RuleCompiler } from "../../core/contracts";
+import type { RulePack } from "../../models/migrationRule";
+import type { SourceRulePack } from "../../models/sourceRule";
+import { errorCode, unique } from "../../utils/guards";
+import { RulePackError } from "../loader/fields";
+import { parsePack, type Knowledge } from "../loader/rulePackLoader";
+import { RuleRegistry } from "../registry/RuleRegistry";
+import type { ImportedPackStore, StoredPack } from "./ImportedPackStore";
+
+const MAX_BYTES = 2_000_000;
+export const RULE_PACK_EXTENSIONS = ["json", "js", "cjs", "mjs", "ts", "cts", "mts"] as const;
+
+type AnyPack = RulePack | SourceRulePack;
+
+export interface ImportedPack extends StoredPack {
+  readonly pack: AnyPack;
+}
+
+/** Checked packs that are not active yet. */
+export interface PackImport {
+  readonly packs: readonly ImportedPack[];
+  /** Ids of imported packs that this import replaces. */
+  readonly replaces: readonly string[];
+  readonly registry: RuleRegistry;
+}
+
+/** The bundled rules together with the rule packs that the developer imported. */
+export class KnowledgeBase {
+  private current: RuleRegistry;
+  private active: readonly ImportedPack[] = [];
+
+  public constructor(
+    private readonly bundled: Knowledge,
+    private readonly store: ImportedPackStore,
+    private readonly compiler: RuleCompiler,
+    private readonly logger: Logger,
+    private readonly now: () => Date = () => new Date(),
+  ) {
+    this.current = new RuleRegistry(bundled.packs, bundled.sourcePacks);
+  }
+
+  public get registry(): RuleRegistry {
+    return this.current;
+  }
+
+  public get imported(): readonly ImportedPack[] {
+    return this.active;
+  }
+
+  /**
+   * Loads the stored packs. A pack that no longer fits, for example after an update of
+   * CIMP, is left out and returned with the reason. It never stops the other rules.
+   */
+  public async load(): Promise<{ readonly id: string; readonly reason: string }[]> {
+    let waiting = await this.store.list();
+    let failures: { id: string; reason: string }[] = [];
+    let progress = true;
+    // A pack can refer to rules of another imported pack, so failed ones get another chance.
+    while (waiting.length > 0 && progress) {
+      progress = false;
+      failures = [];
+      const failed: StoredPack[] = [];
+      for (const stored of waiting) {
+        try {
+          const next = [...this.active, { ...stored, pack: parsePack(stored.document) }];
+          this.current = await this.combine(next);
+          this.active = next;
+          progress = true;
+        } catch (error) {
+          failed.push(stored);
+          failures.push({ id: stored.id, reason: reasonOf(error) });
+        }
+      }
+      waiting = failed;
+    }
+    for (const { id, reason } of failures) {
+      this.logger.log("error", "An imported rule pack was not loaded", { id, reason });
+    }
+    return failures;
+  }
+
+  /** Reads and checks files that the developer chose, together with all active rules. Changes nothing. */
+  public async inspect(files: readonly string[]): Promise<PackImport> {
+    const packs: ImportedPack[] = [];
+    for (const file of files) {
+      const fileName = path.basename(file);
+      try {
+        const document = await this.read(file);
+        const pack = parsePack(document);
+        if (packs.some((item) => item.id === pack.id)) {
+          throw new RulePackError(`The rule pack ${pack.id} was selected twice.`);
+        }
+        packs.push({ id: pack.id, importedAt: this.now().toISOString(), fileName, document, pack });
+      } catch (error) {
+        throw new RulePackError(`${fileName}: ${reasonOf(error)}`, { cause: error });
+      }
+    }
+    if (packs.length === 0) {
+      throw new RulePackError("No file was selected.");
+    }
+    const ids = new Set(packs.map((pack) => pack.id));
+    const kept = this.active.filter((pack) => !ids.has(pack.id));
+    return {
+      packs,
+      replaces: this.active.filter((pack) => ids.has(pack.id)).map((pack) => pack.id),
+      registry: await this.combine([...kept, ...packs]),
+    };
+  }
+
+  public async install({ packs }: PackImport): Promise<void> {
+    const ids = new Set(packs.map((pack) => pack.id));
+    const next = [...this.active.filter((pack) => !ids.has(pack.id)), ...packs];
+    // Checked again, because other packs could have changed since the inspection.
+    const registry = await this.combine(next);
+    for (const { id, importedAt, fileName, document } of packs) {
+      await this.store.save({ id, importedAt, fileName, document });
+    }
+    this.current = registry;
+    this.active = next;
+    this.logger.log("info", "Rule packs imported", { packs: [...ids].join(", ") });
+  }
+
+  public async remove(id: string): Promise<void> {
+    const next = this.active.filter((pack) => pack.id !== id);
+    if (next.length === this.active.length) {
+      throw new RulePackError(`The rule pack ${id} is not imported.`);
+    }
+    let registry: RuleRegistry;
+    try {
+      registry = await this.combine(next);
+    } catch (error) {
+      throw new RulePackError(`Another imported rule pack needs ${id}. Remove that one first. ${reasonOf(error)}`, {
+        cause: error,
+      });
+    }
+    await this.store.remove(id);
+    this.current = registry;
+    this.active = next;
+    this.logger.log("info", "Rule pack removed", { pack: id });
+  }
+
+  private async combine(imported: readonly ImportedPack[]): Promise<RuleRegistry> {
+    const packs = imported.map((item) => item.pack);
+    const ids = [...this.bundled.packs, ...this.bundled.sourcePacks, ...packs].map((pack) => pack.id);
+    if (unique(ids).length !== ids.length) {
+      throw new RulePackError("A rule pack with this id is part of CIMP. Use another id.");
+    }
+    const sourcePacks = packs.filter((pack): pack is SourceRulePack => !("coverage" in pack));
+    const registry = new RuleRegistry(
+      [...this.bundled.packs, ...packs.filter((pack): pack is RulePack => "coverage" in pack)],
+      [...this.bundled.sourcePacks, ...sourcePacks],
+    );
+    await this.compiler.verify(sourcePacks.flatMap((pack) => pack.rules));
+    return registry;
+  }
+
+  private async read(file: string): Promise<unknown> {
+    const extension = path.extname(file).slice(1).toLowerCase();
+    if (!RULE_PACK_EXTENSIONS.some((item) => item === extension)) {
+      throw new RulePackError(`A rule pack is one of these file types: ${RULE_PACK_EXTENSIONS.join(", ")}.`);
+    }
+    const information = await stat(file);
+    if (!information.isFile() || information.size > MAX_BYTES) {
+      throw new RulePackError(`It is not a file of at most ${MAX_BYTES / 1_000_000} MB.`);
+    }
+    const text = (await readFile(file, "utf8")).replace(/^﻿/, "");
+    return extension === "json" ? (JSON.parse(text) as unknown) : this.compiler.readModule(path.basename(file), text);
+  }
+}
+
+/** Never quotes the file: the message of a JSON error contains a part of it. */
+function reasonOf(error: unknown): string {
+  if (error instanceof RulePackError) {
+    return error.message;
+  }
+  return error instanceof SyntaxError ? "It is not valid JSON." : `It cannot be read (${errorCode(error)}).`;
+}

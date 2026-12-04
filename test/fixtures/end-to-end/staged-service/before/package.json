@@ -1,0 +1,10 @@
+{
+  "name": "cleanup-job",
+  "private": true,
+  "engines": {
+    "node": "16.x"
+  },
+  "scripts": {
+    "test": "node test.js"
+  }
+}

@@ -109,7 +109,7 @@ User interfaces depend on one class, `MigrationSession`. It depends on ports dec
 
 ```mermaid
 flowchart LR
-    UI["Sidebar, commands, report"] --> MS["MigrationSession"]
+    UI["Dashboard, sidebar, commands, reports"] --> MS["MigrationSession"]
     MS --> PD["ProjectDiscoverer"]
     MS --> VD["SourceVersionDetector"]
     MS --> RP["LocalRuntimeProbe"]
@@ -126,6 +126,8 @@ flowchart LR
     PL --> DE["Project detectors"]
     PL --> CC["Configuration and dependency analysis"]
     RR --> PACKS["Rule packs and source rule packs"]
+    KB["KnowledgeBase"] --> RR
+    KB --> IP["Imported packs"]
     MS --> SA["SourceAnalyzer"]
     SA --> WF
     SA --> RR
@@ -150,7 +152,7 @@ flowchart LR
 
 `SourceCodeAnalyzer` runs once per analysis, for every source rule. Its result does not depend on the selected versions, so changing the target needs no new scan. For each file:
 
-1. **Filter.** A file that contains none of the words the rules look for is not parsed.
+1. **Filter.** A file that contains none of the words the rules look for is not parsed. For a member of a module, it must contain both names. Results are kept in memory for files whose content did not change.
 2. **Parse.** The TypeScript compiler parses the file and binds its names, in memory, without type libraries or other files.
 3. **Resolve.** `NodeApiResolver` follows a name to the built-in module it comes from. It handles shadowing, aliases, destructuring and both module systems. It gives up on anything that is reassigned or computed.
 4. **Match and fix.** A rule names an API, optional conditions on the call, and one of a fixed set of fix actions. Rules contain no code, so a new rule needs no change to the engine. A fix that cannot be proven safe returns a reason, which becomes a manual task.
@@ -160,7 +162,7 @@ A `CodeChange` holds text edits, the hash of the file it was made for, risk, con
 
 `MigrationSession` holds the decisions. A change starts as pending. A high-risk change is approved only with its own confirmation, which the core enforces and not only the user interface. The id of a change contains the file hash, so a decision never carries over to edited code. A preview reads the file again and refuses if the hash differs.
 
-A file that cannot be read or parsed is reported, and while one exists, or the scan was incomplete, no rule is reported as `not-found`.
+A file that cannot be read or parsed is reported, and while one exists, or the scan was incomplete, or other packages of the workspace have source files, no source rule is reported as `not-found`.
 
 ### Intermediate releases
 
@@ -203,6 +205,22 @@ After a run that changes version declarations, the session keeps the old source 
 ### Validation
 
 `ProjectValidator` builds a list of checks, and the developer selects those that run project code. Tools are started directly with a Node.js executable and a file from the workspace's `node_modules`, without a shell. npm comes from the same installation as the runtime. Build and test scripts run only on the target version. Type check and lint may use another runtime, and the result says so. Anything that could not run is `not-available`, and a tool that breaks is `failed`.
+
+### Imported rule packs
+
+`KnowledgeBase` combines the bundled packs with imported ones. An import checks the complete new set first: the format, references between rules, conflicts with bundled ids, and fix templates. Only then does it store normalized copies in VS Code's storage folder. A stored pack that no longer loads, for example after an update of CIMP, is skipped with a warning.
+
+JavaScript and TypeScript packs are parsed, and `readRuleModule` computes the value of the exported literal. Functions, calls and imported values are refused. No code from a pack is ever run.
+
+New rules need a new planner and analyzer. `MigrationSession.changeRules` takes both, drops the old result, and keeps the selections and decisions for the next analysis.
+
+### Dashboard
+
+The extension renders the page from the same `MigrationSessionState` as the sidebar. `dashboardView.ts` is a pure function from state to HTML sections, and the `html` template escapes every inserted value. `DashboardPanel` sends only the sections that changed. The script in the page puts them in place, keeps focus, open sections and typed text, and reports clicks.
+
+The content security policy allows the bundled script and style sheet, and nothing else. A message from the page can only select an entry from a fixed table of commands. These check their arguments and ask for confirmation like everywhere else, so the page cannot approve or apply anything on its own.
+
+Each rule counts once in the chart, at the first release line on the path that has the change.
 
 ## 5. Migration Workflow
 
@@ -293,7 +311,7 @@ The extension must not read `.env` values, make HTTP requests, execute remote co
 src/
   extension.ts               composition root
   commands/                  VS Code command handlers
-  providers/                 sidebar, report, change preview, version picker, log adapter
+  providers/                 dashboard/, sidebar, report, change preview, version picker, log adapter
   core/
     contracts.ts             ports
     migration-orchestrator/  MigrationSession
@@ -306,7 +324,7 @@ src/
   codemod/                   parser/, transformer/, generator/ and SourceCodeAnalyzer
   configuration/             parsers: runtime-config/, docker/, ci-cd/; proposed changes
   dependency/                lockfile-analyzer/, compatibility/
-  rules/                     loader/, registry/, matcher/
+  rules/                     loader/, registry/, matcher/, imported/
   rollback/                  snapshots and run records
   validation/                checks, local tools, process runner
   models/                    shared data types
@@ -319,6 +337,7 @@ migration-rules/node/
   compatibility/             native ABI (generated), runtime behavior (maintained by hand)
   source-rules/              API use in code and its fixes (maintained by hand)
 scripts/                     bundling, data generation, VS Code smoke test
+resources/dashboard/         script and style sheet of the dashboard page
 test/                        unit/, integration/, vscode/, fixtures/
 ```
 
@@ -332,6 +351,6 @@ test/                        unit/, integration/, vscode/, fixtures/
 | 2. Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans, comparison | Implemented |
 | 3. AST codemods | Parser, transformations, preview and approval, first automated rules | Implemented |
 | 4. Execution, validation, rollback | Snapshots, applying approved changes, configuration migration, local validation | Implemented |
-| 5. Dashboard and expansion | Webview, history, more rule packs, local rule import | Next |
+| 5. Dashboard and expansion | Webview, history, more rule packs, local rule import, end-to-end fixtures, performance | Implemented |
 
 Each phase must compile and pass its tests before the next one begins.
