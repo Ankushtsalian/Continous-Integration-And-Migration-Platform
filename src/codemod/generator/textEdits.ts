@@ -7,12 +7,13 @@ export class OverlappingEditsError extends Error {
   }
 }
 
-type Change = Pick<CodeChange, "edits" | "removals">;
+type Change = Pick<CodeChange, "edits" | "removals" | "additions">;
 
 /** Resolves changes into ordered edits that do not overlap. Any subset of a file's changes is valid. */
 export function combineChanges(text: string, changes: readonly Change[]): TextEdit[] {
   const edits = [
     ...changes.flatMap((change) => change.edits),
+    ...new Map(changes.flatMap(({ additions = [] }) => additions).map((item) => [JSON.stringify(item), item])).values(),
     ...removeBindings(
       text,
       changes.flatMap((change) => change.removals),

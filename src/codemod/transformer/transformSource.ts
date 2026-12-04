@@ -40,7 +40,10 @@ interface Hit {
 export function transformSource(input: SourceInput, parsed: ParsedSource, rules: RuleIndex): SourceResult {
   const { sourceFile } = parsed;
   const resolver = new NodeApiResolver(parsed);
-  const hits = findHits(sourceFile, resolver, rules);
+  // A helper that a fix added was reviewed with its rule, so only certain matches count in it.
+  const hits = findHits(sourceFile, resolver, rules).filter(
+    ({ pattern, nodes }) => pattern.certainty === "certain" || !nodes.every((node) => isInHelper(node, rules.helperNames)),
+  );
   const context: FixContext = {
     resolver,
     sourceFile,
@@ -74,6 +77,7 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
       title: hit.rule.title,
       edits: result.edits,
       removals: result.removals ?? [],
+      ...(result.additions?.length ? { additions: result.additions } : {}),
       risk: fix.risk,
       confidence: fix.confidence,
       availableSince: fix.availableSince,
@@ -89,8 +93,18 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
   // The result must still parse. This guards against defects in rules and in this code.
   const valid =
     accepted.length === 0 || parseSource(input.file, applyChanges(input.text, accepted)).syntaxError === undefined;
+  // A learned rule can have the change that a bundled rule for the same thing does not have.
+  const isSolved = ({ rule }: Hit, node: ts.Node): boolean =>
+    valid &&
+    outcomes.some(
+      ({ hit, change }) =>
+        change &&
+        hit.rule !== rule &&
+        hit.nodes.includes(node) &&
+        rule.appliesTo.every((reference) => hit.rule.appliesTo.includes(reference)),
+    );
   const usages = outcomes.flatMap(({ hit, change, reason }) =>
-    hit.nodes.map((node): SourceUsage => {
+    (change ? hit.nodes : hit.nodes.filter((node) => !isSolved(hit, node))).map((node): SourceUsage => {
       const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart());
       return {
         sourceRuleId: hit.rule.id,
@@ -106,6 +120,14 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
     }),
   );
   return { usages, changes: valid ? accepted : [] };
+}
+
+function isInHelper(node: ts.Node, names: ReadonlySet<string>): boolean {
+  let current = node;
+  while (current.parent && !ts.isSourceFile(current.parent)) {
+    current = current.parent;
+  }
+  return ts.isFunctionDeclaration(current) && current.name !== undefined && names.has(current.name.text);
 }
 
 function canCombine(text: string, changes: readonly CodeChange[]): boolean {

@@ -30,7 +30,19 @@ export function parseSourceRulePack(document: unknown): SourceRulePack {
   if (pack.technology !== "nodejs" || !Array.isArray(pack.rules)) {
     throw new RulePackError(`Source rule pack ${id} is not for Node.js or has no rules.`);
   }
-  return { id, title: text(pack, "title", `Source rule pack ${id}`), rules: pack.rules.map((rule) => parseRule(rule, id)) };
+  const solutions = pack.solutions ?? [];
+  if (!Array.isArray(solutions)) {
+    throw new RulePackError(`Source rule pack ${id} needs a list for "solutions".`);
+  }
+  return {
+    id,
+    title: text(pack, "title", `Source rule pack ${id}`),
+    rules: pack.rules.map((rule) => parseRule(rule, id)),
+    solutions: solutions.map(asRecord).map((solution) => ({
+      appliesTo: text(solution, "appliesTo", `A solution in ${id}`),
+      text: text(solution, "text", `A solution in ${id}`),
+    })),
+  };
 }
 
 function parseRule(value: unknown, packId: string): SourceRule {
@@ -199,6 +211,9 @@ function parseAction(value: unknown, owner: string): SourceFixAction {
         template: text(action, "template", owner),
         ...(flag(action, "repeatProperties", false, owner) ? { repeatProperties: true as const } : {}),
       };
+    case "helper":
+      // The analyzer checks the code, like templates.
+      return { kind: "helper", code: text(action, "code", owner).trim() };
     case "arguments":
       return parseArgumentAction(action, owner);
     case "remove-call":
@@ -275,6 +290,9 @@ function fits(match: SourceMatch, action: SourceFixAction): boolean {
         ? !needsCall || match.use !== "any"
         : (match.kind === "property" || match.kind === "string") && !needsCall;
     }
+    case "helper":
+      // Every use has to change, so that nothing imports the old name any more.
+      return match.kind === "member" && match.use === "any";
     case "getter":
       return match.kind === "property";
     default:

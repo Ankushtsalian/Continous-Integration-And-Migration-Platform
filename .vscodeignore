@@ -5,5 +5,6 @@
 !RULE-PACKS.md
 !THIRD-PARTY-NOTICES.md
 !dist/extension.js
+!dist/check.js
 !resources/**
 !migration-rules/**

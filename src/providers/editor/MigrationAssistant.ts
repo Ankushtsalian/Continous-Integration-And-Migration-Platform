@@ -107,6 +107,14 @@ export class MigrationAssistant implements vscode.CodeActionProvider, vscode.Dis
         ),
       );
     }
+    // What has no automatic change can be handed over.
+    const manual = hints.filter((hint) => !hint.change && rangeOf(document, hint).intersection(range));
+    for (const { ruleId, usage } of new Map(manual.map((hint) => [hint.ruleId, hint])).values()) {
+      const title = `CIMP: Fix ${usage.api} with Claude`;
+      const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+      action.command = { command: "cimp.fixWithClaude", title, arguments: [{ ruleId }] };
+      actions.push(action);
+    }
     return actions;
   }
 

@@ -176,6 +176,28 @@ An npm 5 or 6 lockfile holds only names and versions. The installed manifests in
 
 A match that is only possible can have an automatic change if the change is high risk. Auto-fix then names it in its question.
 
+### Handover to Claude Code
+
+`cimp.fixWithClaude` hands over what CIMP cannot change: known places without an automatic change, and every change without a check. Warnings and notes come last and have shorter texts. CIMP makes no request. It writes the folder `.cimp` and opens Claude Code with a prompt that the developer sends.
+
+- `createTaskList` writes one line for each task, with places and without source code. Only the first stage of the plan is included. The prompt only points to the file, so progress is in the file and survives a shortened conversation.
+- `check.cjs` starts `dist/check.js`, which analyzes the source again with the same rules. It prints the next task, ticked tasks whose certain matches are still in the code, and syntax errors in edited files. It ends with `DONE`. For tasks without a source rule it can only trust the ticked box.
+- On a Node.js version before 20, the check runs on the runtime of VS Code.
+- `TaskFolder` is the only code that creates files in a project.
+- `readAnswers` reads the ticked boxes of earlier lists during each analysis. An answer counts for the same versions only, and not if the code still has a certain match. Source files that are newer than the list make an answer outdated, and the next list names them. This uses file times, so an edit made before the last change of the list is not noticed.
+
+### Learned fixes
+
+Claude can write reusable fixes to `.cimp/learned.json`. `lessonGuide.ts` describes the format. `readLessons` turns each one into a source rule pack with an id that starts with `learned/`, and the normal parser checks it.
+
+- `testExample` runs a rule on its `before` code. The result must be exactly `after`, and the rule must not match `after`. The check program reports failures, so Claude can correct them. This tests the edit, and not whether the program still works.
+- The check does not print `DONE` until every finished task with a known place has a lesson or a reason to skip it.
+- The action `helper` uses a function that is added to the file, so that a fix of several lines can also be automatic. `parseHelper` accepts one plain function that loads only modules of Node.js, and none that start processes or run text as code. The function is an `addition` of the change: several changes can need it, and it is inserted once. Files with `import` get imports instead of `require`. TypeScript files are left out, because the function has no types.
+- The risk is always high, whatever the file says.
+- A fix that no action can express is kept as text in `solutions` and appears in later task lists.
+- A learned change takes the place of a bundled rule without a change, if it stands for at least the same migration rules.
+- `LessonKeeper` saves by itself in a workspace from which the developer handed work over, after agreeing to it. A `learned.json` that came with a project waits for a review. It never waits for a message without a modal dialog, because such a message can stay open for ever. The packs are in the storage of imported packs, outside every project. Each lesson is a separate pack, so one that no longer fits after an update does not affect the others.
+
 ### Package manager work
 
 CIMP never installs packages. For findings that only npm can resolve, `cimp.preparePackageTask` types one of two fixed commands, `npm install` or `npm rebuild`, into a terminal without starting it.

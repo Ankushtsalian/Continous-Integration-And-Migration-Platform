@@ -20,6 +20,7 @@ const LANGUAGES: Readonly<Record<string, string>> = {
 
 /** Dependencies and generated output: recorded or skipped, never descended into. */
 const DEPENDENCY_DIRECTORIES = new Set([
+  ".cimp",
   ".git",
   ".hg",
   ".svn",

@@ -4,6 +4,7 @@ import type { TargetAssessor } from "../../core/version-management/TargetAssesso
 import { isWithin } from "../../core/workspace/WorkspaceReader";
 import { isSecretPath } from "../../core/workspace/secretFiles";
 import type { KnowledgeBase } from "../../rules/imported/KnowledgeBase";
+import { isLearned } from "../../rules/imported/lessons";
 import { isRecord } from "../../utils/guards";
 import { buildTargetChoices } from "../versionChoices";
 import { renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardSections } from "./dashboardView";
@@ -27,6 +28,8 @@ const COMMANDS: Readonly<Record<string, string>> = {
   previewApproved: "cimp.previewApprovedChanges",
   autoFix: "cimp.autoFix",
   packageTask: "cimp.preparePackageTask",
+  claude: "cimp.fixWithClaude",
+  saveFixes: "cimp.saveLearnedFixes",
   apply: "cimp.applyApprovedChanges",
   validate: "cimp.validateProject",
   recover: "cimp.recoverMigration",
@@ -55,8 +58,9 @@ export class DashboardPanel implements vscode.Disposable {
     private readonly session: MigrationSession,
     private readonly assessor: TargetAssessor,
     private readonly knowledge: KnowledgeBase,
+    private readonly waitingFixes: () => number,
   ) {
-    this.subscription = session.onDidChange(() => this.schedule());
+    this.subscription = session.onDidChange(() => this.refresh());
   }
 
   public show(): void {
@@ -85,7 +89,7 @@ export class DashboardPanel implements vscode.Disposable {
   }
 
   /** Several changes of the state in a row need one update of the page. */
-  private schedule(): void {
+  public refresh(): void {
     clearTimeout(this.pending);
     this.pending = setTimeout(() => this.update(), 30);
   }
@@ -98,8 +102,9 @@ export class DashboardPanel implements vscode.Disposable {
     const sections = renderDashboard({
       state,
       targets: state ? buildTargetChoices(state, this.assessor) : [],
-      importedPacks: this.knowledge.imported.map(({ pack }) => ({ id: pack.id, title: pack.title, rules: pack.rules.length })),
+      importedPacks: this.knowledge.imported.map(({ pack }) => ({ id: pack.id, title: pack.title, rules: pack.rules.length, learned: isLearned(pack.id) })),
       filter: this.filter,
+      waitingFixes: this.waitingFixes(),
     });
     const changed = Object.fromEntries(Object.entries(sections).filter(([id, content]) => this.sent[id] !== content));
     this.sent = sections;

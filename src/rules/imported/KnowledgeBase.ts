@@ -7,6 +7,7 @@ import { errorCode, unique } from "../../utils/guards";
 import { RulePackError } from "../loader/fields";
 import { parsePack, type Knowledge } from "../loader/rulePackLoader";
 import { RuleRegistry } from "../registry/RuleRegistry";
+import { readLessons, type LessonProblem } from "./lessons";
 import type { ImportedPackStore, StoredPack } from "./ImportedPackStore";
 
 const MAX_BYTES = 2_000_000;
@@ -24,6 +25,12 @@ export interface PackImport {
   /** Ids of imported packs that this import replaces. */
   readonly replaces: readonly string[];
   readonly registry: RuleRegistry;
+}
+
+export interface LearnedLesson {
+  readonly ruleId: string;
+  readonly solution: string;
+  readonly kind: "fix" | "search" | "solution";
 }
 
 /** The bundled rules together with the rule packs that the developer imported. */
@@ -100,6 +107,56 @@ export class KnowledgeBase {
     if (packs.length === 0) {
       throw new RulePackError("No file was selected.");
     }
+    return this.select(packs);
+  }
+
+  /**
+   * Checks the fixes that an assistant wrote down, and leaves out known ones. Changes
+   * nothing: `install` keeps the selection.
+   */
+  public async learn(content: string): Promise<{
+    readonly selection?: PackImport;
+    readonly lessons: readonly LearnedLesson[];
+    readonly problems: readonly LessonProblem[];
+    /** Migration rules that the file says something about. */
+    readonly covered: ReadonlySet<string>;
+  }> {
+    const { lessons, problems, covered } = readLessons(content, this.current);
+    const packs = new Map<string, ImportedPack>();
+    const accepted = new Map<string, LearnedLesson>();
+    for (const { ruleId, document, pack, solution, example } of lessons) {
+      const known = this.active.find(({ id }) => id === pack.id);
+      if (known && JSON.stringify(known.document) === JSON.stringify(document)) {
+        continue;
+      }
+      const item = { id: pack.id, importedAt: this.now().toISOString(), fileName: "learned.json", document, pack };
+      const [rule] = "coverage" in pack ? [] : pack.rules;
+      try {
+        await this.select([item]);
+        const problem = rule && example ? await this.compiler.testExample(rule, example) : undefined;
+        if (problem !== undefined) {
+          throw new RulePackError(problem);
+        }
+      } catch (error) {
+        problems.push({ lesson: ruleId, reason: reasonOf(error) });
+        continue;
+      }
+      packs.set(pack.id, item);
+      accepted.set(pack.id, {
+        ruleId,
+        solution,
+        kind: !rule ? "solution" : rule.patterns.some(({ fix }) => fix) ? "fix" : "search",
+      });
+    }
+    return {
+      ...(packs.size > 0 ? { selection: await this.select([...packs.values()]) } : {}),
+      lessons: [...accepted.values()],
+      problems,
+      covered,
+    };
+  }
+
+  private async select(packs: readonly ImportedPack[]): Promise<PackImport> {
     const ids = new Set(packs.map((pack) => pack.id));
     const kept = this.active.filter((pack) => !ids.has(pack.id));
     return {

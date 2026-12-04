@@ -1,6 +1,7 @@
 import path from "node:path";
 import * as vscode from "vscode";
 import { analyzeWorkspace } from "./commands/analyze";
+import { fixWithClaude } from "./commands/claude";
 import {
   approveAllChanges,
   approveChanges,
@@ -19,6 +20,7 @@ import {
   validateProject,
   watchForInterruption,
 } from "./commands/execution";
+import { LessonKeeper } from "./commands/learn";
 import { preparePackageTask } from "./commands/packageTasks";
 import { selectMigrationScope, selectMigrationStrategy } from "./commands/planOptions";
 import { importRulePacks, removeRulePack, type RuleUser } from "./commands/rulePacks";
@@ -73,6 +75,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
         new SourceCodeAnalyzer(rules);
       }
     },
+    testExample: async (...request) => (await import("./codemod/testExample")).testExample(...request),
   };
   const knowledge = new KnowledgeBase(
     bundled,
@@ -107,7 +110,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
   const reports = new ReportDocumentProvider(session);
   const previews = new ChangePreviewProvider(session);
   const analyze = (): Promise<void> => analyzeWorkspace(session, logger);
-  const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge);
+  const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge, () => lessons.waiting);
   const assistant = new MigrationAssistant(
     session,
     () => ({ analyzer: sourceAnalyzer, sourceRulesFor: (ruleId) => knowledge.registry.sourceRulesFor(ruleId) }),
@@ -124,6 +127,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
       }
     },
   };
+  const lessons = new LessonKeeper(session, knowledge, ruleUser, context.workspaceState, logger);
+  const checkProgram = {
+    runtime: process.execPath,
+    script: context.asAbsolutePath("dist/check.js"),
+    storage: path.join(context.globalStorageUri.fsPath, "rule-packs"),
+  };
   const { registerCommand } = vscode.commands;
 
   context.subscriptions.push(
@@ -132,6 +141,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     reports,
     dashboard,
     assistant,
+    lessons,
+    lessons.onDidChange(() => dashboard.refresh()),
     vscode.window.createTreeView("cimp.projectAnalysis", { treeDataProvider: tree, showCollapseAll: true }),
     vscode.workspace.registerTextDocumentContentProvider(ReportDocumentProvider.scheme, reports),
     vscode.workspace.registerTextDocumentContentProvider(ChangePreviewProvider.scheme, previews),
@@ -181,6 +192,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.previewApprovedChanges", () => previewApprovedChanges(session)),
     registerCommand("cimp.autoFix", (input?: unknown) => autoFix(session, input)),
     registerCommand("cimp.preparePackageTask", (input?: unknown) => preparePackageTask(session, input)),
+    registerCommand("cimp.fixWithClaude", (input?: unknown) =>
+      fixWithClaude(
+        session,
+        checkProgram,
+        context.globalState,
+        { keeper: lessons, workspace: context.workspaceState },
+        logger,
+        input,
+      ),
+    ),
+    registerCommand("cimp.saveLearnedFixes", () => lessons.review()),
     registerCommand("cimp.applyApprovedChanges", () => applyApprovedChanges(session)),
     registerCommand("cimp.rollbackMigration", (input?: unknown) => rollbackMigration(session, input)),
     registerCommand("cimp.rollbackFile", (input?: unknown) => rollbackMigration(session, input)),

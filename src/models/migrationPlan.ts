@@ -29,6 +29,8 @@ export interface PlannedCodeChange {
   readonly changeId: string;
   /** The result also runs on the source version of the plan. */
   readonly worksOnSource: boolean;
+  /** The result runs on the first version that the plan stops at, so it does not have to wait for its stage. */
+  readonly worksAtFirstStop: boolean;
 }
 
 export interface ManualCodeTask {
@@ -46,6 +48,8 @@ export interface Finding {
   /** What was checked, or what a person has to check. */
   readonly explanation: string;
   readonly usages?: readonly SourceUsage[];
+  /** How it was solved before, in this or another project. */
+  readonly solutions?: readonly string[];
 }
 
 export interface ConfigurationChange {

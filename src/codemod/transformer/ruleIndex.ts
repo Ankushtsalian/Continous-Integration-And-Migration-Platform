@@ -6,8 +6,9 @@ const NONE: readonly SourceRule[] = [];
 /** Finds the few rules that can match one place, instead of trying every rule at every place. */
 export class RuleIndex {
   private readonly byKey = new Map<string, SourceRule[]>();
+  private names: ReadonlySet<string> | undefined;
 
-  public constructor(rules: readonly SourceRule[]) {
+  public constructor(private readonly rules: readonly SourceRule[]) {
     for (const rule of rules) {
       const keys = new Set(
         rule.patterns.flatMap(({ match }) => {
@@ -33,6 +34,17 @@ export class RuleIndex {
         }
       }
     }
+  }
+
+  /** Functions that fixes add to a file. */
+  public get helperNames(): ReadonlySet<string> {
+    return (this.names ??= new Set(
+      this.rules.flatMap(({ patterns }) =>
+        patterns.flatMap(({ fix }) =>
+          fix?.action.kind === "helper" ? (/^(?:async )?function\s*\*?\s*([\w$]+)/.exec(fix.action.code)?.[1] ?? []) : [],
+        ),
+      ),
+    ));
   }
 
   public member({ module, path }: ApiReference): readonly SourceRule[] {

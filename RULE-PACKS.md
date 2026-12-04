@@ -127,6 +127,9 @@ A pattern can describe an automatic replacement with `fix`: an `action`, `risk`,
 | `{ kind: "value", to }`, `{ kind: "getter", to }` | Reads another value, or calls a method instead of reading a property |
 | `{ kind: "absence", to }` | Replaces a check such as `!value` |
 | `{ kind: "module", to }` | Loads another module |
+| `{ kind: "helper", code }` | Uses a function with the same arguments, and adds its `code` to the file. Needs a `member` match with `use: "any"`. Not for TypeScript files |
 | `{ kind: "add-new" }`, `{ kind: "remove-call" }` | Adds `new`, or removes a call without effect |
+
+A source rule pack can also have `solutions`, a list of `{ appliesTo, text }`. The dashboard and the task lists for Claude show the text with the rule. CIMP creates such packs itself from fixes that Claude found. Their ids start with `learned/`.
 
 The built-in packs in `migration-rules/node/source-rules` have an example of each.

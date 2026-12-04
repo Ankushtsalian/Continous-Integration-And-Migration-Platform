@@ -15,6 +15,7 @@ export class RuleRegistry {
   public readonly sourceRules: readonly SourceRule[];
   private readonly byId: ReadonlyMap<string, MigrationRule>;
   private readonly sourceRulesById = new Map<string, SourceRule[]>();
+  private readonly solutionsById = new Map<string, string[]>();
 
   public constructor(
     public readonly packs: readonly RulePack[],
@@ -54,16 +55,23 @@ export class RuleRegistry {
       }
       sourceIds.add(sourceRule.id);
       for (const reference of sourceRule.appliesTo) {
-        // A DEP code stands for every stage of that deprecation.
-        const ids = byId.has(reference) ? [reference] : [...byId.keys()].filter((id) => id.startsWith(`${reference}-`));
-        if (ids.length === 0 || !(byId.has(reference) || /^DEP\d{4}$/.test(reference))) {
-          throw new RulePackError(`Source rule ${sourceRule.id} refers to ${reference}, which is not a loaded rule.`);
-        }
-        for (const id of ids) {
+        for (const id of this.resolve(reference, `Source rule ${sourceRule.id}`)) {
           this.sourceRulesById.set(id, [...(this.sourceRulesById.get(id) ?? []), sourceRule]);
         }
       }
     }
+    for (const { id: packId, solutions } of sourcePacks) {
+      for (const { appliesTo, text } of solutions) {
+        for (const id of this.resolve(appliesTo, `A solution in ${packId}`)) {
+          this.solutionsById.set(id, [...(this.solutionsById.get(id) ?? []), text]);
+        }
+      }
+    }
+  }
+
+  /** How a change was solved before. */
+  public solutionsFor(ruleId: string): readonly string[] {
+    return this.solutionsById.get(ruleId) ?? [];
   }
 
   /** The source rules that detect a migration rule in code. */
@@ -88,6 +96,19 @@ export class RuleRegistry {
       }),
     );
     return { rules, conflicts };
+  }
+
+  /** A DEP code stands for every stage of that deprecation. */
+  private resolve(reference: string, owner: string): readonly string[] {
+    const ids = this.byId.has(reference)
+      ? [reference]
+      : /^DEP\d{4}$/.test(reference)
+        ? [...this.byId.keys()].filter((id) => id.startsWith(`${reference}-`))
+        : [];
+    if (ids.length === 0) {
+      throw new RulePackError(`${owner} refers to ${reference}, which is not a loaded rule.`);
+    }
+    return ids;
   }
 
   /** Stable order by severity and id, with requirements moved ahead of their dependents. */

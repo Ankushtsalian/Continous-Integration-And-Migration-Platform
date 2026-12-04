@@ -32,6 +32,8 @@ export interface CodeChange {
   readonly title: string;
   readonly edits: readonly TextEdit[];
   readonly removals: readonly BindingRemoval[];
+  /** Insertions that several changes of a file can need. Equal ones are made once. */
+  readonly additions?: readonly TextEdit[];
   readonly risk: RuleLevel;
   readonly confidence: RuleLevel;
   readonly availableSince: readonly string[];
@@ -67,6 +69,6 @@ export interface ReviewedChange {
   readonly decision: ChangeDecision;
   /** The result also runs on the source version, so it can be applied before the upgrade. */
   readonly worksOnSource: boolean;
-  /** Set when the change belongs to a later stage and must not be applied yet. */
+  /** Set when the replacement does not exist yet at the next stop, so the change must not be applied before this stage. */
   readonly waitsForStage?: number;
 }

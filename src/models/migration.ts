@@ -4,6 +4,7 @@ import type { PlanningState } from "./migrationPlan";
 import type { NodeVersion } from "./nodeVersion";
 import type { ProjectMetadata } from "./projectMetadata";
 import type { ReviewedChange, SourceAnalysis } from "./sourceAnalysis";
+import type { TaskAnswers } from "./taskAnswer";
 import type { SourceVersionDetection } from "./versionEvidence";
 
 export type LifecyclePhase =
@@ -57,6 +58,8 @@ export interface MigrationSessionState {
   readonly configurationChanges: readonly ReviewedChange[];
   /** Applied migrations of this workspace, newest first. */
   readonly runs: readonly MigrationRun[];
+  /** From earlier task lists for an assistant. */
+  readonly answers: TaskAnswers;
   /** Absent until the project was validated in its current state. */
   readonly validation?: ValidationReport;
 }

@@ -1,0 +1,254 @@
+import type { MigrationSessionState } from "../../models/migration";
+import type { TaskAnswer } from "../../models/taskAnswer";
+import type { Finding, MigrationPlan } from "../../models/migrationPlan";
+import { unique } from "../../utils/guards";
+import { uniqueFindings } from "../reporting/releaseImpact";
+import { GUIDE_FILE, LEARNED_FILE, TASK_FOLDER } from "./answers";
+
+export const CHECK_FILE = "check.cjs";
+/** The check prints the places that are left, so a long list is not needed here. */
+const MAX_PLACES = 25;
+const MAX_TEXT = 320;
+/** Warnings and notes are many, and most do not apply. */
+const MAX_MINOR_TEXT = 150;
+const MAX_SOLUTION = 800;
+/** With more changed files, a complete search is as cheap. */
+const MAX_CHANGED_FILES = 25;
+
+/** What an assistant such as Claude Code needs to work on findings on its own. */
+export interface TaskList {
+  /** Name inside the task folder. */
+  readonly file: string;
+  readonly content: string;
+  readonly count: number;
+  /** Short, because it stays in the context for the whole session. Free of characters that a shell or link changes. */
+  readonly prompt: string;
+}
+
+interface Task {
+  /** A rule id, or what the task is about if no rule describes it. */
+  readonly id: string;
+  readonly text: string;
+}
+
+/**
+ * Creates the work for one finding, or for everything that needs attention and has no
+ * automatic change. Names places and never quotes source code.
+ */
+export function createTaskList(state: MigrationSessionState, ruleId?: string): TaskList | undefined {
+  if (state.planning.status !== "ready") {
+    return undefined;
+  }
+  const plan = state.planning.plans[state.planning.selected];
+  // Work for a later stage could break the version that the project moves to first.
+  const [stage] = plan.stages;
+  if (!stage) {
+    return undefined;
+  }
+  const single = ruleId === undefined ? undefined : uniqueFindings(plan).find(({ rule }) => rule.id === ruleId);
+  if (ruleId !== undefined && !single) {
+    return undefined;
+  }
+  const sections = single
+    ? [{ title: "Task", tasks: [findingTask(single, true)] }]
+    : bulkSections(state, stage);
+  const used = sections.filter(({ tasks }) => tasks.length > 0);
+  const count = used.reduce((sum, { tasks }) => sum + tasks.length, 0);
+  if (count === 0) {
+    return undefined;
+  }
+  const file = ruleId === undefined ? "tasks.md" : `tasks-${ruleId.replace(/[^\w.-]/g, "_")}.md`;
+  const check = `node ${TASK_FOLDER}/${CHECK_FILE}${ruleId === undefined ? "" : ` ${file}`}`;
+  let number = 0;
+  const answered = single
+    ? []
+    : stage.findings.flatMap((finding) => {
+        const answer = answerFor(state, finding);
+        return finding.status !== "not-found" && answer && !isOutdated(finding, answer) ? [{ id: finding.rule.id, answer }] : [];
+      });
+  const lines = [
+    `<!-- cimp-tasks scope=${single ? "all" : "manual"} -->`,
+    `# ${versionsOf(stage)}: ${count === 1 ? "1 task" : `${count} tasks`}`,
+    "",
+    ...instructions(state, stage, check),
+    ...used.flatMap(({ title, note, tasks }: Section) => [
+      "",
+      `## ${title}`,
+      ...(note === undefined ? [] : ["", note]),
+      "",
+      ...tasks.map(({ id, text }) => `- [ ] T${(number += 1)} \`${id}\` ${text}`),
+    ]),
+    // Kept in the file, so that the next analysis still knows them.
+    ...(answered.length > 0 ? ["", "## Answered before", "", "Nothing to do here.", ""] : []),
+    ...answered.map(
+      ({ id, answer }) =>
+        `- [${answer.mark === "person" ? "!" : "x"}] T${(number += 1)} \`${id}\`${answer.note === undefined ? "" : ` (${oneLine(answer.note)})`}`,
+    ),
+    "",
+  ];
+  return {
+    file,
+    content: lines.join("\n"),
+    count,
+    prompt: `Read ${TASK_FOLDER}/${file} and follow it. Work through the tasks until the command ${check} prints DONE.`,
+  };
+}
+
+interface Section {
+  readonly title: string;
+  readonly note?: string;
+  readonly tasks: readonly Task[];
+}
+
+type Stage = MigrationPlan["stages"][number];
+
+function versionsOf({ from, to }: Stage): string {
+  return `Node.js ${from.text} to ${to.text}`;
+}
+
+/** The answer of an earlier list, unless the code or the versions say something else now. */
+export function answerFor(state: MigrationSessionState, { rule, status }: Finding): TaskAnswer | undefined {
+  const answer = state.answers.get(rule.id);
+  const stage = state.planning.status === "ready" ? state.planning.plans[state.planning.selected].stages[0] : undefined;
+  return answer && stage && answer.versions === versionsOf(stage) && (answer.mark === "person" || status !== "affected")
+    ? answer
+    : undefined;
+}
+
+/** Files were changed since. That does not matter for what a person decides, or for servers. */
+export function isOutdated({ rule }: Finding, { mark, changedFiles }: TaskAnswer): boolean {
+  return mark === "done" && rule.detection.kind !== "manual" && changedFiles.length > 0;
+}
+
+function bulkSections(state: MigrationSessionState, stage: Stage): Section[] {
+  // Auto-fix needs no tokens, so whatever it can change is left to it. Rejected changes stay rejected.
+  const isManual = ({ usages }: Finding): boolean =>
+    usages === undefined || usages.length === 0 || usages.some(({ changeId }) => changeId === undefined);
+  const isOpen = (finding: Finding): boolean => {
+    const answer = answerFor(state, finding);
+    return !answer || isOutdated(finding, answer);
+  };
+  const open = stage.findings.filter(
+    (finding) => (finding.status === "affected" || finding.status === "review") && isManual(finding) && isOpen(finding),
+  );
+  const isOutside = ({ rule }: Finding): boolean => rule.detection.kind === "manual";
+  const search = stage.findings.filter((finding) => finding.status === "not-checked" && isOpen(finding));
+  const isBreaking = ({ rule }: Finding): boolean => rule.severity === "breaking";
+  const changedFiles = unique(search.flatMap((finding) => answerFor(state, finding)?.changedFiles ?? []));
+  const again = changedFiles.length > MAX_CHANGED_FILES ? [] : search.filter((finding) => answerFor(state, finding));
+  const unanswered = search.filter((item) => !again.includes(item));
+  return [
+    { title: "Known places", tasks: open.filter((item) => !isOutside(item)).map((item) => findingTask(item, false)) },
+    {
+      title: "Configuration",
+      tasks: stage.configurationChanges
+        .filter(({ change }) => change === undefined)
+        .map(({ file, line, current, guidance }) => ({
+          id: "configuration",
+          text: `${place(file, line)} has ${oneLine(current)}. ${oneLine(guidance)}`,
+        })),
+    },
+    {
+      title: "Packages that do not support the target",
+      note: "Find a compatible version in the package's own documentation. Ask before you install anything.",
+      tasks: (stage.dependencies?.excluded ?? [])
+        .filter(({ direct, alreadyExcluded }) => direct && !alreadyExcluded)
+        .map(({ name, version, engines }) => ({
+          id: "dependency",
+          text: `${oneLine(name)} ${oneLine(version)} supports Node.js ${oneLine(engines)}`,
+        })),
+    },
+    {
+      title: "To search for",
+      note: "CIMP has no check for these. Search for all of them together, then tick them in one edit and run the check once. Most do not apply.",
+      tasks: unanswered.filter(isBreaking).map((item) => findingTask(item, false)),
+    },
+    {
+      title: "To search for: warnings and notes",
+      note: "The same, in one more pass. This code still works on the target, so change it only where the replacement is simple and does the same. Otherwise use `[!]`.",
+      tasks: unanswered.filter((item) => !isBreaking(item)).map((item) => findingTask(item, false, MAX_MINOR_TEXT)),
+    },
+    {
+      title: "To search for again",
+      note: `Answered before. Look only at the files that were changed since: ${changedFiles.map((file) => oneLine(file)).join(", ")}`,
+      tasks: again.map((item) => findingTask(item, false, isBreaking(item) ? MAX_TEXT : MAX_MINOR_TEXT)),
+    },
+    {
+      title: "Environment",
+      note: "Look only at Docker, CI and deployment files. If they do not answer it, mark the task for a person.",
+      tasks: open.filter(isOutside).map((item) => findingTask(item, false)),
+    },
+  ];
+}
+
+function instructions({ metadata }: MigrationSessionState, stage: Stage, check: string): string[] {
+  const { analyzedPackages, packageManifest } = metadata;
+  const scripts = ["build", "lint", "test"].filter((name) => packageManifest.scripts.includes(name));
+  const folders = analyzedPackages.map((directory) => directory || "the root");
+  return [
+    `Make this project work on Node.js ${stage.to.text} without changing what it does. This file is your memory: keep progress here, not in the chat.`,
+    "",
+    "## Loop",
+    "",
+    "1. Take the first task with `[ ]`.",
+    "2. Read only about 30 lines around each place. Read more only if a fix needs it.",
+    "3. Make the smallest fix that keeps the behavior, also for callers.",
+    "4. Change the box to `[x]` and add a few words in parentheses right after the id: `(not used)`, or what you changed.",
+    `5. Run \`${check}\`. It is fast, changes nothing, and prints what is left and the next task.`,
+    "6. If it still reports the task, try another way. After 3 attempts use `[!]` and write why.",
+    "7. Repeat until it prints DONE. Do not stop between tasks to report.",
+    "",
+    scripts.length > 0
+      ? `Then run the scripts ${scripts.join(", ")} where they exist (packages: ${folders.join(", ")}). Fix what your changes broke. At most 3 rounds.`
+      : "Then say that the project has no tests, and name what to try by hand.",
+    `Before DONE, write down every fix of a known place in ${TASK_FOLDER}/${LEARNED_FILE}, so that CIMP makes it without you next time. Read ${TASK_FOLDER}/${GUIDE_FILE} once for this. It is easiest if you plan the fix as one function with the arguments of the old API. The check tests the file.`,
+    "End with at most 8 lines: what changed, what needs a person, and test results.",
+    "",
+    "## Rules",
+    "",
+    "- `[!]` means that a person decides. Use it if a fix would make stored data, hashes or tokens unreadable, weaken security, or change a public API.",
+    "- Never open `.env` files, keys or other secrets. Do not edit `node_modules`, lockfiles or build output.",
+    "- Leave version declarations such as `.nvmrc` and `engines` alone, unless a task names them. CIMP changes them.",
+    "- Ask before you install packages. Do not commit. Do not turn off tests or checks.",
+    "- A place can be a false alarm, because some are matched by name only. Then tick it and say so. If the check still reports it, use `[!]`.",
+    "- Save tokens: no subagents, no web search unless you are stuck, no repeated reading, no quoted code in the chat.",
+  ];
+}
+
+function findingTask({ rule, evidence, usages, solutions = [] }: Finding, withAutomatic: boolean, maximum = MAX_TEXT): Task {
+  const places = unique(
+    usages && usages.length > 0
+      ? usages.filter(({ changeId }) => withAutomatic || changeId === undefined).map(({ file, line }) => place(file, line))
+      : evidence.flatMap(({ file, line }) => (file === undefined ? [] : [place(file, line)])),
+  );
+  const listed = groupByFile(places.slice(0, MAX_PLACES));
+  const more = places.length > MAX_PLACES ? ` and ${places.length - MAX_PLACES} more` : "";
+  // Generated rules have the details in the description only.
+  const { guidance } = rule.transformation;
+  const advice = /as described\.$/.test(guidance) ? rule.description : guidance;
+  const target = "target" in rule.detection && places.length === 0 ? ` About: ${oneLine(rule.detection.target)}.` : "";
+  return {
+    id: rule.id,
+    text: `${rule.severity}: ${oneLine(rule.title)}. ${oneLine(advice, maximum)}.${target}${listed === "" ? "" : ` At: ${listed}${more}`}${solutions.map((item) => ` Solved before: ${oneLine(item, MAX_SOLUTION)}.`).join("")}`,
+  };
+}
+
+/** `a.js:3` and `a.js:9` become `a.js:3,9`. */
+function groupByFile(places: readonly string[]): string {
+  const files = new Map<string, string[]>();
+  for (const item of places) {
+    const [, file = item, line] = /^(.*):(\d+)$/.exec(item) ?? [];
+    files.set(file, [...(files.get(file) ?? []), ...(line === undefined ? [] : [line])]);
+  }
+  return [...files].map(([file, lines]) => (lines.length > 0 ? `${file}:${lines.join(",")}` : file)).join("; ");
+}
+
+function place(file: string, line: number | undefined): string {
+  return line === undefined ? oneLine(file) : `${oneLine(file)}:${line}`;
+}
+
+/** Text from a project or a rule pack must not be able to add lines, and so instructions or tasks. */
+function oneLine(text: string, maximum = MAX_TEXT): string {
+  const flat = text.replace(/[\s\p{Cc}]+/gu, " ").replace(/<!--|-->/g, "").trim().replace(/\.$/, "");
+  return flat.length > maximum ? `${flat.slice(0, maximum)}...` : flat;
+}

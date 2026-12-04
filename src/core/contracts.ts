@@ -100,12 +100,20 @@ export interface ProjectValidation {
   validate(request: ValidationRequest, selected: readonly string[], hooks?: ValidationHooks): Promise<ValidationReport>;
 }
 
+/** Code in which a rule must find something, and the code that its fix must give. */
+export interface RuleExample {
+  readonly before: string;
+  readonly after: string;
+}
+
 /** Prepares rule packs that a developer wrote. Never runs them. */
 export interface RuleCompiler {
   /** The value that a JavaScript or TypeScript file exports. */
   readModule(fileName: string, text: string): Promise<unknown>;
   /** Throws if a source rule cannot be used. */
   verify(rules: readonly SourceRule[]): Promise<void>;
+  /** What is wrong with the result for the example, if anything. */
+  testExample(rule: SourceRule, example: RuleExample): Promise<string | undefined>;
 }
 
 export interface LocalRuntimeProbe {

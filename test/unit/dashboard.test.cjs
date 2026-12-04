@@ -156,6 +156,16 @@ test("changes are fixed where they are described, and the rest is marked as work
   assert.match(render(session).findings, /By hand/);
 });
 
+test("fixes from Claude that are not saved have a button", async (context) => {
+  const { session } = await createSession();
+  await session.analyze(await temporaryWorkspace(context, { "package.json": "{}", ".nvmrc": "14.21.3" }));
+  session.setTarget("24");
+  const page = (waitingFixes) => renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: ALL, waitingFixes });
+  assert.ok(buttons(page(10)).some(({ action }) => action === "saveFixes"));
+  assert.match(page(10).findings, /Save 10 fixes from Claude/);
+  assert.ok(!buttons(page(0)).some(({ action }) => action === "saveFixes"));
+});
+
 test("npm work has a button, and entries without a check are kept apart", async (context) => {
   const root = await temporaryWorkspace(context, {
     ".nvmrc": "14.21.3",

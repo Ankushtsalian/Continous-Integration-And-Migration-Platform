@@ -22,6 +22,7 @@ import type {
 import type { MigrationExecutor } from "../migration-executor/MigrationExecutor";
 import type { TargetAssessor, VersionInputResult } from "../version-management/TargetAssessor";
 import { decodeText } from "../workspace/textEncoding";
+import { readAnswers } from "../handoff/answers";
 import { WorkspaceReader } from "../workspace/WorkspaceReader";
 
 export interface MigrationSessionDependencies {
@@ -39,7 +40,7 @@ export interface MigrationSessionDependencies {
 
 type Analysis = Pick<
   MigrationSessionState,
-  "workspaceRoot" | "metadata" | "detection" | "localRuntimes" | "sourceCode" | "runs"
+  "workspaceRoot" | "metadata" | "detection" | "localRuntimes" | "sourceCode" | "runs" | "answers"
 >;
 const BUSY = {
   writing: "CIMP is changing files. Wait until it has finished.",
@@ -115,6 +116,7 @@ export class MigrationSession {
         logger.log("warn", "Source file not analyzed", { file, reason });
       }
       const runs = await this.dependencies.runStore.list(files.root);
+      const answers = await readAnswers(files, metadata.files.sourceFiles);
       combined.throwIfAborted();
 
       if (this.selectionRoot !== files.root) {
@@ -126,7 +128,7 @@ export class MigrationSession {
         this.scope = PLAN_AREAS;
         this.decisions.clear();
       }
-      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs };
+      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs, answers };
       this.validation = undefined;
       for (const warning of [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings]) {
         logger.log("warn", warning);
@@ -488,11 +490,11 @@ export class MigrationSession {
     }
     const { stages } = planning.plans[planning.selected];
     const changes = new Map(sourceCode.changes.map((change) => [change.id, change]));
-    const review = (change: CodeChange, stage: number, worksOnSource: boolean): ReviewedChange => ({
+    const review = (change: CodeChange, worksOnSource: boolean, waitsForStage?: number): ReviewedChange => ({
       change,
       decision: this.decisions.get(change.id) ?? "pending",
       worksOnSource,
-      ...(stage === 1 || worksOnSource ? {} : { waitsForStage: stage }),
+      ...(waitsForStage === undefined ? {} : { waitsForStage }),
     });
     const inOrder = (items: ReviewedChange[]): ReviewedChange[] =>
       items.sort((left, right) => byText(left.change.file, right.change.file) || left.change.line - right.change.line);
@@ -503,13 +505,15 @@ export class MigrationSession {
     return {
       codeChanges: inOrder(
         stages.flatMap((stage, index) =>
-          stage.codeChanges.flatMap(({ changeId, worksOnSource }) => {
+          stage.codeChanges.flatMap(({ changeId, worksOnSource, worksAtFirstStop }) => {
             const change = changes.get(changeId);
-            return change ? [review(change, index + 1, worksOnSource)] : [];
+            return change
+              ? [review(change, worksOnSource, worksOnSource || worksAtFirstStop ? undefined : index + 1)]
+              : [];
           }),
         ),
       ),
-      configurationChanges: inOrder([...configuration.values()].map((change) => review(change, 1, false))),
+      configurationChanges: inOrder([...configuration.values()].map((change) => review(change, false))),
     };
   }
 

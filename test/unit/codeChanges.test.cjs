@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
+const { renderDashboard } = require("../../out/providers/dashboard/dashboardView.js");
 const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
 const { RuleIndex } = require("../../out/codemod/transformer/ruleIndex.js");
 const { ProjectDiscovery } = require("../../out/core/project-discovery/ProjectDiscovery.js");
@@ -242,6 +243,38 @@ test("a replacement is offered only from the stage that has it, and says when it
   const { stages } = session.state.planning.plans.sequential;
   assert.deepEqual(stages.map((stage) => [stage.to.text, stage.codeChanges.length]), [["16", 0], ["18", 0], ["20", 1], ["22", 0]]);
   assert.equal(session.state.codeChanges[0].worksOnSource, false);
+  assert.equal(session.state.codeChanges[0].waitsForStage, 3);
+});
+
+test("a change for a later stage can be applied now if the next stop has the replacement", async (context) => {
+  const packs = [parseRulePack(createPack("a", [{ id: "x", effectiveIn: ["22.0.0"], detection: { kind: "source-code", target: "old" } }]))];
+  const open16 = async (availableSince) => {
+    const fix = { ...fixOf({ kind: "rename", to: "newer" }, "high"), availableSince };
+    const sources = [parseSourceRulePack(sourcePack([{ appliesTo: ["x"], patterns: [{ match: member, fix }] }]))];
+    const { planner } = await createPlanner(packs, sources);
+    const { session } = await open(context, { "a.js": "require('util').old();\n" }, { planner, sourceAnalyzer: new SourceCodeAnalyzer(sources[0].rules) });
+    session.setTarget("24");
+    session.setStrategy("sequential");
+    return session;
+  };
+  const apply = async (session) => {
+    const [{ change }] = session.state.codeChanges;
+    session.decide([change.id], "approved", [change.id]);
+    return session.applyApproved([change.id]);
+  };
+  const now = await open16(["15.0.0"]);
+  const [item] = now.state.codeChanges;
+  assert.deepEqual([item.worksOnSource, item.waitsForStage], [false, undefined]);
+  assert.equal((await apply(now)).status, "applied");
+
+  const later = await open16(["17.0.0"]);
+  assert.equal(later.state.codeChanges[0].waitsForStage, 4);
+  await assert.rejects(apply(later), /not part of the current stage/);
+  const page = renderDashboard({ state: later.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } });
+  assert.match(page.findings, /1 change cannot be applied yet[\s\S]*Node\.js 16[\s\S]*Switch to the direct plan/);
+  later.setStrategy("direct");
+  assert.equal(later.state.codeChanges[0].waitsForStage, undefined);
+  assert.equal((await apply(later)).status, "applied");
 });
 
 test("invalid source rules are rejected with the rule that is wrong", () => {

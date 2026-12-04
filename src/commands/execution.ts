@@ -3,6 +3,7 @@ import type { MigrationSession } from "../core/migration-orchestrator/MigrationS
 import type { MigrationRun } from "../models/execution";
 import { applicableChanges, fixableChanges, reviewedChanges } from "../models/migration";
 import { snapshotUri } from "../providers/preview/SnapshotProvider";
+import type { ReviewedChange } from "../models/sourceAnalysis";
 import { isRecord } from "../utils/guards";
 
 const VIEW = { viewId: "cimp.projectAnalysis" };
@@ -13,9 +14,13 @@ export async function applyApprovedChanges(session: MigrationSession): Promise<v
   if (!state) {
     return;
   }
-  const changes = applicableChanges(state).map(({ change }) => change);
+  const applicable = applicableChanges(state);
+  const changes = applicable.map(({ change }) => change);
   const waiting = reviewedChanges(state).filter((item) => item.decision === "approved").length - changes.length;
-  const waitingNote = waiting > 0 ? `${waiting} approved changes belong to a later stage and stay as they are.` : "";
+  const waitingNote =
+    waiting > 0
+      ? `${waiting} approved ${waiting === 1 ? "change waits" : "changes wait"} for a later stage of the sequential plan. To apply everything at once, select the direct strategy.`
+      : "";
   if (changes.length === 0) {
     void vscode.window.showInformationMessage(`There is no approved change to apply. ${waitingNote}`.trim());
     return;
@@ -31,6 +36,7 @@ export async function applyApprovedChanges(session: MigrationSession): Promise<v
       detail: [
         files.slice(0, 15).join("\n") + (files.length > 15 ? `\nand ${files.length - 15} more` : ""),
         waitingNote,
+        newVersionNote(session, applicable),
         "CIMP saves the original files outside the project first, so you can roll back.",
       ]
         .filter(Boolean)
@@ -88,10 +94,11 @@ export async function autoFix(session: MigrationSession, input: unknown): Promis
   }
   const ids = isRecord(input) && Array.isArray(input.changeIds) ? (input.changeIds as readonly unknown[]) : undefined;
   const wanted = reviewedChanges(state).filter(({ change }) => ids?.includes(change.id) ?? true);
-  const changes = fixableChanges(wanted).map(({ change }) => change);
+  const fixable = fixableChanges(wanted);
+  const changes = fixable.map(({ change }) => change);
   if (changes.length === 0) {
     void vscode.window.showInformationMessage(
-      "There is nothing to fix automatically now. The change is gone, was rejected, or belongs to a later stage.",
+      "There is nothing to fix automatically now. The change is gone, was rejected, or waits for a later stage of the sequential plan. The direct strategy has no later stages.",
     );
     return;
   }
@@ -110,7 +117,8 @@ export async function autoFix(session: MigrationSession, input: unknown): Promis
         highRisk.length > 0
           ? `High risk, check these afterwards:\n${highRisk.slice(0, 15).map((change) => `${change.title}, ${change.file}:${change.line}`).join("\n")}${highRisk.length > 15 ? `\nand ${highRisk.length - 15} more` : ""}`
           : "",
-        waiting > 0 ? `${waiting} changes belong to a later stage and stay as they are.` : "",
+        waiting > 0 ? `${waiting} changes wait for a later stage of the sequential plan and stay as they are.` : "",
+        newVersionNote(session, fixable),
         "CIMP saves the original files outside the project first, so you can roll back.",
       ]
         .filter(Boolean)
@@ -125,6 +133,18 @@ export async function autoFix(session: MigrationSession, input: unknown): Promis
       highRisk.map((change) => change.id),
     );
   }
+}
+
+/** Code that runs only after the upgrade is expected, but nobody should find out from a crash. */
+function newVersionNote({ state }: MigrationSession, changes: readonly ReviewedChange[]): string {
+  const planning = state?.planning;
+  // Version declarations and flags always belong to the new version.
+  const needing = changes.filter((item) => !item.worksOnSource && state?.codeChanges.includes(item)).length;
+  if (needing === 0 || planning?.status !== "ready") {
+    return "";
+  }
+  const { source, stages } = planning.plans[planning.selected];
+  return `${needing} code ${needing === 1 ? "change needs" : "changes need"} the new version. Run the project with Node.js ${stages[0]?.to.text ?? ""} afterwards, and not with ${source.text}.`;
 }
 
 /** Rolls back a whole migration, or one file of it. */

@@ -87,6 +87,8 @@ export type SourceFixAction =
   | { readonly kind: "url-parse" }
   /** Load another module, or a property of it. */
   | { readonly kind: "module"; readonly to: string; readonly property?: string }
+  /** Use a function that is added to the file. It takes the same arguments as the API. */
+  | { readonly kind: "helper"; readonly code: string }
   | { readonly kind: "add-new" }
   | { readonly kind: "import-attribute" };
 
@@ -120,8 +122,16 @@ export interface SourceRule {
   readonly patterns: readonly SourcePattern[];
 }
 
+/** How someone solved it before, for a change that no rule can make. */
+export interface KnownSolution {
+  /** Like `SourceRule.appliesTo`. */
+  readonly appliesTo: string;
+  readonly text: string;
+}
+
 export interface SourceRulePack {
   readonly id: string;
   readonly title: string;
   readonly rules: readonly SourceRule[];
+  readonly solutions: readonly KnownSolution[];
 }

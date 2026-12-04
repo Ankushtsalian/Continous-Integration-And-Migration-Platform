@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, open, readdir, rename, rm, rmdir } from "node:fs/promises";
+import { chmod, mkdir, open, readdir, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { errorCode } from "./guards";
 
@@ -33,6 +33,10 @@ export async function replaceFile(
     await rm(temporary, { force: true });
     throw error;
   }
+}
+
+export async function createFolder(directory: string): Promise<void> {
+  await mkdir(directory, { recursive: true });
 }
 
 export async function removeFile(file: string): Promise<void> {

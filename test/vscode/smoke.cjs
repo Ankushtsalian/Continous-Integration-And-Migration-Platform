@@ -103,6 +103,57 @@ exports.run = async () => {
   vscode.window.showWarningMessage = async (message) => (questions.push(message), answer);
   vscode.window.showInformationMessage = async (message) => void questions.push(message);
   try {
+    // Claude Code is not installed in this profile, so the command waits in a terminal.
+    const taskFile = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, ".cimp", "tasks.md");
+    const readTasks = () => vscode.workspace.fs.readFile(taskFile).then((bytes) => Buffer.from(bytes).toString("utf8"));
+
+    // A file that nobody handed over waits for a review, also when the message is never answered.
+    const { findings } = api.getState().planning.plans.direct.stages[0];
+    const rules = findings.filter((item) => item.rule.detection.kind === "source-code" && item.status === "not-checked").map((item) => item.rule.id);
+    const learned = vscode.Uri.joinPath(taskFile, "..", "learned.json");
+    const writeDown = (count) =>
+      vscode.workspace.fs.writeFile(learned, Buffer.from(JSON.stringify(rules.slice(0, count).map((rule, index) => ({ rule, solution: `Smoke solution ${index + 1}.` })))));
+    const knows = (index) => JSON.stringify(api.getState()?.planning ?? "").includes(`Smoke solution ${index}.`);
+    const until = async (condition) => {
+      for (let attempt = 0; attempt < 100 && !condition(); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(condition(), questions.join(" | "));
+    };
+    vscode.window.showInformationMessage = (message, options) => {
+      questions.push(message);
+      return options?.modal ? Promise.resolve("Save") : new Promise(() => undefined);
+    };
+    await writeDown(1);
+    await until(() => questions.some((text) => /Claude wrote down 1 fix /.test(text)));
+    assert.ok(!knows(1));
+    await vscode.commands.executeCommand("cimp.saveLearnedFixes");
+    await until(() => knows(1));
+    vscode.window.showInformationMessage = async (message) => void questions.push(message);
+    await vscode.commands.executeCommand("cimp.saveLearnedFixes");
+    assert.match(questions.at(-1), /already knows/);
+    questions.length = 0;
+
+    await vscode.commands.executeCommand("cimp.fixWithClaude");
+    assert.match(questions[0], /CIMP can fix 4 places itself first/);
+    await assert.rejects(readTasks(), "a dismissed dialog writes nothing");
+    vscode.window.showInformationMessage = async (message, options, ...items) => {
+      questions.push(message);
+      return items.find((item) => ["Continue", "Continue with Claude"].includes(item));
+    };
+    await vscode.commands.executeCommand("cimp.fixWithClaude");
+    assert.match(questions.at(-1), /Press Enter in the terminal/);
+    assert.match(await readTasks(), /^- \[ \] T1 /m);
+    assert.ok(vscode.window.terminals.some(({ name }) => name === "CIMP: Claude"));
+    // After a handover, fixes are saved without a question.
+    questions.length = 0;
+    await writeDown(2);
+    await until(() => knows(2));
+    await until(() => questions.length > 0);
+    assert.deepEqual(questions.filter((text) => !/^CIMP saved 1 fix from Claude/.test(text)), []);
+    vscode.window.showInformationMessage = async (message) => void questions.push(message);
+    questions.length = 0;
+
     await vscode.commands.executeCommand("cimp.approveChange", first);
     await vscode.commands.executeCommand("cimp.applyApprovedChanges");
     assert.match(questions[0], /Apply 1 approved changes to 1 files\?/);

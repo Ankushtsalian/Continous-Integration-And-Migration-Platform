@@ -2,7 +2,7 @@
   "name": "cimp",
   "displayName": "CIMP - Node.js Runtime Modernization",
   "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, migration planning, reviewed changes, validation, rollback and dashboard.",
-  "version": "0.8.0",
+  "version": "0.15.1",
   "private": true,
   "publisher": "cimp",
   "engines": {
@@ -214,6 +214,17 @@
         "title": "Prepare npm Install in a Terminal",
         "category": "CIMP",
         "icon": "$(terminal)"
+      },
+      {
+        "command": "cimp.fixWithClaude",
+        "title": "Fix Open Issues with Claude",
+        "category": "CIMP",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "cimp.saveLearnedFixes",
+        "title": "Save Fixes That Claude Found",
+        "category": "CIMP"
       }
     ],
     "viewsContainers": {
@@ -350,6 +361,14 @@
         },
         {
           "command": "cimp.preparePackageTask",
+          "when": "cimp.hasAnalysis"
+        },
+        {
+          "command": "cimp.fixWithClaude",
+          "when": "cimp.hasPlan"
+        },
+        {
+          "command": "cimp.saveLearnedFixes",
           "when": "cimp.hasAnalysis"
         }
       ],

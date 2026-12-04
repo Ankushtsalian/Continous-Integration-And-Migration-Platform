@@ -14,7 +14,7 @@ export interface FixContext {
 }
 
 export type FixResult =
-  | { readonly edits: readonly TextEdit[]; readonly removals?: readonly BindingRemoval[] }
+  | { readonly edits: readonly TextEdit[]; readonly removals?: readonly BindingRemoval[]; readonly additions?: readonly TextEdit[] }
   | { readonly reason: string };
 
 export type Action<K extends SourceFixAction["kind"]> = Extract<SourceFixAction, { kind: K }>;

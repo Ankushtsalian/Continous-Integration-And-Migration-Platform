@@ -110,7 +110,7 @@ function createVscodeStub(workspace) {
       onDidChangeTextDocument: () => disposable,
       onDidCloseTextDocument: () => disposable,
       workspaceFolders: [{ name: "fixture", uri: { scheme: "file", fsPath: workspace } }],
-      registerTextDocumentContentProvider: () => disposable,
+      createFileSystemWatcher: () => ({ onDidCreate: () => disposable, onDidChange: () => disposable, dispose() {} }), registerTextDocumentContentProvider: () => disposable,
     },
   };
   return { stub, commands, errors, answers, webview };

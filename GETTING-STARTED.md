@@ -13,11 +13,11 @@ CIMP moves a Node.js project from its current Node.js version to the version you
 
 ## Part 1: Install
 
-You need VS Code 1.90 or later and the file `cimp-0.8.0.vsix`.
+You need VS Code 1.90 or later and the file `cimp-0.15.1.vsix`.
 
 1. In VS Code, open the **Extensions** view (`Ctrl+Shift+X`).
 2. Select the **...** menu at the top of that view, then **Install from VSIX...**.
-3. Choose `cimp-0.8.0.vsix`.
+3. Choose `cimp-0.15.1.vsix`.
 4. If VS Code asks you to reload, do it.
 
 You now see a **CIMP** icon in the bar on the far left.
@@ -112,7 +112,7 @@ Run **CIMP: Open Dashboard**, select **Analyze workspace**, and look at **Source
 1. Enter any version as the target, such as `24` or `22.15.0`. You can change it at any time.
 2. Choose a strategy:
    - **Direct** goes there in one step. Use it for small projects or short distances.
-   - **Sequential** stops at each long-term support release. It takes more testing, but shows which release causes a problem.
+   - **Sequential** stops at each long-term support release. It takes more testing, but shows which release causes a problem. A change whose new code does not work at the next stop yet has no **Auto-fix** button. Finish the stage first, or select **Direct**.
 3. Leave all three **Scope** buttons on, unless you want to look at only one area.
 
 ### Step 4: Read what breaks
@@ -143,6 +143,29 @@ To update code on every save, add this to your VS Code settings. It leaves out h
 ```
 
 Then select **Open the full plan**. Two lists there are work for you: **Code to change by hand**, and the **Configuration changes** that CIMP does not propose itself.
+
+#### Let Claude Code fix the rest
+
+You need Claude Code, as a VS Code extension or in the terminal.
+
+1. Use **Auto-fix all** first. It is free and needs no Claude. If you forget it, CIMP offers it before it hands over the rest.
+2. Select **Fix ... open issues with Claude** above the list. It covers every entry marked **By hand**, also under **Not checked by CIMP**, and what needs your review. With the strategy **Sequential**, it covers the current stage. Or select **Claude** next to one finding. In the editor, the light bulb has it too.
+3. The first time, CIMP explains what happens. Select **Continue**.
+4. Claude Code opens with a short prompt. If VS Code asks whether to open the link, allow it. Press **Enter** to start.
+5. Claude works through the list, and checks itself with `node .cimp/check.cjs` until it prints `DONE`. Allow that command when Claude asks.
+6. Read the changes, for example in the Source Control view. Commit your work before you start, because CIMP's rollback does not cover Claude's changes.
+7. CIMP saves the fixes that Claude wrote down, and says so. If the dashboard has the button **Save ... fixes from Claude**, select it: those fixes came from somewhere else, so CIMP asks first.
+8. Select **Refresh analysis**, then validate.
+
+Claude sends the code it reads to Anthropic and uses your Claude plan. CIMP itself stays offline. The folder `.cimp` has the list and Claude's answers. Git ignores it. If you delete it, Claude starts from the beginning.
+
+CIMP remembers the work, so that you do not pay for it twice:
+
+- **Fixes** become rules. **Auto-fix** then does them in every project, without Claude. If a fix needs several lines, CIMP adds a small function to the file. Learned fixes count as high risk, so the question before Auto-fix names them.
+- **Fixes that differ in each place** become a short description, which the next task list contains as "Solved before". CIMP cannot test these.
+- **Answers** such as "not used" are kept for this project. If files change, Claude looks only at those files. The dashboard shows **Answered by Claude** or **For you to decide**.
+
+**Learned from Claude** under **Rule packs** lists everything that is saved. To forget one, run **CIMP: Remove Rule Pack**.
 
 ### Step 5: Review and approve
 

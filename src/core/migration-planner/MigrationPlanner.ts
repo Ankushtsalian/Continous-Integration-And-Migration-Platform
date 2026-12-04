@@ -168,6 +168,7 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
             rules: this.registry.sourceRulesFor(rule.id),
             analysis: sourceCode,
           }),
+          solutions: this.registry.solutionsFor(rule.id),
         }),
       )
       .filter((finding) => scope.includes(finding.area))
@@ -286,7 +287,9 @@ function createCodePlanner(
 ): (findings: readonly Finding[], stageRelease: string) => Pick<MigrationStage, "codeChanges" | "manualCodeTasks"> {
   const changes = new Map(sourceCode.changes.map((change) => [change.id, change]));
   const planned = new Set<string>();
+  let firstStop: string | undefined;
   return (findings, stageRelease) => {
+    firstStop ??= stageRelease;
     const codeChanges: PlannedCodeChange[] = [];
     const manualCodeTasks: ManualCodeTask[] = [];
     for (const usage of findings.flatMap((finding) => finding.usages ?? [])) {
@@ -298,7 +301,11 @@ function createCodePlanner(
       }
       if (change && hasReached(stageRelease, change.availableSince)) {
         planned.add(key);
-        codeChanges.push({ changeId: change.id, worksOnSource: hasReached(sourceRelease, change.availableSince) });
+        codeChanges.push({
+          changeId: change.id,
+          worksOnSource: hasReached(sourceRelease, change.availableSince),
+          worksAtFirstStop: hasReached(firstStop, change.availableSince),
+        });
       } else if (!change) {
         planned.add(key);
         manualCodeTasks.push({ file, line, api, reason: manualReason });

@@ -1,3 +1,4 @@
+import { answerFor, createTaskList, isOutdated } from "../../core/handoff/claudeTasks";
 import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
 import { isWebLink } from "../../core/reporting/markdown";
 import { PACKAGE_TASK_COMMANDS, taskFor, type PackageTask } from "../../core/reporting/packageTasks";
@@ -9,6 +10,7 @@ import { applicableChanges, fixableChanges, reviewedChanges, type MigrationSessi
 import { PLAN_AREAS, type Finding, type FindingStatus, type MigrationPlan } from "../../models/migrationPlan";
 import type { RuleSeverity } from "../../models/migrationRule";
 import type { ReviewedChange } from "../../models/sourceAnalysis";
+import type { TaskAnswer } from "../../models/taskAnswer";
 import { unique } from "../../utils/guards";
 import type { VersionChoice } from "../versionChoices";
 import { html, type Markup } from "./html";
@@ -33,8 +35,10 @@ export interface DashboardFilter {
 export interface DashboardInput {
   readonly state: MigrationSessionState | undefined;
   readonly targets: readonly VersionChoice[];
-  readonly importedPacks: readonly { readonly id: string; readonly title: string; readonly rules: number }[];
+  readonly importedPacks: readonly { readonly id: string; readonly title: string; readonly rules: number; readonly learned?: boolean }[];
   readonly filter: DashboardFilter;
+  /** Fixes from Claude that were not saved yet. */
+  readonly waitingFixes?: number;
 }
 
 const STATUSES: readonly { status: FindingStatus; label: string; icon: string }[] = [
@@ -63,7 +67,7 @@ export function renderDashboard(input: DashboardInput): DashboardSections {
     progress: state ? renderProgress(state) : empty,
     overview: state ? renderOverview(state, plan) : empty,
     impact: plan ? renderImpact(plan, filter) : empty,
-    findings: state && plan ? renderFindings(state, plan, filter) : empty,
+    findings: state && plan ? renderFindings(state, plan, filter, input.waitingFixes ?? 0) : empty,
     changes: state ? renderChanges(state) : empty,
     plan: state ? renderPlan(state, plan) : empty,
     evidence: state ? renderEvidence(state) : empty,
@@ -266,7 +270,7 @@ function renderImpact(plan: MigrationPlan, filter: DashboardFilter): Markup {
     </figure>`;
 }
 
-function renderFindings(state: MigrationSessionState, plan: MigrationPlan, filter: DashboardFilter): Markup {
+function renderFindings(state: MigrationSessionState, plan: MigrationPlan, filter: DashboardFilter, waiting: number): Markup {
   const changes = reviewedChanges(state);
   const changesOf = ({ usages = [] }: Finding): readonly ReviewedChange[] => {
     const ids = new Set(usages.map((usage) => usage.changeId));
@@ -284,10 +288,16 @@ function renderFindings(state: MigrationSessionState, plan: MigrationPlan, filte
     );
   const checked = findings.filter(({ finding }) => finding.status !== "not-checked");
   const unchecked = findings.filter(({ finding }) => finding.status === "not-checked");
+  const stageOf = ({ rule }: Finding): number =>
+    plan.stages.findIndex((stage) => stage.findings.some((item) => item.rule.id === rule.id)) + 1;
+  const answered = unchecked.filter(({ finding }) => {
+    const answer = answerFor(state, finding);
+    return answer && !isOutdated(finding, answer);
+  }).length;
   const list = (items: typeof findings): Markup =>
     html`<ul class="findings">${items
       .slice(0, MAX_FINDINGS)
-      .map(({ finding, proposed }) => renderFinding(finding, proposed, taskFor(finding, state.metadata)))}</ul>
+      .map(({ finding, proposed }) => renderFinding(finding, proposed, taskFor(finding, state.metadata), answerFor(state, finding), stageOf(finding)))}</ul>
       ${items.length > MAX_FINDINGS && html`<p>${items.length - MAX_FINDINGS} more are in the migration plan.</p>`}`;
   return html`<h2>${filter.severity === "breaking" ? "Breaking changes" : "Changes"} (${findings.length})</h2>
     ${findings.length === 0 && html`<p>No change matches the filter.</p>`}
@@ -300,13 +310,24 @@ function renderFindings(state: MigrationSessionState, plan: MigrationPlan, filte
               : "CIMP found no code or version file that it can change automatically."
           }</p>`
     }
+    ${waiting > 0 && html`<p class="buttons">${button(`Save ${waiting === 1 ? "1 fix" : `${waiting} fixes`} from Claude`, "saveFixes", undefined, { primary: true })}<span class="muted">Not saved yet. Auto-fix can use them only after this</span></p>`}
     ${changes.length > 0 && renderReviewButtons(state)}
+    ${renderClaudeButton(state)}
     ${list(checked)}
     ${
       unchecked.length > 0 &&
       html`<details class="unchecked" data-key="not-checked"><summary><span class="title">Not checked by CIMP (${unchecked.length})</span>
-        <span class="muted">CIMP has no check for these, so it cannot say whether they affect you</span></summary>${list(unchecked)}</details>`
+        <span class="muted">CIMP has no check for these, so it cannot say whether they affect you${answered > 0 && `. Claude answered ${answered}`}</span></summary>${list(unchecked)}</details>`
     }`;
+}
+
+/** Claude Code gets only what CIMP cannot change itself. */
+function renderClaudeButton(state: MigrationSessionState): Markup | false {
+  const tasks = createTaskList(state);
+  if (!tasks) {
+    return state.answers.size > 0 && html`<p>Nothing is left for Claude. Its answers are kept until the code changes.</p>`;
+  }
+  return html`<p class="buttons">${button(`Fix ${plural(tasks.count, "open issue")} with Claude`, "claude", undefined, { primary: true, title: "Prepare everything that needs attention for Claude Code" })}<span class="muted">Everything marked By hand, and what needs your review. You start it in Claude Code</span></p>`;
 }
 
 /** For all changes, including those of version files, which belong to no entry of the list. */
@@ -319,7 +340,21 @@ function renderReviewButtons(state: MigrationSessionState): Markup {
     fixable > 0 && button(`Auto-fix all (${fixable})`, "autoFix", undefined, { primary: true, title: "Auto-fix all changes of every risk" })
   }${open > 0 && button(`Only approve low and medium risk (${open})`, "approveAll")}${
     changes.some((item) => item.decision === "approved") && button("Preview approved changes", "previewApproved")
-  }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}`, "apply")}</p>`;
+  }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}`, "apply")}</p>${renderWaiting(state, changes)}`;
+}
+
+/** Without this, an approved change that has to wait looks as if nothing happened. */
+function renderWaiting({ planning }: MigrationSessionState, changes: readonly ReviewedChange[]): Markup | false {
+  const waiting = changes.filter(({ waitsForStage, decision }) => waitsForStage !== undefined && decision !== "rejected").length;
+  if (waiting === 0 || planning.status !== "ready") {
+    return false;
+  }
+  const stop = planning.plans[planning.selected].stages[0]?.to.text ?? "";
+  return html`<p class="buttons"><span>${plural(waiting, "change")} cannot be applied yet, because the new code does not work on Node.js ${stop}, the next step of this plan. Finish that step first, or upgrade in one step.</span>${button(
+    "Switch to the direct plan",
+    "setStrategy",
+    "direct",
+  )}</p>`;
 }
 
 function renderFixButton(title: string, proposed: readonly ReviewedChange[]): Markup | false {
@@ -340,7 +375,7 @@ function renderDecisionButtons(item: ReviewedChange): Markup {
   const argument = { changeIds: [change.id] };
   const where = `${change.title}, ${change.file} line ${change.line}`;
   return html`${renderFixButton(where, [item])}${button("Preview", "preview", argument, { title: `Preview: ${where}` })}${
-    decision !== "approved" && button("Approve", "approve", argument, { title: `Approve: ${where}` })
+    decision !== "approved" && item.waitsForStage === undefined && button("Approve", "approve", argument, { title: `Approve: ${where}` })
   }${decision !== "rejected" && button("Reject", "reject", argument, { title: `Reject: ${where}` })}${
     decision !== "pending" && button("Reset", "reset", argument, { title: `Reset: ${where}` })
   }`;
@@ -351,6 +386,7 @@ function renderFindingActions(
   { rule, status, evidence }: Finding,
   proposed: readonly ReviewedChange[],
   task: PackageTask | undefined,
+  firstStage: number,
 ): Markup {
   const title = plain(rule.title);
   if (task) {
@@ -359,7 +395,7 @@ function renderFindingActions(
   }
   if (proposed.length === 0) {
     const place = evidence.find((item) => item.file !== undefined);
-    return html`${status !== "not-found" && html`<span class="muted">${rule.detection.kind === "manual" ? "Nothing to update in files" : "By hand"}</span>`}${
+    return html`${status !== "not-found" && html`<span class="muted">${rule.detection.kind === "manual" ? "Nothing to update in files" : "By hand"}${firstStage > 1 && `, at stage ${firstStage}`}</span>`}${
       place && button("Open file", "openFile", { path: place.file, line: place.line }, { title: `Open ${place.file}: ${title}` })
     }`;
   }
@@ -372,8 +408,23 @@ function renderFindingActions(
   return html`<span class="muted">${risk} risk${stage > 1 && `, at stage ${stage}`}</span>${renderFixButton(title, proposed)}`;
 }
 
-function renderFinding(finding: Finding, proposed: readonly ReviewedChange[], task: PackageTask | undefined): Markup {
-  const { rule, status, evidence, explanation } = finding;
+/** Auto-fix changes every place, so there is nothing to hand over. */
+function isAutomatic({ usages = [] }: Finding, proposed: readonly ReviewedChange[]): boolean {
+  return (
+    proposed.length > 0 &&
+    proposed.every(({ decision }) => decision !== "rejected") &&
+    usages.every(({ changeId }) => changeId !== undefined)
+  );
+}
+
+function renderFinding(
+  finding: Finding,
+  proposed: readonly ReviewedChange[],
+  task: PackageTask | undefined,
+  answer: TaskAnswer | undefined,
+  stage: number,
+): Markup {
+  const { rule, status, evidence, explanation, solutions = [] } = finding;
   const look = STATUSES.find((item) => item.status === status);
   const references = rule.references.map((reference) =>
     isWebLink(reference) ? html`<a href="${reference}">${reference}</a>` : html`${reference}`,
@@ -383,6 +434,8 @@ function renderFinding(finding: Finding, proposed: readonly ReviewedChange[], ta
     <div class="body">
       <p>${rule.description}</p>
       <p><strong>What to do:</strong> ${rule.transformation.guidance}</p>
+      ${solutions.map((item) => html`<p><strong>Solved before:</strong> ${item}</p>`)}
+      ${answer && html`<p><strong>Answer from Claude:</strong> ${answer.note ?? (answer.mark === "person" ? "A person has to decide." : "Done.")}${isOutdated(finding, answer) && ` ${plural(answer.changedFiles.length, "file")} changed since, so check again.`}</p>`}
       ${
         evidence.length > 0
           ? html`<p><strong>Evidence:</strong></p><ul>${evidence
@@ -397,7 +450,7 @@ function renderFinding(finding: Finding, proposed: readonly ReviewedChange[], ta
           .slice(0, MAX_EVIDENCE)
           .map(
             (item) =>
-              html`<li>${item.change.title}, ${item.change.file}:${item.change.line}, ${item.change.risk} risk, ${item.decision} <span class="inline">${renderDecisionButtons(item)}</span></li>`,
+              html`<li>${item.change.title}, ${item.change.file}:${item.change.line}, ${item.change.risk} risk, ${item.waitsForStage === undefined || item.decision === "rejected" ? item.decision : `can be applied at stage ${item.waitsForStage}`} <span class="inline">${renderDecisionButtons(item)}</span></li>`,
           )}</ul>
         ${proposed.length > MAX_EVIDENCE && html`<p>${proposed.length - MAX_EVIDENCE} more are under Proposed changes.</p>`}`
       }
@@ -405,7 +458,15 @@ function renderFinding(finding: Finding, proposed: readonly ReviewedChange[], ta
       <p class="muted">Risk ${rule.risk}, confidence ${rule.confidence}, rule ${rule.id} (${rule.packId}). ${references.map(
         (reference, index) => html`${index > 0 && ", "}${reference}`,
       )}</p>
-    </div></details><div class="actions">${renderFindingActions(finding, proposed, task)}</div></li>`;
+    </div></details><div class="actions">${
+    answer && !isOutdated(finding, answer) && proposed.length === 0
+      ? html`<span class="muted">${answer.mark === "person" ? "For you to decide" : "Answered by Claude"}</span>`
+      : renderFindingActions(finding, proposed, task, stage)
+  }${
+    status !== "not-found" &&
+    !isAutomatic(finding, proposed) &&
+    button("Claude", "claude", { ruleId: rule.id }, { title: `Fix with Claude: ${plain(rule.title)}` })
+  }</div></li>`;
 }
 
 function renderFindingEvidence({ detail, file, line }: Finding["evidence"][number]): Markup {
@@ -447,7 +508,7 @@ function renderFile(file: string, changes: readonly ReviewedChange[]): Markup {
               ? "Also works on the source version"
               : "Needs the new version"
             : `Can be applied at stage ${waitsForStage}`
-        }${change.note !== undefined && `. ${plain(change.note)}`}</span></td><td>${change.risk}</td><td>${decision}</td>
+        }${change.note !== undefined && `. ${plain(change.note)}`}</span></td><td>${change.risk}</td><td>${waitsForStage === undefined || decision === "rejected" ? decision : "waits"}</td>
         <td class="buttons">${renderDecisionButtons(item)}</td></tr>`;
       },
     )}</tbody></table></details>`;
@@ -563,9 +624,14 @@ function renderHistory(runs: readonly MigrationRun[]): Markup {
     })}`;
 }
 
-function renderRules(packs: DashboardInput["importedPacks"]): Markup {
+function renderRules(all: DashboardInput["importedPacks"]): Markup {
+  const packs = all.filter((pack) => !pack.learned);
+  const learned = all.filter((pack) => pack.learned);
+  const items = (list: typeof all): Markup =>
+    html`<ul>${list.map((pack) => html`<li><strong>${pack.title}</strong> <span class="muted">${pack.id}, ${pack.rules === 0 ? "known solution" : plural(pack.rules, "rule")}</span></li>`)}</ul>`;
   return html`<h2>Rule packs</h2>
     <p>CIMP contains rules for Node.js. You can add rules of your own from local files.</p>
-    ${packs.length > 0 && html`<ul>${packs.map((pack) => html`<li><strong>${pack.title}</strong> <span class="muted">${pack.id}, ${plural(pack.rules, "rule")}</span></li>`)}</ul>`}
-    <p class="buttons">${button("Import rule packs", "importRules")}${packs.length > 0 && button("Remove a rule pack", "removeRules")}</p>`;
+    ${packs.length > 0 && items(packs)}
+    ${learned.length > 0 && html`<details data-key="learned"><summary><span class="title">Learned from Claude (${learned.length})</span> <span class="muted">Used in every project</span></summary>${items(learned)}</details>`}
+    <p class="buttons">${button("Import rule packs", "importRules")}${all.length > 0 && button("Remove a rule pack", "removeRules")}</p>`;
 }

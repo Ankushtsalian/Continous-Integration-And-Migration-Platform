@@ -6,6 +6,7 @@ import { RulePackError } from "../rules/loader/fields";
 import { hashText } from "../utils/hash";
 import { createSourceFilter } from "./sourceFilter";
 import { parseSource } from "./parser/sourceParser";
+import { parseHelper } from "./transformer/helperFix";
 import { parseTemplate } from "./transformer/expressionTemplate";
 import { RuleIndex } from "./transformer/ruleIndex";
 import { transformSource, type SourceResult } from "./transformer/transformSource";
@@ -36,6 +37,10 @@ export class SourceCodeAnalyzer implements SourceAnalyzer {
       for (const { fix } of rule.patterns) {
         if (fix?.action.kind === "expression" && !parseTemplate(fix.action.template)) {
           throw new RulePackError(`Source rule ${rule.id} has an unsupported template.`);
+        }
+        const helper = fix?.action.kind === "helper" ? parseHelper(fix.action.code) : undefined;
+        if (typeof helper === "string") {
+          throw new RulePackError(`Source rule ${rule.id}: ${helper}`);
         }
       }
     }

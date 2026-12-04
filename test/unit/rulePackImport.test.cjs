@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { readRuleModule } = require("../../out/codemod/readRuleModule.js");
+const { testExample } = require("../../out/codemod/testExample.js");
 const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
 const { RuleBasedMigrationPlanner } = require("../../out/core/migration-planner/MigrationPlanner.js");
 const { renderMigrationPlan } = require("../../out/core/reporting/planReport.js");
@@ -14,6 +15,7 @@ const { createPack, createPlanner, createSession, repositoryRoot, rulesPath, tem
 const compiler = {
   readModule: async (file, text) => readRuleModule(file, text),
   verify: async (rules) => void new SourceCodeAnalyzer(rules),
+  testExample,
 };
 const sourcePack = (id, appliesTo, pattern = {}) => ({
   schemaVersion: 1, kind: "source-rule-pack", technology: "nodejs", id, title: id,

@@ -6,6 +6,7 @@ import { findProperty, invocationOf } from "./callConditions";
 import { changeArguments, removeCall, replaceAbsence, replaceValue } from "./callFixes";
 import { fitsWithoutParentheses, isSimpleOperand, parseTemplate } from "./expressionTemplate";
 import { hasComment, isOptionalChain, matchQuotes, obstacleIn, type Action, type FixContext, type FixResult } from "./fixSupport";
+import { useHelper } from "./helperFix";
 import { replaceUrlParse } from "./urlFix";
 
 /** Changes one use of an API that is reached through its module, such as `util.isArray`. */
@@ -20,6 +21,8 @@ export function fixReference(node: ts.Expression, action: SourceFixAction, conte
       return replaceCallee(node, action, context);
     case "expression":
       return replaceCall(node, action, context);
+    case "helper":
+      return useHelper(node, action, context);
     case "add-new":
       return addNew(node);
     case "arguments":
@@ -46,6 +49,7 @@ export function fixBinding(binding: NamedBinding, action: SourceFixAction, conte
     return renameBinding(binding, action);
   }
   const edits: TextEdit[] = [];
+  const additions: TextEdit[] = [];
   for (const identifier of context.resolver.references.get(binding) ?? []) {
     if (isInType(identifier) || ts.isShorthandPropertyAssignment(identifier.parent) || ts.isExportSpecifier(identifier.parent)) {
       return { reason: "The imported name is also used as a type, exported or put into an object." };
@@ -55,9 +59,10 @@ export function fixBinding(binding: NamedBinding, action: SourceFixAction, conte
       return fix;
     }
     edits.push(...fix.edits);
+    additions.push(...(fix.additions ?? []));
   }
   const removal = removeBinding(binding);
-  return removal ? { edits, removals: [removal] } : { reason: "The import cannot be removed safely." };
+  return removal ? { edits, removals: [removal], additions } : { reason: "The import cannot be removed safely." };
 }
 
 export function fixModule(

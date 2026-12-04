@@ -16,8 +16,9 @@ const leaveOut = {
 };
 
 await build({
-  entryPoints: ["src/extension.ts"],
-  outfile: "dist/extension.js",
+  // The check runs outside VS Code, so it is a program of its own.
+  entryPoints: ["src/extension.ts", "src/check.ts"],
+  outdir: "dist",
   bundle: true,
   platform: "node",
   format: "cjs",
