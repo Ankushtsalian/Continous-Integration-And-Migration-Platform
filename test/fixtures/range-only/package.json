@@ -1,0 +1,6 @@
+{
+  "name": "library",
+  "engines": {
+    "node": "^18.12 || >=20"
+  }
+}

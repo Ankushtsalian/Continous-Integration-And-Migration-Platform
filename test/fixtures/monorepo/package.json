@@ -1,0 +1,9 @@
+{
+  "name": "workspace-root",
+  "workspaces": [
+    "packages/*"
+  ],
+  "volta": {
+    "node": "20.11.1"
+  }
+}

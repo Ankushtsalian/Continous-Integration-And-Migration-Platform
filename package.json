@@ -1,0 +1,185 @@
+{
+  "name": "cimp",
+  "displayName": "CIMP - Node.js Runtime Modernization",
+  "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection and migration target assessment.",
+  "version": "0.2.0",
+  "private": true,
+  "publisher": "cimp",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "nodejs",
+    "migration",
+    "modernization",
+    "offline"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "CIMP does not scan a workspace until it is trusted."
+    },
+    "virtualWorkspaces": false
+  },
+  "activationEvents": [],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "cimp.analyzeWorkspace",
+        "title": "Analyze Workspace",
+        "category": "CIMP",
+        "icon": "$(search)"
+      },
+      {
+        "command": "cimp.refreshAnalysis",
+        "title": "Refresh Analysis",
+        "category": "CIMP",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "cimp.selectTargetVersion",
+        "title": "Select Target Node.js Version",
+        "category": "CIMP",
+        "icon": "$(target)"
+      },
+      {
+        "command": "cimp.overrideSourceVersion",
+        "title": "Override Source Node.js Version",
+        "category": "CIMP",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "cimp.clearSourceOverride",
+        "title": "Clear Source Version Override",
+        "category": "CIMP",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "cimp.showDiscoveryReport",
+        "title": "Show Discovery Report",
+        "category": "CIMP",
+        "icon": "$(output)"
+      },
+      {
+        "command": "cimp.showOutput",
+        "title": "Show Output",
+        "category": "CIMP"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cimp",
+          "title": "CIMP",
+          "icon": "resources/cimp.svg"
+        }
+      ]
+    },
+    "views": {
+      "cimp": [
+        {
+          "id": "cimp.projectAnalysis",
+          "name": "Node.js Migration"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "cimp.projectAnalysis",
+        "contents": "Analyze this workspace to detect its Node.js version. The scan is local and read-only.\n[Analyze Workspace](command:cimp.analyzeWorkspace)",
+        "when": "isWorkspaceTrusted && workspaceFolderCount != 0"
+      },
+      {
+        "view": "cimp.projectAnalysis",
+        "contents": "Open a project folder to begin.\n[Open Folder](command:vscode.openFolder)",
+        "when": "workspaceFolderCount == 0"
+      },
+      {
+        "view": "cimp.projectAnalysis",
+        "contents": "CIMP needs a trusted workspace before it can read project files.\n[Manage Workspace Trust](command:workbench.trust.manage)",
+        "when": "!isWorkspaceTrusted && workspaceFolderCount != 0"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "cimp.selectTargetVersion",
+          "when": "cimp.hasAnalysis"
+        },
+        {
+          "command": "cimp.overrideSourceVersion",
+          "when": "cimp.hasAnalysis"
+        },
+        {
+          "command": "cimp.clearSourceOverride",
+          "when": "cimp.hasSourceOverride"
+        },
+        {
+          "command": "cimp.showDiscoveryReport",
+          "when": "cimp.hasAnalysis"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "cimp.selectTargetVersion",
+          "when": "view == cimp.projectAnalysis && cimp.hasAnalysis",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cimp.showDiscoveryReport",
+          "when": "view == cimp.projectAnalysis && cimp.hasAnalysis",
+          "group": "navigation@2"
+        },
+        {
+          "command": "cimp.refreshAnalysis",
+          "when": "view == cimp.projectAnalysis",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "cimp.overrideSourceVersion",
+          "when": "view == cimp.projectAnalysis && viewItem =~ /^cimp.source/",
+          "group": "inline@1"
+        },
+        {
+          "command": "cimp.clearSourceOverride",
+          "when": "view == cimp.projectAnalysis && viewItem == cimp.source.overridden",
+          "group": "inline@2"
+        },
+        {
+          "command": "cimp.selectTargetVersion",
+          "when": "view == cimp.projectAnalysis && viewItem == cimp.target",
+          "group": "inline@1"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "clean": "node -e \"for (const d of ['out','dist']) require('node:fs').rmSync(d,{recursive:true,force:true})\"",
+    "check-types": "tsc --noEmit -p .",
+    "compile": "tsc -p . && node scripts/bundle.mjs",
+    "test": "npm run clean && npm run compile && node --test \"test/unit/**/*.test.cjs\" \"test/integration/**/*.test.cjs\"",
+    "test:unit": "tsc -p . && node --test \"test/unit/**/*.test.cjs\"",
+    "test:vscode": "npm run compile && node scripts/run-vscode-smoke.mjs",
+    "vscode:prepublish": "npm run clean && npm run compile",
+    "package": "vsce package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/semver": "^7.8.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3.9.2",
+    "esbuild": "^0.28.2",
+    "semver": "^7.8.6",
+    "typescript": "^5.9.3",
+    "yaml": "^2.9.1"
+  }
+}

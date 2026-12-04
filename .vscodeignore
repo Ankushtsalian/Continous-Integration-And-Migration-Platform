@@ -1,0 +1,8 @@
+**
+!package.json
+!README.md
+!GETTING-STARTED.md
+!THIRD-PARTY-NOTICES.md
+!dist/extension.js
+!resources/**
+!migration-rules/**

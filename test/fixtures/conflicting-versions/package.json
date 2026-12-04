@@ -1,0 +1,6 @@
+{
+  "name": "conflicted",
+  "engines": {
+    "node": ">=16"
+  }
+}

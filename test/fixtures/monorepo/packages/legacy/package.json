@@ -1,0 +1,6 @@
+{
+  "name": "legacy",
+  "engines": {
+    "node": "12.x"
+  }
+}

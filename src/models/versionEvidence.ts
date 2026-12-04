@@ -1,0 +1,78 @@
+import type { NodeVersion, NodeVersionSpec } from "./nodeVersion";
+
+export type EvidenceSource =
+  | "engines"
+  | "dev-engines"
+  | "volta"
+  | "types-node"
+  | "nvmrc"
+  | "node-version-file"
+  | "tool-versions"
+  | "dockerfile"
+  | "docker-compose"
+  | "ci"
+  | "deployment"
+  | "local-runtime";
+
+/**
+ * `declaration`: the project states which Node.js version it uses.
+ * `hint`: circumstantial (type definitions, what this machine has installed).
+ * Hints are reported, but never decide the version or create a conflict.
+ */
+export type EvidenceRole = "declaration" | "hint";
+
+/** What a configuration parser found, before version semantics are applied. */
+export interface VersionDeclaration {
+  readonly source: EvidenceSource;
+  readonly role: EvidenceRole;
+  /** Where in the file: a key path such as `jobs.test.container`. */
+  readonly location: string;
+  readonly line?: number;
+  /** More than one value means alternatives, such as a CI matrix. */
+  readonly values: readonly string[];
+  /** Set when the value depends on something not present in the file. */
+  readonly unresolvedReason?: string;
+}
+
+export interface VersionEvidence {
+  readonly id: string;
+  readonly source: EvidenceSource;
+  readonly role: EvidenceRole;
+  /** Workspace-relative path; absent for evidence that is not from a file. */
+  readonly file?: string;
+  readonly location: string;
+  readonly line?: number;
+  readonly spec: NodeVersionSpec;
+  /** False when it belongs to a different package in the workspace. */
+  readonly inScope: boolean;
+}
+
+export interface VersionConflict {
+  readonly evidenceIds: readonly [string, string];
+  readonly message: string;
+}
+
+export type Confidence = "high" | "medium" | "low" | "none";
+
+export type DetectionStatus =
+  /** Declarations agree on a version. */
+  | "detected"
+  /** Declarations contradict each other; the developer must decide. */
+  | "conflict"
+  /** Only ranges were found, so no single version can be claimed. */
+  | "range-only"
+  /** Nothing usable was found. */
+  | "undetermined";
+
+export interface SourceVersionDetection {
+  readonly status: DetectionStatus;
+  /** Present only when `status` is `detected`. */
+  readonly version?: NodeVersion;
+  readonly confidence: Confidence;
+  readonly explanation: string;
+  readonly evidence: readonly VersionEvidence[];
+  readonly conflicts: readonly VersionConflict[];
+  /** Versions worth offering for a manual override. Never applied automatically. */
+  readonly suggestions: readonly NodeVersion[];
+  readonly warnings: readonly string[];
+}
