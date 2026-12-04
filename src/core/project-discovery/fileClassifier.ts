@@ -60,6 +60,11 @@ export function languageOf(fileName: string): string | undefined {
   return Object.hasOwn(LANGUAGES, extension) ? LANGUAGES[extension] : undefined;
 }
 
+/** Source that people edit: no type declarations and no minified files. */
+export function isEditableSource(fileName: string): boolean {
+  return languageOf(fileName) !== undefined && !/\.(?:d\.[cm]?ts|min\.[cm]?js)$/i.test(fileName);
+}
+
 export interface ToolDefinition {
   readonly name: string;
   readonly packageName: string;

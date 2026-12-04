@@ -23,6 +23,8 @@ export interface ProjectFileInventory {
   readonly lockfiles: readonly string[];
   readonly configurationFiles: readonly string[];
   readonly runtimeConfigFiles: readonly RuntimeConfigFile[];
+  /** JavaScript and TypeScript files of the analyzed package, without type declarations and minified files. */
+  readonly sourceFiles: readonly string[];
   readonly sourceDirectories: readonly string[];
   readonly testDirectories: readonly string[];
   readonly buildDirectories: readonly string[];

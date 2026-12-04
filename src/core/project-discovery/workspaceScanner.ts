@@ -4,7 +4,14 @@ import path from "node:path";
 import type { ProjectFileInventory, RuntimeConfigFile } from "../../models/projectMetadata";
 import { byText, errorCode } from "../../utils/guards";
 import { isSecretDirectory, isSecretPath } from "../workspace/secretFiles";
-import { classifyDirectory, classifyRuntimeConfig, isToolConfiguration, languageOf, LOCKFILES } from "./fileClassifier";
+import {
+  classifyDirectory,
+  classifyRuntimeConfig,
+  isEditableSource,
+  isToolConfiguration,
+  languageOf,
+  LOCKFILES,
+} from "./fileClassifier";
 import { joinPath } from "./packageOwnership";
 
 export interface ScanLimits {
@@ -34,6 +41,7 @@ export async function scanWorkspace(root: string, limits: ScanLimits, signal?: A
   const lockfiles: string[] = [];
   const configurationFiles: string[] = [];
   const runtimeConfigFiles: RuntimeConfigFile[] = [];
+  const sourceFiles: string[] = [];
   const sourceDirectories: string[] = [];
   const testDirectories: string[] = [];
   const buildDirectories: string[] = [];
@@ -45,10 +53,15 @@ export async function scanWorkspace(root: string, limits: ScanLimits, signal?: A
   let scannedFileCount = 0;
   let fileLimitReached = false;
   let depthLimitReached = false;
+  let folderUnreadable = false;
 
   const recordFile = (directory: string, name: string): void => {
     const filePath = joinPath(directory, name);
     scannedFileCount += 1;
+    if (isEditableSource(name)) {
+      // Includes secret files. The reader refuses them, and the analysis then reports them as skipped.
+      sourceFiles.push(filePath);
+    }
     if (isSecretPath(filePath)) {
       excludedSecretFiles.push(filePath);
       return;
@@ -103,7 +116,9 @@ export async function scanWorkspace(root: string, limits: ScanLimits, signal?: A
     for (let index = 0; index < level.length && !fileLimitReached; index += CONCURRENT_DIRECTORIES) {
       signal?.throwIfAborted();
       const batch = level.slice(index, index + CONCURRENT_DIRECTORIES);
+      const warningCount = warnings.length;
       const listings = await Promise.all(batch.map((directory) => list(root, directory, warnings)));
+      folderUnreadable ||= warnings.length > warningCount;
       for (const [position, entries] of listings.entries()) {
         const directory = batch[position] ?? "";
         for (const entry of entries) {
@@ -140,6 +155,7 @@ export async function scanWorkspace(root: string, limits: ScanLimits, signal?: A
       lockfiles: lockfiles.sort(byText),
       configurationFiles: configurationFiles.sort(byText),
       runtimeConfigFiles: runtimeConfigFiles.sort((left, right) => byText(left.path, right.path)),
+      sourceFiles: sourceFiles.sort(byText),
       sourceDirectories: sourceDirectories.sort(byText),
       testDirectories: testDirectories.sort(byText),
       buildDirectories: buildDirectories.sort(byText),
@@ -149,7 +165,7 @@ export async function scanWorkspace(root: string, limits: ScanLimits, signal?: A
     gypFiles,
     languages: Object.fromEntries([...languages].sort(([left], [right]) => byText(left, right))),
     scannedFileCount,
-    truncated: fileLimitReached || depthLimitReached,
+    truncated: fileLimitReached || depthLimitReached || folderUnreadable,
     warnings,
   };
 }

@@ -125,7 +125,10 @@ flowchart LR
     PL --> RR["RuleRegistry"]
     PL --> DE["Project detectors"]
     PL --> CC["Configuration and dependency analysis"]
-    RR --> PACKS["Rule packs"]
+    RR --> PACKS["Rule packs and source rule packs"]
+    MS --> SA["SourceAnalyzer"]
+    SA --> WF
+    SA --> RR
 ```
 
 - **`MigrationSession`** publishes immutable state. It caches the analysis, so changing versions, strategy or scope never rescans the project.
@@ -138,7 +141,23 @@ flowchart LR
 - **`RuleRegistry`** holds all rules. It rejects duplicate ids, unknown references and circular requirements when it loads. It returns the applicable rules in order, without superseded ones, and reports conflicts.
 - **Project detectors** decide whether a rule affects the project, with one detector per detection kind. Rules choose a kind, so a new rule needs no code.
 
-Interfaces for codemods, validation and rollback will be added with their implementations, so that each one is shaped by working code.
+Interfaces for validation and rollback will be added with their implementations, so that each one is shaped by working code.
+
+### Source analysis
+
+`SourceCodeAnalyzer` runs once per analysis, for every source rule. Its result does not depend on the selected versions, so changing the target needs no new scan. For each file:
+
+1. **Filter.** A file that contains none of the words the rules look for is not parsed.
+2. **Parse.** The TypeScript compiler parses the file and binds its names, in memory, without type libraries or other files.
+3. **Resolve.** `NodeApiResolver` follows a name to the built-in module it comes from. It handles shadowing, aliases, destructuring and both module systems. It gives up on anything that is reassigned or computed.
+4. **Match and fix.** A rule names an API, optional conditions on the call, and one of a fixed set of fix actions. Rules contain no code, so a new rule needs no change to the engine. A fix that cannot be proven safe returns a reason, which becomes a manual task.
+5. **Verify.** Edits replace only the changed text. The combined result is parsed again, and if it is not valid, every proposal for that file becomes a manual task.
+
+A `CodeChange` holds text edits, the hash of the file it was made for, risk, confidence, and the releases that first had the replacement. The planner offers it in the first stage whose release has the replacement. Edits can be inverted, which Phase 4 needs for rollback.
+
+`MigrationSession` holds the decisions. A change starts as pending. A high-risk change is approved only with its own confirmation, which the core enforces and not only the user interface. The id of a change contains the file hash, so a decision never carries over to edited code. A preview reads the file again and refuses if the hash differs.
+
+A file that cannot be read or parsed is reported, and while one exists, or the scan was incomplete, no rule is reported as `not-found`.
 
 ### Intermediate releases
 
@@ -152,10 +171,10 @@ A direct plan compares source and target once. A sequential plan does the same b
 
 | Status | Meaning |
 | --- | --- |
-| `affected` | Project files contain evidence |
-| `not-found` | Project files were checked and contain none |
+| `affected` | Project files or source code contain evidence |
+| `not-found` | Project files or source code were checked and contain none |
 | `review` | Only a person can decide, or the evidence is incomplete |
-| `not-checked` | Needs source-code analysis, which Phase 3 adds |
+| `not-checked` | No source rule covers it, or not every source file could be analyzed |
 
 Each rule pack declares which release lines it covers. The planner turns missing coverage into stated gaps, so absent knowledge never looks like a clean result.
 
@@ -248,7 +267,7 @@ The extension must not read `.env` values, make HTTP requests, execute remote co
 src/
   extension.ts               composition root
   commands/                  VS Code command handlers
-  providers/                 sidebar, report, version picker, log adapter
+  providers/                 sidebar, report, change preview, version picker, log adapter
   core/
     contracts.ts             ports
     migration-orchestrator/  MigrationSession
@@ -257,6 +276,7 @@ src/
     version-management/      version parsing, detection, catalog, targets, runtime probe
     reporting/               Markdown reports
     workspace/               read guard and secret-file rules
+  codemod/                   parser/, transformer/, generator/ and SourceCodeAnalyzer
   configuration/             parsers: runtime-config/, docker/, ci-cd/; proposed changes
   dependency/                lockfile-analyzer/, compatibility/
   rules/                     loader/, registry/, matcher/
@@ -268,11 +288,12 @@ migration-rules/node/
   removed-apis/              rule pack (generated)
   runtime-config/            removed flags (generated)
   compatibility/             native ABI (generated), runtime behavior (maintained by hand)
+  source-rules/              API use in code and its fixes (maintained by hand)
 scripts/                     bundling, data generation, VS Code smoke test
 test/                        unit/, integration/, vscode/, fixtures/
 ```
 
-`commands/`, `providers/` and `extension.ts` may import `vscode`; nothing else may. `test/unit/architecture.test.cjs` enforces this, the absence of circular imports, and which modules may start processes.
+`commands/`, `providers/` and `extension.ts` may import `vscode`; nothing else may. `test/unit/architecture.test.cjs` enforces this, the absence of circular imports, which modules may start processes, that no module writes files, and that only `codemod/` uses the TypeScript compiler. The compiler is loaded on the first analysis, not at activation.
 
 ## 9. Implementation Plan
 
@@ -280,8 +301,8 @@ test/                        unit/, integration/, vscode/, fixtures/
 | --- | --- | --- |
 | 1. Foundation | Activation, sidebar, discovery, source version detection, target selection, tests | Implemented |
 | 2. Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans, comparison | Implemented |
-| 3. AST codemods | Parser, transformations, preview and approval, first automated rules | Next |
-| 4. Execution, validation, rollback | Snapshots, applying approved changes, configuration migration, local validation | Planned |
+| 3. AST codemods | Parser, transformations, preview and approval, first automated rules | Implemented |
+| 4. Execution, validation, rollback | Snapshots, applying approved changes, configuration migration, local validation | Next |
 | 5. Dashboard and expansion | Webview, history, more rule packs, local rule import | Planned |
 
 Each phase must compile and pass its tests before the next one begins.

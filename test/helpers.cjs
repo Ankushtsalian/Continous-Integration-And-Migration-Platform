@@ -9,7 +9,8 @@ const { parseNodeVersion } = require("../out/core/version-management/nodeVersion
 const { ProjectDiscovery } = require("../out/core/project-discovery/ProjectDiscovery.js");
 const { MigrationSession } = require("../out/core/migration-orchestrator/MigrationSession.js");
 const { RuleBasedMigrationPlanner } = require("../out/core/migration-planner/MigrationPlanner.js");
-const { loadRulePacks } = require("../out/rules/loader/rulePackLoader.js");
+const { loadKnowledge } = require("../out/rules/loader/rulePackLoader.js");
+const { SourceCodeAnalyzer } = require("../out/codemod/SourceCodeAnalyzer.js");
 const { RuleRegistry } = require("../out/rules/registry/RuleRegistry.js");
 const { WorkspaceReader } = require("../out/core/workspace/WorkspaceReader.js");
 
@@ -79,15 +80,16 @@ function createPack(id, rules) {
   };
 }
 
-async function createPlanner(packs) {
+async function createPlanner(packs, sourcePacks) {
+  const knowledge = packs ? { packs, sourcePacks } : await loadKnowledge(rulesPath);
   const assessor = new TargetAssessor(await LocalReleaseCatalog.load(catalogPath), () => NOW);
-  const registry = new RuleRegistry(packs ?? (await loadRulePacks(rulesPath)));
+  const registry = new RuleRegistry(knowledge.packs, knowledge.sourcePacks);
   return { assessor, registry, planner: new RuleBasedMigrationPlanner(registry, assessor) };
 }
 
 async function createSession(overrides = {}) {
   const catalog = await LocalReleaseCatalog.load(catalogPath);
-  const { assessor, planner } = await createPlanner();
+  const { assessor, planner, registry } = await createPlanner();
   const logs = [];
   const session = new MigrationSession({
     discoverer: new ProjectDiscovery(),
@@ -95,6 +97,7 @@ async function createSession(overrides = {}) {
     runtimeProbe: { probe: async () => runtimes("22.15.0") },
     assessor,
     planner,
+    sourceAnalyzer: new SourceCodeAnalyzer(registry.sourceRules),
     logger: { log: (level, message, fields) => logs.push({ level, message, fields }) },
     ...overrides,
   });

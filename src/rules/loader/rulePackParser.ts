@@ -9,6 +9,7 @@ import type {
   RuleSeverity,
 } from "../../models/migrationRule";
 import { asRecord, isRecord } from "../../utils/guards";
+import { choice, releases, RulePackError, text, texts } from "./fields";
 
 const CATEGORIES: readonly RuleCategory[] = [
   "removed-api",
@@ -25,13 +26,6 @@ const CATEGORIES: readonly RuleCategory[] = [
 const SEVERITIES: readonly RuleSeverity[] = ["breaking", "warning", "info"];
 const LEVELS: readonly RuleLevel[] = ["high", "medium", "low"];
 const LINE_ID = /^(?:0\.\d+|[1-9]\d*)$/;
-
-export class RulePackError extends Error {
-  public constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "RulePackError";
-  }
-}
 
 /** Validates an untrusted JSON document. A pack is accepted completely or not at all. */
 export function parseRulePack(document: unknown): RulePack {
@@ -132,41 +126,4 @@ function parseDetection(value: unknown, owner: string): RuleDetection {
     default:
       throw new RulePackError(`${where} has an unsupported kind.`);
   }
-}
-
-function text(record: Record<string, unknown>, key: string, owner: string): string {
-  const value = record[key];
-  if (typeof value !== "string" || value.trim() === "") {
-    throw new RulePackError(`${owner} needs a text value for "${key}".`);
-  }
-  return value;
-}
-
-function texts(record: Record<string, unknown>, key: string, owner: string, minimum = 0): string[] {
-  const value = record[key] ?? [];
-  if (!Array.isArray(value) || value.length < minimum) {
-    throw new RulePackError(`${owner} needs a list for "${key}".`);
-  }
-  return value.map((item: unknown) => text({ [key]: item }, key, owner));
-}
-
-function releases(record: Record<string, unknown>, key: string, owner: string): string[] {
-  const versions = texts(record, key, owner, 1);
-  if (versions.some((version) => semver.valid(version) !== version || semver.prerelease(version) !== null)) {
-    throw new RulePackError(`${owner} needs exact releases for "${key}".`);
-  }
-  return versions;
-}
-
-function choice<T extends string>(
-  record: Record<string, unknown>,
-  key: string,
-  allowed: readonly T[],
-  owner: string,
-): T {
-  const value = allowed.find((item) => item === record[key]);
-  if (value === undefined) {
-    throw new RulePackError(`${owner} has an invalid value for "${key}".`);
-  }
-  return value;
 }

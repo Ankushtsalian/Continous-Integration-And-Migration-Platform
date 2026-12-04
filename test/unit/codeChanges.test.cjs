@@ -1,0 +1,261 @@
+// From a project on disk to reviewed code changes: scanning, planning, decisions and previews.
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { test } = require("node:test");
+const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
+const { ProjectDiscovery } = require("../../out/core/project-discovery/ProjectDiscovery.js");
+const { WorkspaceReader } = require("../../out/core/workspace/WorkspaceReader.js");
+const { renderDiscoveryReport } = require("../../out/core/reporting/discoveryReport.js");
+const { renderMigrationPlan, renderPlanComparison } = require("../../out/core/reporting/planReport.js");
+const { buildTree } = require("../../out/providers/sidebar/treeModel.js");
+const { parseRulePack } = require("../../out/rules/loader/rulePackParser.js");
+const { parseSourceRulePack } = require("../../out/rules/loader/sourceRuleParser.js");
+const { RuleRegistry } = require("../../out/rules/registry/RuleRegistry.js");
+const { createPack, createPlanner, createSession, fixture, temporaryWorkspace } = require("../helpers.cjs");
+
+const project = (files) => ({ "package.json": JSON.stringify({ name: "app" }), ".nvmrc": "14.21.3", ...files });
+const open = async (context, files, overrides) => {
+  const root = await temporaryWorkspace(context, project(files));
+  const { session, logs } = await createSession(overrides);
+  await session.analyze(root);
+  return { root, session, logs };
+};
+const titles = (session) => session.state.codeChanges.map(({ change }) => change.title);
+const statusOf = (session, id) => {
+  const { planning } = session.state;
+  return planning.plans[planning.selected].stages.flatMap((stage) => stage.findings).find((item) => item.rule.id === id)?.status;
+};
+
+const sourcePack = (rules) => ({
+  schemaVersion: 1,
+  kind: "source-rule-pack",
+  technology: "nodejs",
+  id: "test-source",
+  title: "Test",
+  rules: rules.map((rule) => ({ id: "rule", title: "Title", appliesTo: ["x"], guidance: "Do it by hand.", patterns: [], ...rule })),
+});
+const member = { kind: "member", module: "util", names: ["old"], use: "any" };
+const fixOf = (action, risk = "low") => ({ action, risk, confidence: "high", availableSince: ["10.0.0"] });
+
+test("changing the target changes the plan's code changes without reading files again", async (context) => {
+  const { root, session } = await open(context, { "src/a.js": "const util = require('util');\nutil.isArray(x);\nnew Buffer('x');\n" });
+  assert.deepEqual(session.state.codeChanges, [], "no target yet");
+  session.setTarget("16");
+  assert.deepEqual(titles(session), [], "both were only deprecated before 14 and did not change until 16");
+  await fs.rm(path.join(root, "src"), { recursive: true });
+  session.setTarget("22");
+  assert.deepEqual(titles(session), ["Replace util.isArray()"]);
+  session.setSourceOverride("4.0.0");
+  assert.deepEqual(titles(session), ["Replace util.isArray()", "Replace the Buffer() constructor"]);
+});
+
+test("findings separate used, unused, possible and unknown", async (context) => {
+  const { session } = await open(context, {
+    "src/a.js": "const crypto = require('crypto');\ncrypto.createCipher('a', 'b');\nresponse._headers;\n",
+  });
+  session.setTarget("26");
+  assert.equal(statusOf(session, "DEP0106-removed"), "affected");
+  assert.equal(statusOf(session, "DEP0066-removed"), "review");
+  assert.equal(statusOf(session, "DEP0022-removed"), undefined, "os.tmpDir was removed in 14");
+  assert.equal(statusOf(session, "DEP0045-removed"), "not-found");
+  assert.equal(statusOf(session, "openssl-3"), "not-checked");
+  const [stage] = session.state.planning.plans.direct.stages;
+  assert.deepEqual(stage.manualCodeTasks.map(({ file, line, api }) => [file, line, api]), [
+    ["src/a.js", 2, "crypto.createCipher"],
+    ["src/a.js", 3, "._headers"],
+  ]);
+});
+
+test("a file that cannot be analyzed is reported and turns 'not found' into 'not checked'", async (context) => {
+  const { session } = await open(context, {
+    "src/broken.js": "const util = require('util'); util.isArray(;\n",
+    "src/flow.js": "// util.isArray\nconst x: string = 1;\n",
+    "src/large.js": `// ${"x".repeat(1_100_000)}`,
+    "src/fine.js": "const util = require('util');\nutil.isDate(x);\n",
+  });
+  session.setTarget("24");
+  assert.equal(session.state.sourceCode.analyzedFiles, 1);
+  assert.deepEqual(session.state.sourceCode.skippedFiles.map((item) => item.file), ["src/broken.js", "src/flow.js", "src/large.js"]);
+  assert.equal(statusOf(session, "DEP0045-removed"), "not-checked");
+  assert.equal(statusOf(session, "DEP0047-removed"), "affected");
+  assert.match(session.state.planning.plans.direct.knowledgeGaps.join(), /could not be analyzed: 3/);
+  assert.match(renderDiscoveryReport(session.state), /src\/broken\.js: Line 1 has syntax/);
+});
+
+test("only source files of the analyzed package are read", async (context) => {
+  const use = "require('util').isArray(x);\n";
+  const { session } = await open(context, {
+    "src/a.ts": use,
+    "src/types.d.ts": use,
+    "src/lib.min.js": use,
+    "dist/out.js": use,
+    "node_modules/dep/index.js": use,
+    "packages/other/package.json": "{}",
+    "packages/other/index.js": use,
+  });
+  session.setTarget("24");
+  assert.deepEqual(session.state.codeChanges.map(({ change }) => change.file), ["src/a.ts"]);
+});
+
+test("source files that may hold secrets are never opened, and nothing is called unused because of it", async (context) => {
+  const { session } = await open(context, {
+    "src/a.js": "",
+    "secrets/key.js": "require('util').isArray('do-not-leak');\n",
+    "config/credentials.js": "require('util').isArray('do-not-leak');\n",
+  });
+  session.setTarget("24");
+  assert.deepEqual(session.state.codeChanges, []);
+  assert.deepEqual(session.state.sourceCode.skippedFiles.map((item) => item.file), ["config/credentials.js", "secrets/key.js"]);
+  assert.equal(statusOf(session, "DEP0045-removed"), "not-checked");
+  assert.doesNotMatch(JSON.stringify(session.state), /do-not-leak/);
+});
+
+test("a file name does not affect parsing, and a failure in one file does not stop the others", async () => {
+  const { sourceRules } = (await createPlanner()).registry;
+  const texts = {
+    "a\\b/Old.JS": "class A extends B { m() { return require('util').isArray(x); } }\n",
+    "../odd//name.ts": "export class A extends B { m() { return require('util').isArray(x as any); } }\n",
+  };
+  const files = { root: "/", readText: async (file) => texts[file] };
+  const result = await new SourceCodeAnalyzer(sourceRules).analyze(files, Object.keys(texts));
+  assert.deepEqual([result.analyzedFiles, result.changes.length, result.skippedFiles], [2, 2, []]);
+
+  // A rule with a defect stands in for a defect in the parser.
+  const [pattern] = sourceRules.find((rule) => rule.id === "util-isArray").patterns;
+  const broken = { ...sourceRules[0], id: "broken", patterns: [{ ...pattern, fix: { ...pattern.fix, get action() { throw new TypeError("quotes source"); } } }] };
+  const analyzer = new SourceCodeAnalyzer([]);
+  Object.assign(analyzer, { rules: [broken], relevant: /isArray/ });
+  const failed = await analyzer.analyze(files, Object.keys(texts));
+  assert.equal(failed.skippedFiles.length, 2);
+  assert.match(failed.skippedFiles[0].reason, /failed on this file \(TypeError\)/);
+  assert.doesNotMatch(JSON.stringify(failed), /quotes source/);
+});
+
+test("an incomplete scan never calls an API unused", async (context) => {
+  const discoverer = new ProjectDiscovery({ maxFiles: 100, maxDepth: 1 });
+  const { session } = await open(context, { "a/b/c/deep.js": "require('util').isArray(x);\n" }, { discoverer });
+  session.setTarget("24");
+  assert.equal(statusOf(session, "DEP0045-removed"), "not-checked");
+  assert.match(session.state.planning.plans.direct.knowledgeGaps.join(), /scan was incomplete/);
+});
+
+test("decisions are recorded per change, survive target changes and end when the code changes", async (context) => {
+  const { root, session } = await open(context, {
+    "src/a.js": "const util = require('util');\nutil.isArray(x);\nutil.isNull(x);\n",
+    "src/b.js": "require('util').isArray(x);\n",
+  });
+  session.setTarget("24");
+  const ids = session.state.codeChanges.map(({ change }) => change.id);
+  const decisions = () => session.state.codeChanges.map((item) => item.decision);
+  session.decide([ids[0]], "approved");
+  session.decide([ids[1], ids[2]], "rejected");
+  assert.deepEqual(decisions(), ["approved", "rejected", "rejected"]);
+  session.decide([ids[1]], "pending");
+  session.setTarget("22");
+  session.setStrategy("sequential");
+  assert.deepEqual(decisions(), ["approved", "pending", "rejected"]);
+
+  await fs.appendFile(path.join(root, "src/a.js"), "// edited\n");
+  await session.analyze(root);
+  assert.deepEqual(decisions(), ["pending", "pending", "rejected"]);
+  assert.throws(() => session.decide([ids[0]], "approved"), /not part of the current plan/);
+});
+
+test("previews show exactly the selected changes and refuse outdated files", async (context) => {
+  const text = "const util = require('util');\r\nutil.isArray(x); // why\r\nutil.isNull(x);\r\n";
+  const { root, session } = await open(context, { "src/a.js": text, "src/b.js": "require('util').isArray(x);\n" });
+  session.setTarget("24");
+  const [first, second, other] = session.state.codeChanges.map(({ change }) => change.id);
+  assert.deepEqual(await session.previewChanges([first]), {
+    original: text,
+    proposed: text.replace("util.isArray(x)", "Array.isArray(x)"),
+  });
+  assert.equal(
+    (await session.previewChanges([first, second])).proposed,
+    "const util = require('util');\r\nArray.isArray(x); // why\r\nx === null;\r\n",
+  );
+  await assert.rejects(session.previewChanges([first, other]), /one file/);
+  await fs.writeFile(path.join(root, "src/a.js"), "changed");
+  await assert.rejects(session.previewChanges([first]), /has changed since the analysis/);
+  assert.equal(await fs.readFile(path.join(root, "src/a.js"), "utf8"), "changed");
+});
+
+test("a high-risk change needs its own confirmation", async (context) => {
+  const packs = [parseRulePack(createPack("a", [{ id: "x", detection: { kind: "source-code", target: "util.old" } }]))];
+  const sources = [parseSourceRulePack(sourcePack([{ patterns: [{ match: member, fix: fixOf({ kind: "rename", to: "newer" }, "high") }] }]))];
+  const { planner } = await createPlanner(packs, sources);
+  const { session } = await open(
+    context,
+    { "a.js": "require('util').old();\n" },
+    { planner, sourceAnalyzer: new SourceCodeAnalyzer(sources[0].rules) },
+  );
+  session.setTarget("24");
+  const [{ change }] = session.state.codeChanges;
+  assert.equal(change.risk, "high");
+  assert.throws(() => session.decide([change.id], "approved"), /own confirmation/);
+  assert.equal(session.state.codeChanges[0].decision, "pending");
+  session.decide([change.id], "approved", [change.id]);
+  assert.equal(session.state.codeChanges[0].decision, "approved");
+});
+
+test("a replacement is offered only from the stage that has it, and says when it works already", async (context) => {
+  const packs = [parseRulePack(createPack("a", [{ id: "x", effectiveIn: ["15.0.0"], detection: { kind: "source-code", target: "old" } }, { id: "y", effectiveIn: ["19.0.0"], detection: { kind: "source-code", target: "old" } }]))];
+  const fix = { ...fixOf({ kind: "rename", to: "newer" }), availableSince: ["20.0.0"] };
+  const sources = [parseSourceRulePack(sourcePack([{ appliesTo: ["x", "y"], patterns: [{ match: member, fix }] }]))];
+  const { planner } = await createPlanner(packs, sources);
+  const { session } = await open(context, { "a.js": "require('util').old();\n" }, { planner, sourceAnalyzer: new SourceCodeAnalyzer(sources[0].rules) });
+  session.setTarget("18");
+  assert.deepEqual(session.state.codeChanges, []);
+  session.setTarget("22");
+  session.setStrategy("sequential");
+  const { stages } = session.state.planning.plans.sequential;
+  assert.deepEqual(stages.map((stage) => [stage.to.text, stage.codeChanges.length]), [["16", 0], ["18", 0], ["20", 1], ["22", 0]]);
+  assert.equal(session.state.codeChanges[0].worksOnSource, false);
+});
+
+test("invalid source rules are rejected with the rule that is wrong", () => {
+  const reject = (pattern, message) =>
+    assert.throws(() => parseSourceRulePack(sourcePack([{ id: "bad-rule", patterns: [pattern] }])), (error) => {
+      assert.match(error.message, /bad-rule/);
+      assert.match(error.message, message);
+      return true;
+    });
+  reject({ match: { kind: "regex" } }, /unsupported kind/);
+  reject({ match: { ...member, names: ["a b"] } }, /invalid name/);
+  reject({ match: { ...member, when: { minArguments: 1 } } }, /needs "invoke" or "call"/);
+  reject({ match: { ...member, use: "call", when: { argumnet: 1 } } }, /unknown key "argumnet"/);
+  reject({ match: { ...member, use: "call", when: { kinds: ["string"] } } }, /which argument/);
+  reject({ match: member, fix: fixOf({ kind: "eval", code: "x" }) }, /unsupported kind/);
+  reject({ match: member, fix: fixOf({ kind: "call", to: "x();y", minArguments: 1, maxArguments: 1 }) }, /invalid name/);
+  reject({ match: member, fix: fixOf({ kind: "module", to: "x" }) }, /does not fit/);
+  reject({ match: { kind: "property", names: ["x"] }, fix: fixOf({ kind: "rename", to: "y" }) }, /does not fit/);
+  const create = (rules) => () => new RuleRegistry([parseRulePack(createPack("a", [{ id: "x" }]))], [parseSourceRulePack(sourcePack(rules))]);
+  assert.throws(create([{ patterns: [{ match: member }], appliesTo: ["y"] }]), /refers to y/);
+  assert.throws(create([{ patterns: [{ match: member }] }, { patterns: [{ match: member }] }]), /defined twice/);
+  const unsafe = sourcePack([{ patterns: [{ match: member, fix: fixOf({ kind: "expression", template: "$1; run()" }) }] }]);
+  assert.throws(() => new SourceCodeAnalyzer(parseSourceRulePack(unsafe).rules), /unsupported template/);
+});
+
+test("analysis can be cancelled", async () => {
+  const files = await WorkspaceReader.open(fixture("consistent-node14"));
+  await assert.rejects(new SourceCodeAnalyzer([]).analyze(files, ["src/index.js"], AbortSignal.abort()), { name: "AbortError" });
+});
+
+test("reports, sidebar and log name places and APIs but never quote source code", async (context) => {
+  const { session, logs } = await open(context, {
+    "src/a.js": "const util = require('util');\nutil.isArray('do-not-leak');\nnew Buffer(doNotLeak, 'do-not-leak');\nnew Buffer('do-not-leak');\n",
+  });
+  session.setSourceOverride("4.0.0");
+  session.setTarget("24");
+  const report = renderMigrationPlan(session.state);
+  assert.match(report, /### Automatic code changes \(2\)/);
+  assert.match(report, /src\/a\.js:2/);
+  assert.match(report, /### Code to change by hand \(1\)/);
+  const tree = JSON.stringify(buildTree(session.state));
+  assert.match(tree, /2 to review, 0 approved, 0 rejected/);
+  for (const output of [report, renderPlanComparison(session.state), renderDiscoveryReport(session.state), tree, JSON.stringify(logs)]) {
+    assert.doesNotMatch(output, /do-?not-?leak/i);
+  }
+  assert.doesNotMatch(JSON.stringify(session.state), /do-?not-?leak/i);
+});

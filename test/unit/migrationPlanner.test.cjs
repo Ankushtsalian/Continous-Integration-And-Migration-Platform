@@ -23,6 +23,7 @@ const request = (source, target, changes = {}) => ({
   metadata: analysis.metadata,
   evidence: analysis.detection.evidence,
   localRuntimes: runtimes("22.15.0"),
+  sourceCode: analysis.sourceCode,
   ...changes,
 });
 const plan = (...args) => tools.planner.plan(request(...args));
@@ -103,7 +104,7 @@ test("explains why there is no plan", () => {
     const result = plan(source, target);
     assert.equal(result.status, "unavailable");
     assert.match(result.reason, reason);
-    assert.match(renderMigrationPlan(result), reason);
+    assert.match(renderMigrationPlan({ planning: result, codeChanges: [] }), reason);
   }
 });
 
@@ -218,13 +219,13 @@ test("reports and sidebar show findings, unchecked work and no project content",
   session.setTarget("24");
   for (const strategy of ["direct", "sequential"]) {
     session.setStrategy(strategy);
-    const report = renderMigrationPlan(session.state.planning);
+    const report = renderMigrationPlan(session.state);
     const tree = JSON.stringify(buildTree(session.state));
-    for (const output of [report, tree, renderPlanComparison(session.state.planning)]) {
+    for (const output of [report, tree, renderPlanComparison(session.state)]) {
       assert.doesNotMatch(output, /do-not-leak/);
     }
     assert.match(report, /--trace-atomics-wait in package\.json \(scripts\.start\)/);
-    assert.match(report, /Depends on your source code/);
+    assert.match(report, /### Not checked/);
     assert.match(report, /bad\\\|\\<img\\>/);
     assert.match(tree, new RegExp(`Plan: ${strategy}`));
   }

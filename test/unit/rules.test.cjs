@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test } = require("node:test");
-const { loadRulePack, loadRulePacks } = require("../../out/rules/loader/rulePackLoader.js");
+const { loadRulePack, loadKnowledge } = require("../../out/rules/loader/rulePackLoader.js");
 const { parseRulePack } = require("../../out/rules/loader/rulePackParser.js");
 const { appliesBetween, hasReached, isInEffect } = require("../../out/rules/matcher/versionWindow.js");
 const { detectInProject } = require("../../out/rules/matcher/projectDetectors.js");
@@ -109,7 +109,7 @@ test("adding a file adds its rules, and a bad file is named", async (context) =>
     "releases/ignored.json": "{}",
     "bad/broken.txt": "{",
   });
-  const packs = await loadRulePacks(root);
+  const { packs } = await loadKnowledge(root);
   assert.deepEqual(packs.map((pack) => pack.id), ["a", "b"]);
   await assert.rejects(loadRulePack(path.join(root, "bad/broken.txt")), /broken\.txt: It is not valid JSON/);
 });
@@ -144,7 +144,7 @@ function projectUsing(detection) {
 }
 
 test("every bundled rule that reads project files has a positive and a negative case", async () => {
-  const rules = (await loadRulePacks(rulesPath)).flatMap((pack) => pack.rules);
+  const rules = (await loadKnowledge(rulesPath)).packs.flatMap((pack) => pack.rules);
   let checked = 0;
   for (const { id, detection } of rules) {
     const used = projectUsing(detection);

@@ -19,7 +19,7 @@ test("describes the project structure, tools, flags and native dependencies", as
     scripts: ["start", "build", "test"],
     dependencyCount: 5,
   });
-  assert.deepEqual(metadata.languages, { JavaScript: 2 });
+  assert.deepEqual(metadata.languages, { JavaScript: 3 });
   assert.deepEqual(metadata.files.lockfiles, ["package-lock.json"]);
   assert.deepEqual(metadata.files.sourceDirectories, ["src"]);
   assert.deepEqual(metadata.files.testDirectories, ["test"]);
@@ -77,7 +77,8 @@ test("lists secret files by name and keeps them out of every other list", async 
     ".npmrc": "//registry/:_authToken=do-not-leak",
     "certs/server.key": "do-not-leak",
     "config/secrets.yml": "do-not-leak",
-    "src/secrets.ts": "",
+    "src/secrets.ts": "do-not-leak",
+    "src/index.ts": "",
   });
   const metadata = await discover(root);
   assert.deepEqual(metadata.files.excludedSecretFiles, [
@@ -86,6 +87,7 @@ test("lists secret files by name and keeps them out of every other list", async 
     ".npmrc",
     "certs/server.key",
     "config/secrets.yml",
+    "src/secrets.ts",
   ]);
   assert.deepEqual(metadata.languages, { TypeScript: 1 });
   assert.doesNotMatch(JSON.stringify(metadata), /do-not-leak/);

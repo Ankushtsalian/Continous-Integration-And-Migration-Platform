@@ -2,6 +2,7 @@ import type { LocalRuntime, LocalRuntimeReport } from "./localRuntime";
 import type { PlanningState } from "./migrationPlan";
 import type { NodeVersion } from "./nodeVersion";
 import type { ProjectMetadata } from "./projectMetadata";
+import type { ReviewedChange, SourceAnalysis } from "./sourceAnalysis";
 import type { SourceVersionDetection } from "./versionEvidence";
 
 export type LifecyclePhase =
@@ -48,4 +49,7 @@ export interface MigrationSessionState {
   readonly source: SourceSelection;
   readonly target?: TargetAssessment;
   readonly planning: PlanningState;
+  readonly sourceCode: SourceAnalysis;
+  /** The automatic changes of the selected plan. Approval does not apply them. */
+  readonly codeChanges: readonly ReviewedChange[];
 }

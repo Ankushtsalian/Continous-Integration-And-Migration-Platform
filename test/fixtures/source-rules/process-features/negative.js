@@ -1,0 +1,1 @@
+process.features.inspector;

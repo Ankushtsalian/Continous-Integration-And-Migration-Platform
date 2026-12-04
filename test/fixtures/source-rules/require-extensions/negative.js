@@ -1,0 +1,2 @@
+require.cache;
+options.extensions;

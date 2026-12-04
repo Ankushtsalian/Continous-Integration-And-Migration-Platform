@@ -33,6 +33,34 @@ exports.run = async () => {
   await vscode.commands.executeCommand("cimp.showMigrationPlan");
   await vscode.commands.executeCommand("cimp.comparePlans");
 
+  // Code changes: preview, decide, and leave the file alone.
+  await vscode.commands.executeCommand("cimp.selectMigrationScope", ["runtime", "configuration", "dependencies"]);
+  await vscode.commands.executeCommand("cimp.selectTargetVersion", "24.0.0");
+  const file = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, "src/legacy.js");
+  const readFile = async () => Buffer.from(await vscode.workspace.fs.readFile(file)).toString();
+  const before = await readFile();
+  const decisions = () => api.getState().codeChanges.map((item) => item.decision);
+  assert.deepEqual(decisions(), ["pending", "pending"]);
+  const [first, second] = api.getState().codeChanges.map(({ change }) => ({ changeIds: [change.id] }));
+  await vscode.commands.executeCommand("cimp.previewChange", first);
+  const diff = vscode.window.tabGroups.activeTabGroup.activeTab.input;
+  assert.ok(diff instanceof vscode.TabInputTextDiff, "a diff editor is open");
+  const original = await vscode.workspace.openTextDocument(diff.original);
+  const proposed = await vscode.workspace.openTextDocument(diff.modified);
+  assert.match(original.getText(), /util\.isBoolean\(value\)/);
+  assert.match(proposed.getText(), /typeof value === 'boolean'/);
+  assert.match(proposed.getText(), /util\.isNullOrUndefined\(value\)/);
+  assert.equal(proposed.languageId, "javascript");
+  // The diff editor's title buttons pass its document.
+  await vscode.commands.executeCommand("cimp.approveChange", diff.modified);
+  await vscode.commands.executeCommand("cimp.rejectChange", second);
+  assert.deepEqual(decisions(), ["approved", "rejected"]);
+  await vscode.commands.executeCommand("cimp.previewApprovedChanges");
+  await vscode.commands.executeCommand("cimp.resetChange", first);
+  assert.deepEqual(decisions(), ["pending", "rejected"]);
+  assert.equal(await readFile(), before);
+  await vscode.commands.executeCommand("cimp.selectTargetVersion", "22.15.0");
+
   await vscode.commands.executeCommand("cimp.overrideSourceVersion", "24");
   assert.equal(api.getState().target.direction, "downgrade");
   assert.equal(api.getState().planning.status, "unavailable");

@@ -1,6 +1,7 @@
 import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
 import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
 import type { MigrationSessionState, TargetAssessment } from "../../models/migration";
+import { codeChangeNodes } from "./codeChangeTree";
 import { planNode } from "./planTree";
 import type { TreeNode } from "./treeNode";
 
@@ -20,6 +21,7 @@ export function buildTree(state: MigrationSessionState): TreeNode[] {
     sourceNode(state),
     targetNode(state.target),
     planNode(state.planning),
+    ...codeChangeNodes(state.codeChanges),
     ...group(
       "Conflicts",
       detection.conflicts.map((conflict) => ({

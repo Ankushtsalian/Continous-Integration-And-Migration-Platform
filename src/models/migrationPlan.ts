@@ -1,6 +1,7 @@
 import type { LocalRuntime } from "./localRuntime";
 import type { MigrationRule, RuleLevel } from "./migrationRule";
 import type { NodeVersion } from "./nodeVersion";
+import type { SourceUsage } from "./sourceAnalysis";
 
 export type MigrationStrategy = "direct" | "sequential";
 
@@ -12,7 +13,7 @@ export type FindingStatus =
   | "affected"
   /** The project was checked and no use was found. */
   | "not-found"
-  /** Needs source-code analysis, which is not available yet. */
+  /** Source analysis has no rule for it, or could not read every file. */
   | "not-checked"
   /** Only a person can decide. */
   | "review";
@@ -20,6 +21,21 @@ export type FindingStatus =
 export interface FindingEvidence {
   readonly detail: string;
   readonly file?: string;
+  readonly line?: number;
+}
+
+/** An automatic change that this stage needs. See `SourceAnalysis.changes`. */
+export interface PlannedCodeChange {
+  readonly changeId: string;
+  /** The result also runs on the source version of the plan. */
+  readonly worksOnSource: boolean;
+}
+
+export interface ManualCodeTask {
+  readonly file: string;
+  readonly line: number;
+  readonly api: string;
+  readonly reason: string;
 }
 
 export interface Finding {
@@ -29,6 +45,7 @@ export interface Finding {
   readonly evidence: readonly FindingEvidence[];
   /** What was checked, or what a person has to check. */
   readonly explanation: string;
+  readonly usages?: readonly SourceUsage[];
 }
 
 export interface ConfigurationChange {
@@ -89,6 +106,9 @@ export interface MigrationStage {
   readonly lifecycle: string;
   readonly components: readonly ComponentChange[];
   readonly findings: readonly Finding[];
+  /** Each change belongs to the first stage that needs it. */
+  readonly codeChanges: readonly PlannedCodeChange[];
+  readonly manualCodeTasks: readonly ManualCodeTask[];
   readonly configurationChanges: readonly ConfigurationChange[];
   readonly dependencies?: DependencyAssessment;
   readonly validation: readonly ValidationRequirement[];
@@ -103,6 +123,8 @@ export interface PlanSummary {
   readonly notFound: number;
   /** Breaking changes that are affected, need review or are not checked. */
   readonly openBreaking: number;
+  readonly codeChanges: number;
+  readonly manualCodeTasks: number;
   readonly configurationChanges: number;
   readonly excludedDependencies: number;
 }

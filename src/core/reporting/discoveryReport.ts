@@ -4,7 +4,7 @@ import { escapeMarkdown, inline, section } from "./markdown";
 
 /** Renders the current analysis as Markdown. Contains no file content or secret values. */
 export function renderDiscoveryReport(state: MigrationSessionState): string {
-  const { metadata, detection, source, target, localRuntimes } = state;
+  const { metadata, detection, source, target, localRuntimes, sourceCode } = state;
   const { files } = metadata;
   const lines: string[] = [
     `# CIMP discovery report: ${escapeMarkdown(metadata.projectName)}`,
@@ -53,6 +53,7 @@ export function renderDiscoveryReport(state: MigrationSessionState): string {
     `- **Analyzed package:** ${escapeMarkdown(metadata.projectRoot || "workspace root")}`,
     `- **Files seen:** ${metadata.scannedFileCount}${metadata.truncated ? " (incomplete)" : ""}`,
     `- **Languages:** ${Object.entries(metadata.languages).map(([name, count]) => `${name} (${count})`).join(", ") || "no JavaScript or TypeScript files"}`,
+    `- **Source files analyzed:** ${sourceCode.analyzedFiles}`,
     `- **Declared dependencies:** ${metadata.packageManifest.dependencyCount}`,
     `- **Scripts:** ${inline(metadata.packageManifest.scripts)}`,
     `- **Source folders:** ${inline(files.sourceDirectories)}`,
@@ -60,6 +61,11 @@ export function renderDiscoveryReport(state: MigrationSessionState): string {
     `- **Build folders:** ${inline(files.buildDirectories)}`,
     `- **Lockfiles:** ${inline(files.lockfiles)}`,
     `- **Package folders:** ${inline(metadata.packageDirectories.map((directory) => directory || "workspace root"))}`,
+  );
+  section(
+    lines,
+    "Source files that could not be analyzed",
+    sourceCode.skippedFiles.map(({ file, reason }) => escapeMarkdown(`${file}: ${reason}`)),
   );
   section(
     lines,

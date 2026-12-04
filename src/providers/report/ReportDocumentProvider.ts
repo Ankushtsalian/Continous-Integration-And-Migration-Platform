@@ -2,17 +2,16 @@ import * as vscode from "vscode";
 import type { MigrationSession } from "../../core/migration-orchestrator/MigrationSession";
 import { renderDiscoveryReport } from "../../core/reporting/discoveryReport";
 import { renderMigrationPlan, renderPlanComparison } from "../../core/reporting/planReport";
-import type { MigrationSessionState } from "../../models/migration";
 
 const REPORTS = {
   discovery: { path: "/CIMP-Discovery-Report.md", render: renderDiscoveryReport },
   plan: {
     path: "/CIMP-Migration-Plan.md",
-    render: (state: MigrationSessionState) => renderMigrationPlan(state.planning),
+    render: renderMigrationPlan,
   },
   comparison: {
     path: "/CIMP-Plan-Comparison.md",
-    render: (state: MigrationSessionState) => renderPlanComparison(state.planning),
+    render: renderPlanComparison,
   },
 } as const;
 

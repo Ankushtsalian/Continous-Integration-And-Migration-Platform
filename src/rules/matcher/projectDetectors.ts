@@ -2,17 +2,27 @@ import semver from "semver";
 import type { FindingEvidence, FindingStatus } from "../../models/migrationPlan";
 import type { RuleDetection } from "../../models/migrationRule";
 import type { ProjectMetadata } from "../../models/projectMetadata";
+import type { SourceAnalysis, SourceUsage } from "../../models/sourceAnalysis";
+import type { SourceRule } from "../../models/sourceRule";
 
 export interface DetectionResult {
   readonly status: FindingStatus;
   readonly evidence: readonly FindingEvidence[];
   readonly explanation: string;
+  readonly usages?: readonly SourceUsage[];
+}
+
+/** What source analysis knows about one migration rule. */
+export interface SourceEvidence {
+  readonly rules: readonly SourceRule[];
+  readonly analysis: SourceAnalysis;
 }
 
 type DetectorTable = {
   readonly [K in RuleDetection["kind"]]: (
     detection: Extract<RuleDetection, { kind: K }>,
     project: ProjectMetadata,
+    source: SourceEvidence | undefined,
   ) => DetectionResult;
 };
 
@@ -71,21 +81,42 @@ const DETECTORS: DetectorTable = {
     return found(evidence, `the project was checked for ${names.join(" and ")}`);
   },
 
-  "source-code": ({ target }) => ({
-    status: "not-checked",
-    evidence: [],
-    explanation: `Search the source code for: ${target}`,
-  }),
+  "source-code": ({ target }, project, source) => {
+    const ids = new Set(source?.rules.map((rule) => rule.id));
+    const usages = source?.analysis.usages.filter((usage) => ids.has(usage.sourceRuleId)) ?? [];
+    if (usages.length > 0) {
+      return {
+        status: usages.some((usage) => usage.certainty === "certain") ? "affected" : "review",
+        evidence: usages.map(({ api, file, line }) => ({ detail: `${api} in ${file}:${line}`, file, line })),
+        explanation: "Found in the source code",
+        usages,
+      };
+    }
+    const sawEverything = !project.truncated && source?.analysis.skippedFiles.length === 0;
+    if (sawEverything && source?.rules.some((rule) => rule.complete)) {
+      return {
+        status: "not-found",
+        evidence: [],
+        explanation: "No direct use found in the source code. Installed packages and computed names are not covered",
+      };
+    }
+    return { status: "not-checked", evidence: [], explanation: `Search the source code for: ${target}` };
+  },
 
   manual: ({ target }) => ({ status: "review", evidence: [], explanation: `Check: ${target}` }),
 };
 
-export function detectInProject(detection: RuleDetection, project: ProjectMetadata): DetectionResult {
+export function detectInProject(
+  detection: RuleDetection,
+  project: ProjectMetadata,
+  source?: SourceEvidence,
+): DetectionResult {
   const detector = DETECTORS[detection.kind] as (
     detection: RuleDetection,
     project: ProjectMetadata,
+    source: SourceEvidence | undefined,
   ) => DetectionResult;
-  return detector(detection, project);
+  return detector(detection, project, source);
 }
 
 function found(evidence: readonly FindingEvidence[], checked: string): DetectionResult {

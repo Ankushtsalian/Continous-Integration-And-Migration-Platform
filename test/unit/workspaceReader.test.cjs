@@ -57,10 +57,10 @@ test("rejects roots that are relative, missing or not folders", async (context) 
 });
 
 test("secret patterns cover credentials but not ordinary source or Docker files", () => {
-  for (const file of [".env", ".env.local", "prod.env", ".npmrc", "a/.ssh/config", ".docker/config.json", "id_rsa", "x.pem", "client_secret.json", "Credentials.json"]) {
+  for (const file of [".env", ".env.local", "prod.env", ".npmrc", "a/.ssh/config", ".docker/config.json", "id_rsa", "x.pem", "client_secret.json", "Credentials.json", "src/secrets.ts", "config/credentials.js", "db-secret.mjs", "secrets/key.js"]) {
     assert.equal(isSecretPath(file), true, file);
   }
-  for (const file of ["environment.ts", ".docker/Dockerfile", "src/secrets.ts", "keyboard.js", ".nvmrc", "package.json"]) {
+  for (const file of ["environment.ts", ".docker/Dockerfile", "src/secretsManager.ts", "src/credentialStore.js", "keyboard.js", ".nvmrc", "package.json"]) {
     assert.equal(isSecretPath(file), false, file);
   }
 });

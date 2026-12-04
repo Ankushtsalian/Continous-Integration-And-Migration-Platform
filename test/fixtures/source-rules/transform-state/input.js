@@ -1,0 +1,1 @@
+stream._transformState; // possible

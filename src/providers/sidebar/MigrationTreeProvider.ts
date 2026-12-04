@@ -42,7 +42,7 @@ export class MigrationTreeProvider implements vscode.TreeDataProvider<TreeNode>,
         ],
       };
     } else if (node.command) {
-      item.command = { command: node.command, title: node.label };
+      item.command = { command: node.command, title: node.label, ...(node.changeIds ? { arguments: [node] } : {}) };
     }
     return item;
   }

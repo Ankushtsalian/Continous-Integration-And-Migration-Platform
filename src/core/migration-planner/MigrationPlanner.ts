@@ -6,17 +6,21 @@ import {
   type ComponentChange,
   type Finding,
   type FindingStatus,
+  type ManualCodeTask,
   type MigrationPlan,
   type MigrationStage,
   type MigrationStrategy,
   type PlanArea,
+  type PlannedCodeChange,
   type PlanningState,
   type PlanSummary,
 } from "../../models/migrationPlan";
 import type { MigrationRule, RuleLevel } from "../../models/migrationRule";
 import type { NodeVersion } from "../../models/nodeVersion";
 import { detectInProject } from "../../rules/matcher/projectDetectors";
+import { hasReached } from "../../rules/matcher/versionWindow";
 import type { RuleRegistry } from "../../rules/registry/RuleRegistry";
+import type { SourceAnalysis } from "../../models/sourceAnalysis";
 import { byText, unique } from "../../utils/guards";
 import type {
   MigrationPlanner,
@@ -99,14 +103,27 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
 
   private build(strategy: MigrationStrategy, stops: readonly Stop[], request: PlanRequest): MigrationPlan {
     const scope = PLAN_AREAS.filter((area) => request.scope.includes(area));
-    const stages = stops.slice(1).map((to, index) => this.buildStage(stops[index] as Stop, to, scope, request));
     const [first] = stops;
     const last = stops.at(-1);
     if (!first || !last) {
       throw new Error("A plan needs a source and a target.");
     }
+    const planCode = createCodePlanner(request.sourceCode, first.release);
+    const stages = stops.slice(1).map((to, index): MigrationStage => {
+      const stage = this.buildStage(stops[index] as Stop, to, scope, request);
+      return { ...stage, ...planCode(stage.findings, to.release) };
+    });
     const findings = stages.flatMap((stage) => stage.findings);
-    const gaps = this.knowledgeGaps(first, last, scope);
+    const { skippedFiles } = request.sourceCode;
+    const gaps = [
+      ...this.knowledgeGaps(first, last, scope),
+      ...(request.metadata.truncated
+        ? ["The workspace scan was incomplete, so some source files were not analyzed. The discovery report says why."]
+        : []),
+      ...(skippedFiles.length > 0
+        ? [`Source files that could not be analyzed: ${skippedFiles.length}. The discovery report lists them.`]
+        : []),
+    ];
     const summary = summarize(stages);
     return {
       strategy,
@@ -126,12 +143,26 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
     };
   }
 
-  private buildStage(from: Stop, to: Stop, scope: readonly PlanArea[], request: PlanRequest): MigrationStage {
-    const { metadata, evidence, localRuntimes } = request;
+  private buildStage(
+    from: Stop,
+    to: Stop,
+    scope: readonly PlanArea[],
+    request: PlanRequest,
+  ): Omit<MigrationStage, "codeChanges" | "manualCodeTasks"> {
+    const { metadata, evidence, localRuntimes, sourceCode } = request;
     const match = this.registry.match(from.release, to.release);
     const order = new Map(match.rules.map((rule, index) => [rule.id, index]));
     const findings = match.rules
-      .map((rule): Finding => ({ rule, area: areaOf(rule), ...detectInProject(rule.detection, metadata) }))
+      .map(
+        (rule): Finding => ({
+          rule,
+          area: areaOf(rule),
+          ...detectInProject(rule.detection, metadata, {
+            rules: this.registry.sourceRulesFor(rule.id),
+            analysis: sourceCode,
+          }),
+        }),
+      )
       .filter((finding) => scope.includes(finding.area))
       // Registry order already puts requirements first, so it decides within a status.
       .sort(
@@ -226,6 +257,36 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
   }
 }
 
+/** Assigns each code change and manual task to the first stage that needs it. */
+function createCodePlanner(
+  sourceCode: SourceAnalysis,
+  sourceRelease: string,
+): (findings: readonly Finding[], stageRelease: string) => Pick<MigrationStage, "codeChanges" | "manualCodeTasks"> {
+  const changes = new Map(sourceCode.changes.map((change) => [change.id, change]));
+  const planned = new Set<string>();
+  return (findings, stageRelease) => {
+    const codeChanges: PlannedCodeChange[] = [];
+    const manualCodeTasks: ManualCodeTask[] = [];
+    for (const usage of findings.flatMap((finding) => finding.usages ?? [])) {
+      const { file, line, column, api, sourceRuleId, changeId, manualReason = "" } = usage;
+      const change = changeId === undefined ? undefined : changes.get(changeId);
+      const key = change?.id ?? `${sourceRuleId}:${file}:${line}:${column}`;
+      if (planned.has(key)) {
+        continue;
+      }
+      if (change && hasReached(stageRelease, change.availableSince)) {
+        planned.add(key);
+        codeChanges.push({ changeId: change.id, worksOnSource: hasReached(sourceRelease, change.availableSince) });
+      } else if (!change) {
+        planned.add(key);
+        manualCodeTasks.push({ file, line, api, reason: manualReason });
+      }
+      // Otherwise the replacement does not exist at this stop yet. A later stage can use it.
+    }
+    return { codeChanges, manualCodeTasks };
+  };
+}
+
 export function areaOf(rule: MigrationRule): PlanArea {
   switch (rule.detection.kind) {
     case "runtime-flag":
@@ -272,6 +333,8 @@ function summarize(stages: readonly MigrationStage[]): PlanSummary {
     notChecked: count("not-checked"),
     notFound: count("not-found"),
     openBreaking: all.filter((finding) => finding.status !== "not-found" && finding.rule.severity === "breaking").length,
+    codeChanges: stages.reduce((total, stage) => total + stage.codeChanges.length, 0),
+    manualCodeTasks: stages.reduce((total, stage) => total + stage.manualCodeTasks.length, 0),
     configurationChanges: new Set(
       stages.flatMap((stage) => stage.configurationChanges.map((change) => `${change.file}#${change.location}`)),
     ).size,
@@ -295,7 +358,7 @@ function describeRisks(stages: readonly MigrationStage[], summary: PlanSummary):
   const risks: string[] = [];
   if (summary.notChecked > 0) {
     risks.push(
-      `Changes that depend on your source code, which this version of CIMP does not analyze: ${summary.notChecked}. Treat them as open until you have searched for them.`,
+      `Changes that CIMP cannot check in your source code: ${summary.notChecked}. Treat them as open until you have looked at them.`,
     );
   }
   if (summary.excludedDependencies > 0) {

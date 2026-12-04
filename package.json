@@ -1,8 +1,8 @@
 {
   "name": "cimp",
   "displayName": "CIMP - Node.js Runtime Modernization",
-  "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, compatibility analysis and migration planning.",
-  "version": "0.3.0",
+  "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, migration planning and reviewed code changes.",
+  "version": "0.4.0",
   "private": true,
   "publisher": "cimp",
   "engines": {
@@ -86,6 +86,42 @@
         "icon": "$(diff)"
       },
       {
+        "command": "cimp.previewChange",
+        "title": "Preview Code Change",
+        "category": "CIMP",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "cimp.approveChange",
+        "title": "Approve Code Change",
+        "category": "CIMP",
+        "icon": "$(check)"
+      },
+      {
+        "command": "cimp.rejectChange",
+        "title": "Reject Code Change",
+        "category": "CIMP",
+        "icon": "$(close)"
+      },
+      {
+        "command": "cimp.resetChange",
+        "title": "Reset Decision",
+        "category": "CIMP",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "cimp.approveAllChanges",
+        "title": "Approve All Low and Medium Risk Changes",
+        "category": "CIMP",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "cimp.previewApprovedChanges",
+        "title": "Preview Approved Changes",
+        "category": "CIMP",
+        "icon": "$(diff-multiple)"
+      },
+      {
         "command": "cimp.showDiscoveryReport",
         "title": "Show Discovery Report",
         "category": "CIMP",
@@ -164,6 +200,30 @@
         {
           "command": "cimp.comparePlans",
           "when": "cimp.hasPlan"
+        },
+        {
+          "command": "cimp.previewChange",
+          "when": "false"
+        },
+        {
+          "command": "cimp.approveChange",
+          "when": "false"
+        },
+        {
+          "command": "cimp.rejectChange",
+          "when": "false"
+        },
+        {
+          "command": "cimp.resetChange",
+          "when": "false"
+        },
+        {
+          "command": "cimp.approveAllChanges",
+          "when": "cimp.hasCodeChanges"
+        },
+        {
+          "command": "cimp.previewApprovedChanges",
+          "when": "cimp.hasApprovedChanges"
         }
       ],
       "view/title": [
@@ -218,6 +278,43 @@
           "command": "cimp.comparePlans",
           "when": "view == cimp.projectAnalysis && viewItem == cimp.plan",
           "group": "inline@3"
+        },
+        {
+          "command": "cimp.approveChange",
+          "when": "view == cimp.projectAnalysis && viewItem =~ /^cimp\\.change\\.(pending|rejected|file)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "cimp.rejectChange",
+          "when": "view == cimp.projectAnalysis && viewItem =~ /^cimp\\.change\\.(pending|approved|file)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "cimp.resetChange",
+          "when": "view == cimp.projectAnalysis && viewItem =~ /^cimp\\.change\\.(approved|rejected|file)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "cimp.approveAllChanges",
+          "when": "view == cimp.projectAnalysis && viewItem == cimp.changes",
+          "group": "inline@1"
+        },
+        {
+          "command": "cimp.previewApprovedChanges",
+          "when": "view == cimp.projectAnalysis && viewItem == cimp.changes && cimp.hasApprovedChanges",
+          "group": "inline@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "cimp.approveChange",
+          "when": "resourceScheme == cimp-preview",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cimp.rejectChange",
+          "when": "resourceScheme == cimp-preview",
+          "group": "navigation@2"
         }
       ]
     }

@@ -63,7 +63,10 @@ function createVscodeStub(workspace) {
   const stub = {
     EventEmitter,
     ProgressLocation: {},
-    Uri: { parse: (value) => ({ value }), file: (fsPath) => ({ scheme: "file", fsPath }) },
+    Uri: class Uri {
+      static parse = (value) => ({ value });
+      static file = (fsPath) => ({ scheme: "file", fsPath });
+    },
     commands: {
       registerCommand: (id, handler) => (commands.set(id, handler), disposable),
       executeCommand: async () => undefined,
@@ -122,6 +125,11 @@ test("the shipped bundle analyzes a project with the network blocked and changes
   const state = api.getState();
   assert.equal(state.source.version.text, "14.21.3");
   assert.equal(state.target.version.text, "22.15.0");
+  await commands.get("cimp.selectTargetVersion")("24.0.0");
+  const changeIds = api.getState().codeChanges.map(({ change }) => change.id);
+  assert.equal(changeIds.length, 2, "the bundled parser found the old API calls");
+  await commands.get("cimp.approveChange")({ changeIds });
+  assert.ok(api.getState().codeChanges.every(({ decision }) => decision === "approved"));
   subscriptions.forEach((item) => item.dispose());
   extension.deactivate();
 
@@ -133,7 +141,7 @@ test("the bundle is self-contained and loads no network module", () => {
   assert.equal(packageJson.dependencies, undefined, "runtime libraries must be bundled");
   const bundle = fs.readFileSync(bundlePath, "utf8");
   const required = new Set([...bundle.matchAll(/\brequire\("([^"]+)"\)/g)].map((match) => match[1].replace(/^node:/, "")));
-  const allowed = ["vscode", "child_process", "fs/promises", "os", "path", "util", "buffer", "process"];
+  const allowed = ["vscode", "child_process", "crypto", "fs", "fs/promises", "os", "path", "perf_hooks", "util", "buffer", "process"];
   assert.deepEqual([...required].filter((name) => !allowed.includes(name)), []);
   assert.doesNotMatch(bundle, /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew WebSocket\b/);
 });

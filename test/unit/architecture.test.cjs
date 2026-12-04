@@ -52,12 +52,18 @@ test("there are no circular imports", () => {
   }
 });
 
-test("only approved modules can start processes or write files", () => {
+test("only approved modules can start processes, and none can write files", () => {
   for (const { name, text, imports } of sources) {
     if (imports.includes("node:child_process")) {
       assert.equal(name, "core/version-management/SystemRuntimeProbe.ts");
     }
-    assert.doesNotMatch(text, /\b(?:writeFile|appendFile|createWriteStream|unlink|rmdir|mkdir|rename|copyFile)\b/, name);
+    if (imports.some((specifier) => /^(?:node:)?fs/.test(specifier))) {
+      assert.doesNotMatch(text, /\b(?:writeFile|appendFile|createWriteStream|unlink|rm|rmdir|mkdir|rename|copyFile|truncate)\b/, name);
+    }
+    assert.doesNotMatch(text, /\bWorkspaceEdit\b|\bapplyEdit\b|\bworkspace\.fs\b|\bts\.sys\b/, name);
+    if (imports.includes("typescript")) {
+      assert.match(name, /^codemod\//, "only the codemod engine uses the parser");
+    }
   }
 });
 

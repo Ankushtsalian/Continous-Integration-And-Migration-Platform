@@ -42,7 +42,22 @@ function stageNodes(stage: MigrationStage): TreeNode[] {
   return [
     ...findings("affected", "Found in this project", true),
     ...findings("review", "Needs your review"),
-    ...findings("not-checked", "Depends on your source code"),
+    ...findings("not-checked", "Not checked"),
+    ...(stage.manualCodeTasks.length > 0
+      ? [
+          {
+            label: "Code to change by hand",
+            description: String(stage.manualCodeTasks.length),
+            children: stage.manualCodeTasks.map(({ file, line, api, reason }) => ({
+              label: api,
+              description: `${file}:${line}`,
+              tooltip: reason,
+              icon: "tools",
+              file: { path: file, line },
+            })),
+          },
+        ]
+      : []),
     ...(stage.configurationChanges.length > 0
       ? [
           {
@@ -82,7 +97,7 @@ function findingNode({ rule, evidence, explanation }: Finding): TreeNode {
     description: first?.detail ?? `since ${rule.effectiveIn.join(", ")}`,
     tooltip: [rule.description, `What to do: ${rule.transformation.guidance}`, explanation].join("\n\n"),
     icon: SEVERITY_ICONS[rule.severity],
-    ...(first?.file === undefined ? { command: "cimp.showMigrationPlan" } : { file: { path: first.file } }),
+    ...(first?.file === undefined ? { command: "cimp.showMigrationPlan" } : { file: { path: first.file, ...(first.line === undefined ? {} : { line: first.line }) } }),
   };
 }
 

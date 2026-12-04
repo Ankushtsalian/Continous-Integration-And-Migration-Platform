@@ -1,5 +1,6 @@
 import type { MigrationRule, RulePack } from "../../models/migrationRule";
-import { RulePackError } from "../loader/rulePackParser";
+import type { SourceRule, SourceRulePack } from "../../models/sourceRule";
+import { RulePackError } from "../loader/fields";
 import { appliesBetween } from "../matcher/versionWindow";
 
 export interface RuleMatch {
@@ -11,9 +12,14 @@ export interface RuleMatch {
 
 /** Holds all rules and answers which apply to a version pair. Knows no specific version. */
 export class RuleRegistry {
+  public readonly sourceRules: readonly SourceRule[];
   private readonly byId: ReadonlyMap<string, MigrationRule>;
+  private readonly sourceRulesById = new Map<string, SourceRule[]>();
 
-  public constructor(public readonly packs: readonly RulePack[]) {
+  public constructor(
+    public readonly packs: readonly RulePack[],
+    sourcePacks: readonly SourceRulePack[] = [],
+  ) {
     const byId = new Map<string, MigrationRule>();
     const packIds = new Set<string>();
     for (const pack of packs) {
@@ -39,6 +45,30 @@ export class RuleRegistry {
     }
     // Also rejects circular requirements.
     this.order([...byId.values()]);
+
+    this.sourceRules = sourcePacks.flatMap((pack) => pack.rules);
+    const sourceIds = new Set<string>();
+    for (const sourceRule of this.sourceRules) {
+      if (sourceIds.has(sourceRule.id)) {
+        throw new RulePackError(`Source rule ${sourceRule.id} is defined twice.`);
+      }
+      sourceIds.add(sourceRule.id);
+      for (const reference of sourceRule.appliesTo) {
+        // A DEP code stands for every stage of that deprecation.
+        const ids = byId.has(reference) ? [reference] : [...byId.keys()].filter((id) => id.startsWith(`${reference}-`));
+        if (ids.length === 0 || !(byId.has(reference) || /^DEP\d{4}$/.test(reference))) {
+          throw new RulePackError(`Source rule ${sourceRule.id} refers to ${reference}, which is not a loaded rule.`);
+        }
+        for (const id of ids) {
+          this.sourceRulesById.set(id, [...(this.sourceRulesById.get(id) ?? []), sourceRule]);
+        }
+      }
+    }
+  }
+
+  /** The source rules that detect a migration rule in code. */
+  public sourceRulesFor(ruleId: string): readonly SourceRule[] {
+    return this.sourceRulesById.get(ruleId) ?? [];
   }
 
   public get rules(): readonly MigrationRule[] {

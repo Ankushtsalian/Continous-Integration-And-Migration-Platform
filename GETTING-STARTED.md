@@ -2,15 +2,15 @@
 
 This guide assumes no experience with VS Code extensions.
 
-**What to expect:** this version finds out which Node.js version your project uses and lets you choose the version you want to move to. It then creates a migration plan. It does not change your code: you make the changes yourself.
+**What to expect:** this version finds out which Node.js version your project uses and lets you choose the version you want to move to. It then creates a migration plan, finds code that the upgrade affects, and proposes changes for you to review. It does not write to your files yet: you make the changes yourself.
 
 ## 1. Install
 
-You need VS Code 1.90 or later and the file `cimp-0.3.0.vsix`.
+You need VS Code 1.90 or later and the file `cimp-0.4.0.vsix`.
 
 1. Open the **Extensions** view (`Ctrl+Shift+X`).
 2. Open the **...** menu at the top and choose **Install from VSIX...**.
-3. Select `cimp-0.3.0.vsix`, and reload VS Code if it asks.
+3. Select `cimp-0.4.0.vsix`, and reload VS Code if it asks.
 
 ## 2. Analyze your project
 
@@ -45,12 +45,24 @@ Once the source and target are set, a **Plan** line appears. Select **Open the f
 
 1. Start with **Found in this project**. These changes apply to you.
 2. Answer **Needs your review**.
-3. Work through **Depends on your source code**, breaking changes first. CIMP has not checked your code for these, so search for each name in your project (`Ctrl+Shift+F`).
-4. Make the **Configuration changes**, then run the checks under **Validation** with the new Node.js version.
+3. Work through **Code to change by hand**. Each entry names the file, the line and what to do.
+4. Look at **Not checked**, breaking changes first. CIMP could not check your code for these, so search for each name in your project (`Ctrl+Shift+F`).
+5. Make the **Configuration changes**, then run the checks under **Validation** with the new Node.js version.
 
 **Direct or sequential?** Direct upgrades in one step. Sequential stops at each long-term support release, which means more testing but makes failures easier to trace. Run **CIMP: Compare Direct and Sequential Plans** to see both, and **CIMP: Select Migration Strategy** to switch.
 
-## 6. Read the discovery report
+## 6. Review code changes
+
+If CIMP can propose changes to your code, the view shows a **Code changes** section, grouped by file.
+
+1. Select a change. The editor shows your code on the left and the proposal on the right.
+2. Approve it with the check mark or reject it with the cross, in the view or at the top of the editor. The arrow takes a decision back.
+3. Hover over a change to see whether it already works on your current Node.js version. If it does, you can make it before the upgrade.
+4. Run **CIMP: Preview Approved Changes** to see everything you approved.
+
+Approving does not edit your files in this version. Copy the proposed code from the right side, then run **CIMP: Refresh Analysis**. If you edit a file, the decisions for that file start again, because CIMP reviews the new content.
+
+## 7. Read the discovery report
 
 Run **CIMP: Show Discovery Report** for everything CIMP found in the project. Reports are not saved to your project.
 

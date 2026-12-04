@@ -1,11 +1,16 @@
+import { applyChanges } from "../../codemod/generator/textEdits";
 import type { MigrationSessionState, SourceSelection } from "../../models/migration";
-import { PLAN_AREAS, type MigrationStrategy, type PlanArea } from "../../models/migrationPlan";
+import { PLAN_AREAS, type MigrationStrategy, type PlanArea, type PlanningState } from "../../models/migrationPlan";
 import type { NodeVersion } from "../../models/nodeVersion";
+import type { ChangeDecision, CodeChange, ReviewedChange } from "../../models/sourceAnalysis";
+import { byText } from "../../utils/guards";
+import { hashText } from "../../utils/hash";
 import type {
   LocalRuntimeProbe,
   Logger,
   MigrationPlanner,
   ProjectDiscoverer,
+  SourceAnalyzer,
   SourceVersionDetector,
 } from "../contracts";
 import type { TargetAssessor, VersionInputResult } from "../version-management/TargetAssessor";
@@ -17,11 +22,20 @@ export interface MigrationSessionDependencies {
   readonly runtimeProbe: LocalRuntimeProbe;
   readonly assessor: TargetAssessor;
   readonly planner: MigrationPlanner;
+  readonly sourceAnalyzer: SourceAnalyzer;
   readonly logger: Logger;
 }
 
-type Analysis = Pick<MigrationSessionState, "workspaceRoot" | "metadata" | "detection" | "localRuntimes">;
+type Analysis = Pick<
+  MigrationSessionState,
+  "workspaceRoot" | "metadata" | "detection" | "localRuntimes" | "sourceCode"
+>;
 type Listener = (state: MigrationSessionState | undefined) => void;
+
+export interface ChangePreview {
+  readonly original: string;
+  readonly proposed: string;
+}
 
 /**
  * The facade that user interfaces talk to. It keeps the last analysis, so
@@ -34,6 +48,7 @@ export class MigrationSession {
   private target: NodeVersion | undefined;
   private strategy: MigrationStrategy = "direct";
   private scope: readonly PlanArea[] = PLAN_AREAS;
+  private readonly decisions = new Map<string, Exclude<ChangeDecision, "pending">>();
   private current: MigrationSessionState | undefined;
   private running: AbortController | undefined;
 
@@ -54,7 +69,7 @@ export class MigrationSession {
     const controller = new AbortController();
     this.running = controller;
     const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
-    const { discoverer, detector, runtimeProbe, logger } = this.dependencies;
+    const { discoverer, detector, runtimeProbe, sourceAnalyzer, logger } = this.dependencies;
     const startedAt = performance.now();
 
     try {
@@ -65,6 +80,10 @@ export class MigrationSession {
         runtimeProbe.probe(files.root, combined),
       ]);
       const detection = await detector.detect(files, metadata, localRuntimes, combined);
+      const sourceCode = await sourceAnalyzer.analyze(files, metadata.files.sourceFiles, combined);
+      for (const { file, reason } of sourceCode.skippedFiles) {
+        logger.log("warn", "Source file not analyzed", { file, reason });
+      }
       combined.throwIfAborted();
 
       if (this.analysis?.workspaceRoot !== files.root) {
@@ -72,13 +91,16 @@ export class MigrationSession {
         this.target = undefined;
         this.strategy = "direct";
         this.scope = PLAN_AREAS;
+        this.decisions.clear();
       }
-      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes };
+      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode };
       for (const warning of [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings]) {
         logger.log("warn", warning);
       }
       logger.log("info", "Analysis complete", {
         files: metadata.scannedFileCount,
+        sourceFiles: sourceCode.analyzedFiles,
+        skippedSourceFiles: sourceCode.skippedFiles.length,
         evidence: detection.evidence.length,
         status: detection.status,
         durationMs: Math.round(performance.now() - startedAt),
@@ -137,6 +159,46 @@ export class MigrationSession {
     this.publish(analysis);
   }
 
+  /**
+   * Records decisions about changes of the selected plan. It does not edit files.
+   * A high-risk change is approved only when its id is in `confirmedHighRisk`.
+   */
+  public decide(
+    changeIds: readonly string[],
+    decision: ChangeDecision,
+    confirmedHighRisk: readonly string[] = [],
+  ): void {
+    const analysis = this.requireAnalysis();
+    const changes = changeIds.map((id) => this.requireChange(id));
+    if (decision === "approved" && changes.some(({ id, risk }) => risk === "high" && !confirmedHighRisk.includes(id))) {
+      throw new Error("A high-risk change needs its own confirmation.");
+    }
+    for (const { id } of changes) {
+      if (decision === "pending") {
+        this.decisions.delete(id);
+      } else {
+        this.decisions.set(id, decision);
+      }
+    }
+    this.dependencies.logger.log("info", "Code change decision", { decision, changes: changes.length });
+    this.publish(analysis);
+  }
+
+  /** The file before and after the given changes, which must all belong to it. */
+  public async previewChanges(changeIds: readonly string[]): Promise<ChangePreview> {
+    const { workspaceRoot } = this.requireAnalysis();
+    const changes = changeIds.map((id) => this.requireChange(id));
+    const [first] = changes;
+    if (!first || changes.some((change) => change.file !== first.file)) {
+      throw new Error("A preview needs changes of one file.");
+    }
+    const original = await (await WorkspaceReader.open(workspaceRoot)).readText(first.file);
+    if (hashText(original) !== first.fileHash) {
+      throw new Error(`${first.file} has changed since the analysis. Refresh the analysis first.`);
+    }
+    return { original, proposed: applyChanges(original, changes) };
+  }
+
   /** Cancels running work and drops listeners. */
   public dispose(): void {
     this.running?.abort();
@@ -150,23 +212,48 @@ export class MigrationSession {
     return this.analysis;
   }
 
+  private requireChange(id: string): CodeChange {
+    const reviewed = this.current?.codeChanges.find(({ change }) => change.id === id);
+    if (!reviewed) {
+      throw new Error("This change is not part of the current plan. Refresh the analysis.");
+    }
+    return reviewed.change;
+  }
+
+  private reviewChanges({ sourceCode }: Analysis, planning: PlanningState): ReviewedChange[] {
+    if (planning.status === "unavailable") {
+      return [];
+    }
+    const changes = new Map(sourceCode.changes.map((change) => [change.id, change]));
+    return planning.plans[planning.selected].stages
+      .flatMap((stage) => stage.codeChanges)
+      .flatMap(({ changeId, worksOnSource }) => {
+        const change = changes.get(changeId);
+        return change ? [{ change, decision: this.decisions.get(changeId) ?? ("pending" as const), worksOnSource }] : [];
+      })
+      .sort((left, right) => byText(left.change.file, right.change.file) || left.change.line - right.change.line);
+  }
+
   private publish(analysis: Analysis): MigrationSessionState {
     const source = this.selectSource(analysis);
+    const planning = this.dependencies.planner.plan({
+      source: source.version,
+      target: this.target,
+      strategy: this.strategy,
+      scope: this.scope,
+      metadata: analysis.metadata,
+      evidence: analysis.detection.evidence,
+      localRuntimes: analysis.localRuntimes,
+      sourceCode: analysis.sourceCode,
+    });
     const state: MigrationSessionState = {
       ...analysis,
       source,
       ...(this.target
         ? { target: this.dependencies.assessor.assess(this.target, source.version, analysis.localRuntimes) }
         : {}),
-      planning: this.dependencies.planner.plan({
-        source: source.version,
-        target: this.target,
-        strategy: this.strategy,
-        scope: this.scope,
-        metadata: analysis.metadata,
-        evidence: analysis.detection.evidence,
-        localRuntimes: analysis.localRuntimes,
-      }),
+      planning,
+      codeChanges: this.reviewChanges(analysis, planning),
     };
     this.current = state;
     for (const listener of this.listeners) {

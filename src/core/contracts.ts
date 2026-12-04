@@ -7,6 +7,7 @@ import type { LifecyclePhase } from "../models/migration";
 import type { MigrationStrategy, PlanArea, PlanningState } from "../models/migrationPlan";
 import type { NodeVersion } from "../models/nodeVersion";
 import type { ProjectMetadata } from "../models/projectMetadata";
+import type { SourceAnalysis } from "../models/sourceAnalysis";
 import type { SourceVersionDetection, VersionEvidence } from "../models/versionEvidence";
 
 export type LogLevel = "info" | "warn" | "error";
@@ -34,6 +35,10 @@ export interface SourceVersionDetector {
   ): Promise<SourceVersionDetection>;
 }
 
+export interface SourceAnalyzer {
+  analyze(files: WorkspaceFiles, sourceFiles: readonly string[], signal?: AbortSignal): Promise<SourceAnalysis>;
+}
+
 export interface LocalRuntimeProbe {
   /** `workspaceRoot` is passed so that executables inside it are never run. */
   probe(workspaceRoot: string, signal?: AbortSignal): Promise<LocalRuntimeReport>;
@@ -47,6 +52,7 @@ export interface PlanRequest {
   readonly metadata: ProjectMetadata;
   readonly evidence: readonly VersionEvidence[];
   readonly localRuntimes: LocalRuntimeReport;
+  readonly sourceCode: SourceAnalysis;
 }
 
 /** Pure computation over an existing analysis: reads no files and changes nothing. */

@@ -1,0 +1,70 @@
+import type { RuleLevel } from "./migrationRule";
+
+/** Offsets are UTF-16 positions in the file's decoded text. */
+export interface TextEdit {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+export type TextSpan = Pick<TextEdit, "start" | "end">;
+
+/**
+ * Removes one name from `{ a, b }` in an import or require. Kept separate from
+ * plain edits because the commas to remove depend on which other changes of the
+ * same list are applied.
+ */
+export interface BindingRemoval {
+  readonly elements: readonly TextSpan[];
+  readonly index: number;
+  /** What to remove when no name is left. */
+  readonly whenEmpty: TextSpan;
+}
+
+/** One reviewable change in one file. It is applied completely or not at all. */
+export interface CodeChange {
+  /** Contains the content hash, so a decision never carries over to changed code. */
+  readonly id: string;
+  readonly sourceRuleId: string;
+  readonly file: string;
+  readonly fileHash: string;
+  readonly line: number;
+  readonly title: string;
+  readonly edits: readonly TextEdit[];
+  readonly removals: readonly BindingRemoval[];
+  readonly risk: RuleLevel;
+  readonly confidence: RuleLevel;
+  readonly availableSince: readonly string[];
+  readonly note?: string;
+}
+
+/** A place that uses a changed API. Holds API names only, never source text. */
+export interface SourceUsage {
+  readonly sourceRuleId: string;
+  readonly file: string;
+  readonly line: number;
+  readonly column: number;
+  readonly api: string;
+  readonly certainty: "certain" | "possible";
+  readonly changeId?: string;
+  /** Why there is no automatic change. */
+  readonly manualReason?: string;
+}
+
+/** Independent of source and target versions, so changing those needs no new scan. */
+export interface SourceAnalysis {
+  readonly analyzedFiles: number;
+  readonly skippedFiles: readonly { readonly file: string; readonly reason: string }[];
+  readonly usages: readonly SourceUsage[];
+  readonly changes: readonly CodeChange[];
+}
+
+export type ChangeDecision = "pending" | "approved" | "rejected";
+
+/** A change that belongs to the current plan, with the developer's decision. */
+export interface ReviewedChange {
+  readonly change: CodeChange;
+  readonly decision: ChangeDecision;
+  /** The result also runs on the source version, so it can be applied before the upgrade. */
+  readonly worksOnSource: boolean;
+}

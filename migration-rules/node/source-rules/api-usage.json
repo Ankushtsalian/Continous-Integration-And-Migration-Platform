@@ -1,0 +1,969 @@
+{
+  "schemaVersion": 1,
+  "kind": "source-rule-pack",
+  "technology": "nodejs",
+  "id": "node-source-rules",
+  "title": "Uses of changed Node.js APIs in source code",
+  "rules": [
+    {
+      "id": "util-isArray",
+      "title": "Replace util.isArray()",
+      "appliesTo": ["DEP0044"],
+      "guidance": "Use Array.isArray().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isArray"],"use":"any"},"fix":{"action":{"kind":"call","to":"Array.isArray","minArguments":1,"maxArguments":1,"asValue":true},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isBoolean",
+      "title": "Replace util.isBoolean()",
+      "appliesTo": ["DEP0045"],
+      "guidance": "Use typeof value === 'boolean'.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isBoolean"],"use":"any"},"fix":{"action":{"kind":"expression","template":"typeof $1 === 'boolean'"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isBuffer",
+      "title": "Replace util.isBuffer()",
+      "appliesTo": ["DEP0046"],
+      "guidance": "Use Buffer.isBuffer().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isBuffer"],"use":"any"},"fix":{"action":{"kind":"call","to":"Buffer.isBuffer","minArguments":1,"maxArguments":1,"asValue":true},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isDate",
+      "title": "Replace util.isDate()",
+      "appliesTo": ["DEP0047"],
+      "guidance": "Use util.types.isDate().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isDate"],"use":"any"},"fix":{"action":{"kind":"rename","to":"types.isDate"},"risk":"low","confidence":"high","availableSince":["10.0.0"]}}
+      ]
+    },
+    {
+      "id": "util-isError",
+      "title": "Replace util.isError()",
+      "appliesTo": ["DEP0048"],
+      "guidance": "Use value instanceof Error, or also check Object.prototype.toString if errors can come from another context.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isError"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "util-isFunction",
+      "title": "Replace util.isFunction()",
+      "appliesTo": ["DEP0049"],
+      "guidance": "Use typeof value === 'function'.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isFunction"],"use":"any"},"fix":{"action":{"kind":"expression","template":"typeof $1 === 'function'"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isNull",
+      "title": "Replace util.isNull()",
+      "appliesTo": ["DEP0050"],
+      "guidance": "Use value === null.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isNull"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 === null"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isNullOrUndefined",
+      "title": "Replace util.isNullOrUndefined()",
+      "appliesTo": ["DEP0051"],
+      "guidance": "Use value === null || value === undefined.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isNullOrUndefined"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 == null"},"risk":"low","confidence":"high","availableSince":["0.10.0"],"note":"`== null` is true for null and undefined only. A linter that requires === may report it."}}
+      ]
+    },
+    {
+      "id": "util-isNumber",
+      "title": "Replace util.isNumber()",
+      "appliesTo": ["DEP0052"],
+      "guidance": "Use typeof value === 'number'.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isNumber"],"use":"any"},"fix":{"action":{"kind":"expression","template":"typeof $1 === 'number'"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isObject",
+      "title": "Replace util.isObject()",
+      "appliesTo": ["DEP0053"],
+      "guidance": "Use value !== null && typeof value === 'object'.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isObject"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 !== null && typeof $1 === 'object'"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isPrimitive",
+      "title": "Replace util.isPrimitive()",
+      "appliesTo": ["DEP0054"],
+      "guidance": "Use Object(value) !== value.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isPrimitive"],"use":"any"},"fix":{"action":{"kind":"expression","template":"Object($1) !== $1"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isRegExp",
+      "title": "Replace util.isRegExp()",
+      "appliesTo": ["DEP0055"],
+      "guidance": "Use util.types.isRegExp().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isRegExp"],"use":"any"},"fix":{"action":{"kind":"rename","to":"types.isRegExp"},"risk":"low","confidence":"high","availableSince":["10.0.0"]}}
+      ]
+    },
+    {
+      "id": "util-isString",
+      "title": "Replace util.isString()",
+      "appliesTo": ["DEP0056"],
+      "guidance": "Use typeof value === 'string'.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isString"],"use":"any"},"fix":{"action":{"kind":"expression","template":"typeof $1 === 'string'"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isSymbol",
+      "title": "Replace util.isSymbol()",
+      "appliesTo": ["DEP0057"],
+      "guidance": "Use typeof value === 'symbol'.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isSymbol"],"use":"any"},"fix":{"action":{"kind":"expression","template":"typeof $1 === 'symbol'"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-isUndefined",
+      "title": "Replace util.isUndefined()",
+      "appliesTo": ["DEP0058"],
+      "guidance": "Use value === undefined.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["isUndefined"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 === undefined"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "util-log",
+      "title": "Uses util.log()",
+      "appliesTo": ["DEP0059"],
+      "guidance": "Use console.log() and add the timestamp yourself if you need it.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["log"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "util-extend",
+      "title": "Replace util._extend()",
+      "appliesTo": ["DEP0060"],
+      "guidance": "Use Object.assign().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["_extend"],"use":"any"},"fix":{"action":{"kind":"call","to":"Object.assign","minArguments":2,"maxArguments":2,"asValue":false},"risk":"low","confidence":"high","availableSince":["0.10.0"],"note":"Object.assign() also copies the characters of a string source, which util._extend() ignored."}}
+      ]
+    },
+    {
+      "id": "util-print",
+      "title": "Uses util.print()",
+      "appliesTo": ["DEP0026"],
+      "guidance": "Use process.stdout.write().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["print"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "util-puts",
+      "title": "Uses util.puts()",
+      "appliesTo": ["DEP0027"],
+      "guidance": "Use console.log().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["puts"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "util-debug",
+      "title": "Uses util.debug()",
+      "appliesTo": ["DEP0028"],
+      "guidance": "Use console.error().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["debug"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "util-error",
+      "title": "Uses util.error()",
+      "appliesTo": ["DEP0029"],
+      "guidance": "Use console.error().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["error"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "util-to-usv-string",
+      "title": "Uses util.toUSVString()",
+      "appliesTo": ["DEP0175"],
+      "guidance": "Use String.prototype.toWellFormed().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["toUSVString"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "util-types-wasm-module",
+      "title": "Replace util.types.isWebAssemblyCompiledModule()",
+      "appliesTo": ["DEP0177"],
+      "guidance": "Use value instanceof WebAssembly.Module.",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["types.isWebAssemblyCompiledModule"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 instanceof WebAssembly.Module"},"risk":"low","confidence":"high","availableSince":["8.0.0"]}}
+      ]
+    },
+    {
+      "id": "buffer-constructor",
+      "title": "Replace the Buffer() constructor",
+      "appliesTo": ["DEP0005"],
+      "guidance": "Use Buffer.alloc(size) for a number and Buffer.from(value) for anything else. Check that a user cannot choose between the two.",
+      "patterns": [
+        {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":1,"maxArguments":1,"argument":0,"kinds":["number"]}},"fix":{"action":{"kind":"call","to":"Buffer.alloc","minArguments":1,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"],"note":"Buffer.from() and Buffer.alloc() replace the constructor without changing the content."}},
+        {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":1,"maxArguments":2,"argument":0,"kinds":["string"]}},"fix":{"action":{"kind":"call","to":"Buffer.from","minArguments":1,"maxArguments":2,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"],"note":"Buffer.from() and Buffer.alloc() replace the constructor without changing the content."}},
+        {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":1,"maxArguments":1,"argument":0,"kinds":["array"]}},"fix":{"action":{"kind":"call","to":"Buffer.from","minArguments":1,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"],"note":"Buffer.from() and Buffer.alloc() replace the constructor without changing the content."}},
+        {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke"}}
+      ]
+    },
+    {
+      "id": "buffer-slow-buffer",
+      "title": "Replace SlowBuffer",
+      "appliesTo": ["DEP0030"],
+      "guidance": "Use Buffer.allocUnsafeSlow(size).",
+      "patterns": [
+        {"match":{"kind":"member","module":"buffer","names":["SlowBuffer"],"use":"any"},"fix":{"action":{"kind":"call","to":"Buffer.allocUnsafeSlow","minArguments":1,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["5.12.0"]}}
+      ]
+    },
+    {
+      "id": "os-tmpdir",
+      "title": "Rename os.tmpDir() to os.tmpdir()",
+      "appliesTo": ["DEP0022"],
+      "guidance": "Use os.tmpdir().",
+      "patterns": [
+        {"match":{"kind":"member","module":"os","names":["tmpDir"],"use":"any"},"fix":{"action":{"kind":"rename","to":"tmpdir"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "os-network-interfaces",
+      "title": "Rename os.getNetworkInterfaces()",
+      "appliesTo": ["DEP0023"],
+      "guidance": "Use os.networkInterfaces().",
+      "patterns": [
+        {"match":{"kind":"member","module":"os","names":["getNetworkInterfaces"],"use":"any"},"fix":{"action":{"kind":"rename","to":"networkInterfaces"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "async-hooks-current-id",
+      "title": "Rename async_hooks.currentId()",
+      "appliesTo": ["DEP0070"],
+      "guidance": "Use async_hooks.executionAsyncId().",
+      "patterns": [
+        {"match":{"kind":"member","module":"async_hooks","names":["currentId"],"use":"any"},"fix":{"action":{"kind":"rename","to":"executionAsyncId"},"risk":"low","confidence":"high","availableSince":["8.1.0"]}}
+      ]
+    },
+    {
+      "id": "async-hooks-trigger-id",
+      "title": "Rename async_hooks.triggerId()",
+      "appliesTo": ["DEP0071"],
+      "guidance": "Use async_hooks.triggerAsyncId().",
+      "patterns": [
+        {"match":{"kind":"member","module":"async_hooks","names":["triggerId"],"use":"any"},"fix":{"action":{"kind":"rename","to":"triggerAsyncId"},"risk":"low","confidence":"high","availableSince":["8.1.0"]}}
+      ]
+    },
+    {
+      "id": "path-make-long",
+      "title": "Rename path._makeLong()",
+      "appliesTo": ["DEP0080"],
+      "guidance": "Use path.toNamespacedPath().",
+      "patterns": [
+        {"match":{"kind":"member","module":"path","names":["_makeLong"],"use":"any"},"fix":{"action":{"kind":"rename","to":"toNamespacedPath"},"risk":"low","confidence":"high","availableSince":["9.0.0"]}}
+      ]
+    },
+    {
+      "id": "crypto-random-aliases",
+      "title": "Rename crypto random aliases to crypto.randomBytes()",
+      "appliesTo": ["DEP0115"],
+      "guidance": "Use crypto.randomBytes().",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["prng","rng","pseudoRandomBytes"],"use":"any"},"fix":{"action":{"kind":"rename","to":"randomBytes"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "module-create-require",
+      "title": "Rename Module.createRequireFromPath()",
+      "appliesTo": ["DEP0130"],
+      "guidance": "Use module.createRequire() with an absolute path or file URL.",
+      "patterns": [
+        {"match":{"kind":"member","module":"module","names":["createRequireFromPath","Module.createRequireFromPath"],"use":"any"},"fix":{"action":{"kind":"rename","to":"createRequire"},"risk":"medium","confidence":"medium","availableSince":["12.2.0"],"note":"createRequire() rejects relative paths, which createRequireFromPath() accepted."}}
+      ]
+    },
+    {
+      "id": "fs-access-constants",
+      "title": "Use fs.constants for access modes",
+      "appliesTo": ["DEP0176"],
+      "guidance": "Use fs.constants.F_OK, R_OK, W_OK and X_OK.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["F_OK"],"use":"any"},"fix":{"action":{"kind":"rename","to":"constants.F_OK"},"risk":"low","confidence":"high","availableSince":["6.3.0"]}},
+        {"match":{"kind":"member","module":"fs","names":["R_OK"],"use":"any"},"fix":{"action":{"kind":"rename","to":"constants.R_OK"},"risk":"low","confidence":"high","availableSince":["6.3.0"]}},
+        {"match":{"kind":"member","module":"fs","names":["W_OK"],"use":"any"},"fix":{"action":{"kind":"rename","to":"constants.W_OK"},"risk":"low","confidence":"high","availableSince":["6.3.0"]}},
+        {"match":{"kind":"member","module":"fs","names":["X_OK"],"use":"any"},"fix":{"action":{"kind":"rename","to":"constants.X_OK"},"risk":"low","confidence":"high","availableSince":["6.3.0"]}}
+      ]
+    },
+    {
+      "id": "global-alias",
+      "title": "Replace GLOBAL with global",
+      "appliesTo": ["DEP0016"],
+      "guidance": "Use global or globalThis.",
+      "patterns": [
+        {"match":{"kind":"member","module":"global","names":["GLOBAL"],"use":"any"},"fix":{"action":{"kind":"rename","to":"global"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}},
+        {"match":{"kind":"member","module":"global","names":["root"],"use":"any"},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "fs-rmdir-recursive",
+      "title": "Replace recursive fs.rmdir() with fs.rm()",
+      "appliesTo": ["DEP0147","rmdir-recursive-strict"],
+      "guidance": "Use fs.rm() with recursive: true, and force: true if the path may be missing.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["rmdir","promises.rmdir"],"use":"call","when":{"argument":1,"property":"recursive","propertyExcept":[false]}},"fix":{"action":{"kind":"rename","to":"rm","addOption":{"argument":1,"property":"force","value":"true"}},"risk":"medium","confidence":"medium","availableSince":["14.14.0"],"note":"With force: true, a missing path is ignored, as fs.rmdir() did before Node.js 16. Unlike fs.rmdir(), fs.rm() also deletes a file at that path."}},
+        {"match":{"kind":"member","module":"fs","names":["rmdirSync"],"use":"call","when":{"argument":1,"property":"recursive","propertyExcept":[false]}},"fix":{"action":{"kind":"rename","to":"rmSync","addOption":{"argument":1,"property":"force","value":"true"}},"risk":"medium","confidence":"medium","availableSince":["14.14.0"],"note":"With force: true, a missing path is ignored, as fs.rmdir() did before Node.js 16. Unlike fs.rmdir(), fs.rm() also deletes a file at that path."}},
+        {"match":{"kind":"member","module":"fs","names":["rmdirSync","promises.rmdir"],"use":"call","when":{"minArguments":2,"argument":1,"kinds":["unknown"]}},"certainty":"possible"},
+        {"match":{"kind":"member","module":"fs","names":["rmdir"],"use":"call","when":{"minArguments":3,"argument":1,"kinds":["unknown"]}},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "fs-exists",
+      "title": "Uses fs.exists()",
+      "appliesTo": ["DEP0034"],
+      "guidance": "Use fs.access() or fs.stat(). The callback of fs.exists() has no error argument, so it must change too.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["exists"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "fs-lchmod",
+      "title": "Uses fs.lchmod()",
+      "appliesTo": ["DEP0035","DEP0036"],
+      "guidance": "It works only on macOS. Remove it or limit it to that platform.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["lchmod","lchmodSync","promises.lchmod"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "fs-sync-write-stream",
+      "title": "Uses fs.SyncWriteStream",
+      "appliesTo": ["DEP0061"],
+      "guidance": "Use fs.writeSync() or fs.createWriteStream().",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["SyncWriteStream"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "fs-stats-constructor",
+      "title": "Uses the fs.Stats constructor",
+      "appliesTo": ["DEP0180"],
+      "guidance": "Get Stats objects from fs.stat(). Create plain objects in tests.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["Stats"],"use":"invoke"}}
+      ]
+    },
+    {
+      "id": "crypto-create-cipher",
+      "title": "Uses crypto.createCipher() or createDecipher()",
+      "appliesTo": ["DEP0106"],
+      "guidance": "Use crypto.createCipheriv() and createDecipheriv() with a key from crypto.scrypt() and a random initialization vector. Existing encrypted data needs a migration.",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["createCipher","createDecipher"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "crypto-credentials",
+      "title": "Uses crypto credentials",
+      "appliesTo": ["DEP0010","DEP0011"],
+      "guidance": "Use tls.createSecureContext() and tls.SecureContext.",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["createCredentials","Credentials"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "crypto-default-encoding",
+      "title": "Uses crypto.DEFAULT_ENCODING",
+      "appliesTo": ["DEP0091"],
+      "guidance": "Pass the encoding to each call.",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["DEFAULT_ENCODING"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "crypto-fips",
+      "title": "Uses crypto.fips",
+      "appliesTo": ["DEP0093"],
+      "guidance": "Use crypto.getFips() and crypto.setFips().",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["fips"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "crypto-to-buf",
+      "title": "Uses crypto._toBuf()",
+      "appliesTo": ["DEP0114"],
+      "guidance": "Use Buffer.from().",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["_toBuf"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "crypto-pbkdf2-digest",
+      "title": "Uses crypto.pbkdf2() without a digest",
+      "appliesTo": ["DEP0009"],
+      "guidance": "Pass the digest. The old default was 'sha1', so keep it for existing hashes.",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["pbkdf2"],"use":"call","when":{"maxArguments":5}}},
+        {"match":{"kind":"member","module":"crypto","names":["pbkdf2Sync"],"use":"call","when":{"maxArguments":4}}}
+      ]
+    },
+    {
+      "id": "crypto-hash-constructor",
+      "title": "Uses the crypto.Hash constructor",
+      "appliesTo": ["DEP0179"],
+      "guidance": "Use crypto.createHash().",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["Hash"],"use":"invoke"}}
+      ]
+    },
+    {
+      "id": "crypto-hmac-constructor",
+      "title": "Uses the crypto.Hmac constructor",
+      "appliesTo": ["DEP0181"],
+      "guidance": "Use crypto.createHmac().",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["Hmac"],"use":"invoke"}}
+      ]
+    },
+    {
+      "id": "crypto-certificate-constructor",
+      "title": "Uses the crypto.Certificate constructor",
+      "appliesTo": ["DEP0146"],
+      "guidance": "Use the static methods of crypto.Certificate.",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["Certificate"],"use":"invoke"}}
+      ]
+    },
+    {
+      "id": "crypto-shake-length",
+      "title": "Uses SHAKE digests without a length",
+      "appliesTo": ["DEP0198"],
+      "guidance": "Pass { outputLength } as the second argument. The old defaults were 16 bytes for shake128 and 32 for shake256.",
+      "complete": false,
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["createHash"],"use":"call","when":{"maxArguments":1,"argument":0,"values":["shake128","shake256","SHAKE128","SHAKE256"]}}}
+      ]
+    },
+    {
+      "id": "crypto-weak-groups",
+      "title": "Uses weak Diffie-Hellman groups",
+      "appliesTo": ["DEP0167"],
+      "guidance": "Use modp14 or a later group.",
+      "complete": false,
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["getDiffieHellman","createDiffieHellmanGroup","DiffieHellmanGroup"],"use":"invoke","when":{"argument":0,"values":["modp1","modp2","modp5"]}}}
+      ]
+    },
+    {
+      "id": "tls-removed-api",
+      "title": "Uses removed TLS classes",
+      "appliesTo": ["DEP0042","DEP0043","DEP0064"],
+      "guidance": "Use tls.TLSSocket.",
+      "patterns": [
+        {"match":{"kind":"member","module":"tls","names":["CryptoStream","SecurePair","createSecurePair"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "tls-parse-cert-string",
+      "title": "Uses tls.parseCertString()",
+      "appliesTo": ["DEP0076"],
+      "guidance": "Use the fields that getPeerCertificate() returns.",
+      "patterns": [
+        {"match":{"kind":"member","module":"tls","names":["parseCertString"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "tls-npn",
+      "title": "Uses tls.convertNPNProtocols()",
+      "appliesTo": ["DEP0107"],
+      "guidance": "Use ALPN with the ALPNProtocols option.",
+      "patterns": [
+        {"match":{"kind":"member","module":"tls","names":["convertNPNProtocols"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "net-simultaneous-accepts",
+      "title": "Uses net._setSimultaneousAccepts()",
+      "appliesTo": ["DEP0121"],
+      "guidance": "Remove the call. It has no replacement.",
+      "patterns": [
+        {"match":{"kind":"member","module":"net","names":["_setSimultaneousAccepts"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "timers-enroll",
+      "title": "Uses internal timer functions",
+      "appliesTo": ["DEP0095","DEP0096","DEP0126","DEP0127"],
+      "guidance": "Use setTimeout(), clearTimeout() and timeout.refresh().",
+      "patterns": [
+        {"match":{"kind":"member","module":"timers","names":["enroll","unenroll","active","_unrefActive"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "vm-debug-context",
+      "title": "Uses vm.runInDebugContext()",
+      "appliesTo": ["DEP0069"],
+      "guidance": "Use the inspector module.",
+      "patterns": [
+        {"match":{"kind":"member","module":"vm","names":["runInDebugContext"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "assert-fail-arguments",
+      "title": "Uses assert.fail() with several arguments",
+      "appliesTo": ["DEP0094"],
+      "guidance": "Pass one message, or use a specific assertion.",
+      "patterns": [
+        {"match":{"kind":"member","module":"assert","names":["fail","strict.fail"],"use":"call","when":{"minArguments":2}}}
+      ]
+    },
+    {
+      "id": "assert-call-tracker",
+      "title": "Uses assert.CallTracker",
+      "appliesTo": ["DEP0173"],
+      "guidance": "Use mock functions from node:test.",
+      "patterns": [
+        {"match":{"kind":"member","module":"assert","names":["CallTracker","strict.CallTracker"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "async-hooks-id-scope",
+      "title": "Uses async_hooks.runInAsyncIdScope()",
+      "appliesTo": ["DEP0086"],
+      "guidance": "Use AsyncResource.runInAsyncScope().",
+      "patterns": [
+        {"match":{"kind":"member","module":"async_hooks","names":["runInAsyncIdScope"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "repl-magic-mode",
+      "title": "Uses repl.REPL_MODE_MAGIC",
+      "appliesTo": ["DEP0065"],
+      "guidance": "Use repl.REPL_MODE_SLOPPY.",
+      "complete": false,
+      "patterns": [
+        {"match":{"kind":"member","module":"repl","names":["REPL_MODE_MAGIC"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "repl-builtin-libs",
+      "title": "Uses the REPL's module list",
+      "appliesTo": ["DEP0142","DEP0191"],
+      "guidance": "Use module.builtinModules.",
+      "patterns": [
+        {"match":{"kind":"member","module":"repl","names":["_builtinLibs","builtinModules"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "module-debug",
+      "title": "Uses Module._debug()",
+      "appliesTo": ["DEP0077"],
+      "guidance": "Use util.debuglog().",
+      "patterns": [
+        {"match":{"kind":"member","module":"module","names":["_debug","Module._debug"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "module-register",
+      "title": "Uses module.register()",
+      "appliesTo": ["DEP0205"],
+      "guidance": "Use module.registerHooks().",
+      "patterns": [
+        {"match":{"kind":"member","module":"module","names":["register","Module.register"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "url-parse",
+      "title": "Uses url.parse()",
+      "appliesTo": ["DEP0169","DEP0116"],
+      "guidance": "Use new URL(). It throws on invalid input, needs a base for relative addresses, and names some properties differently.",
+      "patterns": [
+        {"match":{"kind":"member","module":"url","names":["parse"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "child-process-shell-args",
+      "title": "Uses child processes with arguments and a shell",
+      "appliesTo": ["DEP0190"],
+      "guidance": "Remove the shell option, or pass one command string that you have escaped yourself.",
+      "complete": false,
+      "patterns": [
+        {"match":{"kind":"member","module":"child_process","names":["spawn","spawnSync","execFile","execFileSync"],"use":"call","when":{"argument":2,"property":"shell","propertyExcept":[false,""]}}}
+      ]
+    },
+    {
+      "id": "child-process-empty-shell",
+      "title": "Uses an empty shell option",
+      "appliesTo": ["DEP0196"],
+      "guidance": "Remove the option, or set it to false.",
+      "complete": false,
+      "patterns": [
+        {"match":{"kind":"member","module":"child_process","names":["spawn","spawnSync","exec","execSync","execFile","execFileSync"],"use":"call","when":{"argument":1,"property":"shell","propertyValues":[""]}}},
+        {"match":{"kind":"member","module":"child_process","names":["spawn","spawnSync","exec","execSync","execFile","execFileSync"],"use":"call","when":{"argument":2,"property":"shell","propertyValues":[""]}}}
+      ]
+    },
+    {
+      "id": "sqlite-old-names",
+      "title": "Uses old sqlite class names",
+      "appliesTo": ["DEP0210","DEP0211"],
+      "guidance": "Use Database and Statement.",
+      "patterns": [
+        {"match":{"kind":"member","module":"sqlite","names":["DatabaseSync","StatementSync"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "zlib-classes-new",
+      "title": "Create zlib classes with new",
+      "appliesTo": ["DEP0184"],
+      "guidance": "Add new, or use the matching create function.",
+      "patterns": [
+        {"match":{"kind":"member","module":"zlib","names":["Deflate","DeflateRaw","Gunzip","Gzip","Inflate","InflateRaw","Unzip","BrotliCompress","BrotliDecompress","ZstdCompress","ZstdDecompress"],"use":"call"},"fix":{"action":{"kind":"add-new"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "repl-classes-new",
+      "title": "Create repl classes with new",
+      "appliesTo": ["DEP0185"],
+      "guidance": "Add new.",
+      "patterns": [
+        {"match":{"kind":"member","module":"repl","names":["REPLServer","Recoverable"],"use":"call"},"fix":{"action":{"kind":"add-new"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "http-classes-new",
+      "title": "Create http classes with new",
+      "appliesTo": ["DEP0195"],
+      "guidance": "Add new.",
+      "patterns": [
+        {"match":{"kind":"member","module":"http","names":["OutgoingMessage","IncomingMessage","ServerResponse","ClientRequest","Server","Agent"],"use":"call"},"fix":{"action":{"kind":"add-new"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "process-assert",
+      "title": "Uses process.assert()",
+      "appliesTo": ["DEP0100"],
+      "guidance": "Use the assert module.",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["assert"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "process-binding",
+      "title": "Uses process.binding()",
+      "appliesTo": ["DEP0111","DEP0103","DEP0119"],
+      "guidance": "Use the public API for the same purpose. If a dependency needs it, upgrade the dependency.",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["binding"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "process-tick-callback",
+      "title": "Uses process._tickCallback",
+      "appliesTo": ["DEP0134"],
+      "guidance": "Use process.nextTick() or queueMicrotask().",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["_tickCallback"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "process-active-handles",
+      "title": "Uses process._getActiveHandles() or _getActiveRequests()",
+      "appliesTo": ["DEP0161"],
+      "guidance": "Use process.getActiveResourcesInfo().",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["_getActiveHandles","_getActiveRequests"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "process-main-module",
+      "title": "Uses process.mainModule",
+      "appliesTo": ["DEP0138"],
+      "guidance": "Use require.main.",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["mainModule"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "process-umask",
+      "title": "Uses process.umask() without an argument",
+      "appliesTo": ["DEP0139"],
+      "guidance": "Pass a mask, or read it only at startup before other threads run.",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["umask"],"use":"call","when":{"maxArguments":0}}}
+      ]
+    },
+    {
+      "id": "process-multiple-resolves",
+      "title": "Uses the multipleResolves event",
+      "appliesTo": ["DEP0160"],
+      "guidance": "Remove the listener. The event has no replacement.",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["on","once","addListener","prependListener"],"use":"call","when":{"argument":0,"values":["multipleResolves"]}}}
+      ]
+    },
+    {
+      "id": "process-features",
+      "title": "Uses constant process.features values",
+      "appliesTo": ["DEP0188","DEP0189"],
+      "guidance": "These values are always true in supported releases, so remove the check.",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["features.ipv6","features.uv","features.tls_alpn","features.tls_ocsp","features.tls_sni"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "module-parent",
+      "title": "Uses module.parent",
+      "appliesTo": ["DEP0144"],
+      "guidance": "Use require.main === module to detect the entry file, or require.cache to find other modules.",
+      "patterns": [
+        {"match":{"kind":"member","module":"global","names":["module.parent"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "require-extensions",
+      "title": "Uses require.extensions",
+      "appliesTo": ["DEP0039"],
+      "guidance": "Compile files before running them, or use module.registerHooks().",
+      "patterns": [
+        {"match":{"kind":"member","module":"global","names":["require.extensions"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "intl-break-iterator",
+      "title": "Uses Intl.v8BreakIterator",
+      "appliesTo": ["DEP0017"],
+      "guidance": "Use Intl.Segmenter.",
+      "patterns": [
+        {"match":{"kind":"member","module":"global","names":["Intl.v8BreakIterator"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "module-sys",
+      "title": "Replace the sys module with util",
+      "appliesTo": ["DEP0025"],
+      "guidance": "Use the util module.",
+      "patterns": [
+        {"match":{"kind":"module","names":["sys"]},"fix":{"action":{"kind":"module","to":"util"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}}
+      ]
+    },
+    {
+      "id": "module-internal-streams",
+      "title": "Load stream classes from the stream module",
+      "appliesTo": ["DEP0193"],
+      "guidance": "Use the classes of the stream module.",
+      "patterns": [
+        {"match":{"kind":"module","names":["_stream_duplex"]},"fix":{"action":{"kind":"module","to":"stream","property":"Duplex"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}},
+        {"match":{"kind":"module","names":["_stream_passthrough"]},"fix":{"action":{"kind":"module","to":"stream","property":"PassThrough"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}},
+        {"match":{"kind":"module","names":["_stream_readable"]},"fix":{"action":{"kind":"module","to":"stream","property":"Readable"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}},
+        {"match":{"kind":"module","names":["_stream_transform"]},"fix":{"action":{"kind":"module","to":"stream","property":"Transform"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}},
+        {"match":{"kind":"module","names":["_stream_writable"]},"fix":{"action":{"kind":"module","to":"stream","property":"Writable"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}},
+        {"match":{"kind":"module","names":["_stream_wrap"]}}
+      ]
+    },
+    {
+      "id": "module-stream-wrap",
+      "title": "Uses the internal _stream_wrap module",
+      "appliesTo": ["DEP0125"],
+      "guidance": "It has no replacement. Use the public net and tls APIs.",
+      "patterns": [
+        {"match":{"kind":"module","names":["_stream_wrap"]}}
+      ]
+    },
+    {
+      "id": "module-internal-tls",
+      "title": "Uses internal tls modules",
+      "appliesTo": ["DEP0192"],
+      "guidance": "Use the tls module.",
+      "patterns": [
+        {"match":{"kind":"module","names":["_tls_common","_tls_wrap"]}}
+      ]
+    },
+    {
+      "id": "module-internal-http",
+      "title": "Uses internal http modules",
+      "appliesTo": ["DEP0199"],
+      "guidance": "Use the http module.",
+      "patterns": [
+        {"match":{"kind":"module","names":["_http_agent","_http_client","_http_common","_http_incoming","_http_outgoing","_http_server"]}}
+      ]
+    },
+    {
+      "id": "module-punycode",
+      "title": "Uses the built-in punycode module",
+      "appliesTo": ["DEP0040"],
+      "guidance": "Install the punycode package and load it as 'punycode/', or use url.domainToASCII() and domainToUnicode().",
+      "patterns": [
+        {"match":{"kind":"module","names":["punycode"]}}
+      ]
+    },
+    {
+      "id": "module-constants",
+      "title": "Uses the constants module",
+      "appliesTo": ["DEP0008"],
+      "guidance": "Use the constants property of fs, os, crypto or zlib.",
+      "patterns": [
+        {"match":{"kind":"module","names":["constants"]}}
+      ]
+    },
+    {
+      "id": "module-domain",
+      "title": "Uses the domain module",
+      "appliesTo": ["DEP0032"],
+      "guidance": "Handle errors where they occur, and use AsyncLocalStorage to keep context.",
+      "patterns": [
+        {"match":{"kind":"module","names":["domain"]}}
+      ]
+    },
+    {
+      "id": "module-linklist",
+      "title": "Uses the internal _linklist module",
+      "appliesTo": ["DEP0002"],
+      "guidance": "Use an array or a package from npm.",
+      "patterns": [
+        {"match":{"kind":"module","names":["_linklist"]}}
+      ]
+    },
+    {
+      "id": "module-v8-tools",
+      "title": "Uses internal modules that were removed",
+      "appliesTo": ["DEP0084"],
+      "guidance": "Remove the v8/tools modules. Install node-inspect as a dependency if you need it.",
+      "patterns": [
+        {"match":{"kind":"module","names":["v8/tools/codemap","v8/tools/consarray","v8/tools/csvparser","v8/tools/logreader","v8/tools/profile_view","v8/tools/profile","v8/tools/SourceMap","v8/tools/splaytree","v8/tools/tickprocessor-driver","v8/tools/tickprocessor","node-inspect/lib/_inspect","node-inspect/lib/internal/inspect_client","node-inspect/lib/internal/inspect_repl"]}}
+      ]
+    },
+    {
+      "id": "import-assertions",
+      "title": "Replace assert with with in imports",
+      "appliesTo": ["import-assertions-removed"],
+      "guidance": "Use with instead of assert.",
+      "patterns": [
+        {"match":{"kind":"import-assertion"},"fix":{"action":{"kind":"import-attribute"},"risk":"low","confidence":"high","availableSince":["18.20.0","20.10.0","21.0.0"],"note":"Build tools and linters must support import attributes too."}}
+      ]
+    },
+    {
+      "id": "http-headers-properties",
+      "title": "May use private header properties",
+      "appliesTo": ["DEP0066"],
+      "guidance": "Use getHeaders(), getHeader() and getHeaderNames().",
+      "patterns": [
+        {"match":{"kind":"property","names":["_headers","_headerNames"]}}
+      ]
+    },
+    {
+      "id": "http-render-headers",
+      "title": "May use response._renderHeaders()",
+      "appliesTo": ["DEP0067"],
+      "guidance": "Remove the call. It has no replacement.",
+      "patterns": [
+        {"match":{"kind":"property","names":["_renderHeaders"]}}
+      ]
+    },
+    {
+      "id": "http-write-header",
+      "title": "May use response.writeHeader()",
+      "appliesTo": ["DEP0063"],
+      "guidance": "Use response.writeHead().",
+      "patterns": [
+        {"match":{"kind":"property","names":["writeHeader"]}}
+      ]
+    },
+    {
+      "id": "cluster-suicide",
+      "title": "May use worker.suicide",
+      "appliesTo": ["DEP0007"],
+      "guidance": "Use worker.exitedAfterDisconnect.",
+      "patterns": [
+        {"match":{"kind":"property","names":["suicide"]}}
+      ]
+    },
+    {
+      "id": "decipher-finaltol",
+      "title": "May use decipher.finaltol()",
+      "appliesTo": ["DEP0105"],
+      "guidance": "Use decipher.final().",
+      "patterns": [
+        {"match":{"kind":"property","names":["finaltol"]}}
+      ]
+    },
+    {
+      "id": "repl-removed-members",
+      "title": "May use removed REPLServer members",
+      "appliesTo": ["DEP0024","DEP0074","DEP0075","DEP0078"],
+      "guidance": "Use clearBufferedCommand() for bufferedCommand. The others have no replacement.",
+      "patterns": [
+        {"match":{"kind":"property","names":["convertToContext","bufferedCommand","parseREPLKeyword","turnOffEditorMode"]}}
+      ]
+    },
+    {
+      "id": "async-resource-emit",
+      "title": "May use AsyncResource.emitBefore() or emitAfter()",
+      "appliesTo": ["DEP0098"],
+      "guidance": "Use runInAsyncScope().",
+      "patterns": [
+        {"match":{"kind":"property","names":["emitBefore","emitAfter"]}}
+      ]
+    },
+    {
+      "id": "transform-state",
+      "title": "May use transform._transformState",
+      "appliesTo": ["DEP0143"],
+      "guidance": "Use the public stream API.",
+      "patterns": [
+        {"match":{"kind":"property","names":["_transformState"]}}
+      ]
+    },
+    {
+      "id": "server-listen2",
+      "title": "May use server._listen2",
+      "appliesTo": ["DEP0208"],
+      "guidance": "Use server.listen().",
+      "patterns": [
+        {"match":{"kind":"property","names":["_listen2"]}}
+      ]
+    },
+    {
+      "id": "string-require-esm",
+      "title": "Mentions ERR_REQUIRE_ESM",
+      "appliesTo": ["require-esm"],
+      "guidance": "Check code that relies on this error. require() can now load ES modules.",
+      "patterns": [
+        {"match":{"kind":"string","values":["ERR_REQUIRE_ESM"]}}
+      ]
+    },
+    {
+      "id": "string-invalid-callback",
+      "title": "Mentions ERR_INVALID_CALLBACK",
+      "appliesTo": ["DEP0159"],
+      "guidance": "Check for ERR_INVALID_ARG_TYPE instead.",
+      "patterns": [
+        {"match":{"kind":"string","values":["ERR_INVALID_CALLBACK"]}}
+      ]
+    },
+    {
+      "id": "http-server-creation",
+      "title": "Creates an HTTP server",
+      "appliesTo": ["http-request-timeout","http-host-header-required"],
+      "guidance": "Check that slow uploads and custom clients still work with this server.",
+      "complete": false,
+      "patterns": [
+        {"match":{"kind":"member","module":"http","names":["createServer","Server"],"use":"invoke"},"certainty":"possible"},
+        {"match":{"kind":"member","module":"https","names":["createServer","Server"],"use":"invoke"},"certainty":"possible"}
+      ]
+    }
+  ]
+}

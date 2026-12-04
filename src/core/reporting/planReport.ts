@@ -1,3 +1,4 @@
+import type { MigrationSessionState } from "../../models/migration";
 import type {
   ConfigurationChange,
   DependencyAssessment,
@@ -5,24 +6,27 @@ import type {
   FindingStatus,
   MigrationPlan,
   MigrationStage,
-  PlanningState,
 } from "../../models/migrationPlan";
+import type { ReviewedChange } from "../../models/sourceAnalysis";
 import { escapeMarkdown, section } from "./markdown";
 
 const MAX_LISTED_PACKAGES = 50;
+const MAX_LISTED_EVIDENCE = 10;
+
+type PlanReportInput = Pick<MigrationSessionState, "planning" | "codeChanges">;
 
 const GROUPS: readonly { status: FindingStatus; title: string; introduction: string }[] = [
   { status: "affected", title: "Found in this project", introduction: "The project files show that these changes apply." },
-  { status: "review", title: "Needs your review", introduction: "Project files cannot answer these." },
+  { status: "review", title: "Needs your review", introduction: "CIMP cannot decide whether these apply." },
   {
     status: "not-checked",
-    title: "Depends on your source code",
+    title: "Not checked",
     introduction:
-      "CIMP does not analyze source code yet, so it does not know whether your code uses these. Search for each one, breaking changes first.",
+      "CIMP has no source-code rule for these, or could not read every file. Check your code for each one, breaking changes first.",
   },
 ];
 
-export function renderMigrationPlan(planning: PlanningState): string {
+export function renderMigrationPlan({ planning, codeChanges }: PlanReportInput): string {
   if (planning.status === "unavailable") {
     return `# CIMP migration plan\n\n${escapeMarkdown(planning.reason)}\n`;
   }
@@ -37,9 +41,11 @@ export function renderMigrationPlan(planning: PlanningState): string {
     "| --- | --- |",
     `| Changes found in this project | ${summary.affected} |`,
     `| Changes that need your review | ${summary.review} |`,
-    `| Changes that depend on your source code (not checked) | ${summary.notChecked} |`,
+    `| Changes that were not checked | ${summary.notChecked} |`,
     `| Changes checked, with no use found | ${summary.notFound} |`,
     `| Open breaking changes | ${summary.openBreaking} |`,
+    `| Automatic code changes to review | ${summary.codeChanges} |`,
+    `| Code to change by hand | ${summary.manualCodeTasks} |`,
     `| Configuration changes | ${summary.configurationChanges} |`,
     `| Packages that exclude a version on this path | ${summary.excludedDependencies} |`,
     "",
@@ -49,11 +55,14 @@ export function renderMigrationPlan(planning: PlanningState): string {
   section(lines, "What CIMP does not know", plan.knowledgeGaps.map(escapeMarkdown));
   section(lines, "Assumptions", plan.assumptions.map(escapeMarkdown));
   section(lines, "Affected files", plan.affectedFiles.map(escapeMarkdown));
-  plan.stages.forEach((stage, index) => renderStage(lines, stage, plan.stages.length > 1 ? index + 1 : undefined));
+  const reviewed = new Map(codeChanges.map((item) => [item.change.id, item]));
+  plan.stages.forEach((stage, index) =>
+    renderStage(lines, stage, reviewed, plan.stages.length > 1 ? index + 1 : undefined),
+  );
   return `${lines.join("\n")}\n`;
 }
 
-export function renderPlanComparison(planning: PlanningState): string {
+export function renderPlanComparison({ planning }: Pick<PlanReportInput, "planning">): string {
   if (planning.status === "unavailable") {
     return `# CIMP plan comparison\n\n${escapeMarkdown(planning.reason)}\n`;
   }
@@ -70,7 +79,9 @@ export function renderPlanComparison(planning: PlanningState): string {
     row("Rounds of testing", (plan) => plan.stages.length),
     row("Found in this project", (plan) => plan.summary.affected),
     row("Needs review", (plan) => plan.summary.review),
-    row("Depends on source code", (plan) => plan.summary.notChecked),
+    row("Not checked", (plan) => plan.summary.notChecked),
+    row("Automatic code changes", (plan) => plan.summary.codeChanges),
+    row("Code to change by hand", (plan) => plan.summary.manualCodeTasks),
     row("Open breaking changes", (plan) => plan.summary.openBreaking),
     row("Configuration changes", (plan) => plan.summary.configurationChanges),
     row("Overall risk", (plan) => plan.risk),
@@ -89,7 +100,12 @@ export function renderPlanComparison(planning: PlanningState): string {
   return `${lines.join("\n")}\n`;
 }
 
-function renderStage(lines: string[], stage: MigrationStage, position: number | undefined): void {
+function renderStage(
+  lines: string[],
+  stage: MigrationStage,
+  reviewed: ReadonlyMap<string, ReviewedChange>,
+  position: number | undefined,
+): void {
   const prefix = position === undefined ? "" : `Stage ${position}: `;
   lines.push(
     "",
@@ -103,6 +119,7 @@ function renderStage(lines: string[], stage: MigrationStage, position: number | 
   if (stage.ruleConflicts.length > 0) {
     subsection(lines, "Conflicting advice", stage.ruleConflicts.map(escapeMarkdown));
   }
+  renderCode(lines, stage, reviewed);
   for (const { status, title, introduction } of GROUPS) {
     const findings = stage.findings.filter((finding) => finding.status === status);
     if (findings.length === 0) {
@@ -138,6 +155,32 @@ function renderStage(lines: string[], stage: MigrationStage, position: number | 
   );
 }
 
+function renderCode(lines: string[], stage: MigrationStage, reviewed: ReadonlyMap<string, ReviewedChange>): void {
+  const changes = stage.codeChanges.flatMap(({ changeId }) => reviewed.get(changeId) ?? []);
+  if (changes.length > 0) {
+    lines.push(
+      "",
+      `### Automatic code changes (${changes.length})`,
+      "",
+      "Preview and approve these in the CIMP view. This version does not write them to your files.",
+      "",
+      "| Place | Change | Risk | Confidence | Before the upgrade | Decision |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...changes.map(
+        ({ change, decision, worksOnSource }) =>
+          `| ${escapeMarkdown(`${change.file}:${change.line}`)} | ${escapeMarkdown([change.title, change.note].filter(Boolean).join(". "))} | ${change.risk} | ${change.confidence} | ${worksOnSource ? "works" : "needs the new version"} | ${decision} |`,
+      ),
+    );
+  }
+  if (stage.manualCodeTasks.length > 0) {
+    subsection(
+      lines,
+      `Code to change by hand (${stage.manualCodeTasks.length})`,
+      stage.manualCodeTasks.map(({ file, line, api, reason }) => escapeMarkdown(`${file}:${line}: ${api}. ${reason}`)),
+    );
+  }
+}
+
 function renderFinding({ rule, status, evidence, explanation }: Finding): string {
   const releases = rule.effectiveIn.join(", ");
   const [reference] = rule.references;
@@ -147,7 +190,10 @@ function renderFinding({ rule, status, evidence, explanation }: Finding): string
     `  *What to do:* ${escapeMarkdown(rule.transformation.guidance)}`,
     ...(status === "affected" ? [`  *To undo:* ${escapeMarkdown(rule.rollback)}`] : []),
     evidence.length > 0
-      ? `  *Evidence:* ${evidence.map((item) => escapeMarkdown(item.detail)).join("; ")}`
+      ? `  *Evidence:* ${evidence
+          .slice(0, MAX_LISTED_EVIDENCE)
+          .map((item) => escapeMarkdown(item.detail))
+          .join("; ")}${evidence.length > MAX_LISTED_EVIDENCE ? `; and ${evidence.length - MAX_LISTED_EVIDENCE} more` : ""}`
       : `  *${escapeMarkdown(explanation)}*`,
     `  *Risk:* ${rule.risk}. *Confidence:* ${rule.confidence}. [Source](${reference}) \`${rule.id}\``,
   ];

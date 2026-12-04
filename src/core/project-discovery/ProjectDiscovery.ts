@@ -59,7 +59,10 @@ export class ProjectDiscovery implements ProjectDiscoverer {
       scannedFileCount: scan.scannedFileCount,
       truncated: scan.truncated,
       languages: scan.languages,
-      files: scan.files,
+      files: {
+        ...scan.files,
+        sourceFiles: scan.files.sourceFiles.filter((file) => isInScope(file, projectRoot, scan.packageDirectories)),
+      },
       packageManifest,
       tools: findTools(manifest, manifestPath, declared, scan, projectRoot),
       runtimeFlags: await findFlags(files, manifest, manifestPath, scan, projectRoot, warnings),
