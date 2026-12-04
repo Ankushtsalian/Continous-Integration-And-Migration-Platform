@@ -129,6 +129,11 @@ flowchart LR
     MS --> SA["SourceAnalyzer"]
     SA --> WF
     SA --> RR
+    MS --> EX["MigrationExecutor"]
+    EX --> WW["WorkspaceWriter (write guard)"]
+    EX --> ST["RunStore (snapshots outside the project)"]
+    MS --> PV["ProjectValidation"]
+    PV --> PR["Process runner"]
 ```
 
 - **`MigrationSession`** publishes immutable state. It caches the analysis, so changing versions, strategy or scope never rescans the project.
@@ -141,8 +146,6 @@ flowchart LR
 - **`RuleRegistry`** holds all rules. It rejects duplicate ids, unknown references and circular requirements when it loads. It returns the applicable rules in order, without superseded ones, and reports conflicts.
 - **Project detectors** decide whether a rule affects the project, with one detector per detection kind. Rules choose a kind, so a new rule needs no code.
 
-Interfaces for validation and rollback will be added with their implementations, so that each one is shaped by working code.
-
 ### Source analysis
 
 `SourceCodeAnalyzer` runs once per analysis, for every source rule. Its result does not depend on the selected versions, so changing the target needs no new scan. For each file:
@@ -153,7 +156,7 @@ Interfaces for validation and rollback will be added with their implementations,
 4. **Match and fix.** A rule names an API, optional conditions on the call, and one of a fixed set of fix actions. Rules contain no code, so a new rule needs no change to the engine. A fix that cannot be proven safe returns a reason, which becomes a manual task.
 5. **Verify.** Edits replace only the changed text. The combined result is parsed again, and if it is not valid, every proposal for that file becomes a manual task.
 
-A `CodeChange` holds text edits, the hash of the file it was made for, risk, confidence, and the releases that first had the replacement. The planner offers it in the first stage whose release has the replacement. Edits can be inverted, which Phase 4 needs for rollback.
+A `CodeChange` holds text edits, the hash of the file it was made for, risk, confidence, and the releases that first had the replacement. The planner offers it in the first stage whose release has the replacement. Configuration changes have the same form, so review, preview and execution treat both alike.
 
 `MigrationSession` holds the decisions. A change starts as pending. A high-risk change is approved only with its own confirmation, which the core enforces and not only the user interface. The id of a change contains the file hash, so a decision never carries over to edited code. A preview reads the file again and refuses if the hash differs.
 
@@ -177,6 +180,29 @@ A direct plan compares source and target once. A sequential plan does the same b
 | `not-checked` | No source rule covers it, or not every source file could be analyzed |
 
 Each rule pack declares which release lines it covers. The planner turns missing coverage into stated gaps, so absent knowledge never looks like a clean result.
+
+### Configuration changes
+
+`locateVersions` finds the characters that state a version. It replaces a candidate with a version that nothing declares and parses the file again. The candidate counts only if exactly the intended declarations changed. The detection parsers therefore also prove the edits, and no second description of each file format is needed. One place can decide several declarations, such as a Dockerfile `ARG`. It is changed only if all of them should get the same version.
+
+### Execution and rollback
+
+`MigrationExecutor` applies changes in this order:
+
+1. Read every file, compare it with the hash that was reviewed, compute the new content in memory, and parse it. Any problem stops here, before the first write.
+2. Save the original bytes and a run record with the status `applying`.
+3. Replace each file through a temporary file and a rename. The content is compared again just before the rename.
+4. Set the status to `applied`. If a write fails, put back what was written and set `failed`.
+
+A record holds the hash of each file before and after. The state of a file always follows from its current content: it is the original, the migrated version, or someone else's edit. This needs no journal that could be wrong after a crash. A run that is still `applying` when an analysis finds it was interrupted, and blocks new runs until it is restored or kept.
+
+A rollback writes only where the current content is exactly what CIMP wrote. Everything else is a conflict, which is reported and left alone.
+
+After a run that changes version declarations, the session keeps the old source version (`origin: "migration"`). Otherwise the source would equal the target, and the remaining work would disappear from the plan.
+
+### Validation
+
+`ProjectValidator` builds a list of checks, and the developer selects those that run project code. Tools are started directly with a Node.js executable and a file from the workspace's `node_modules`, without a shell. npm comes from the same installation as the runtime. Build and test scripts run only on the target version. Type check and lint may use another runtime, and the result says so. Anything that could not run is `not-available`, and a tool that breaks is `failed`.
 
 ## 5. Migration Workflow
 
@@ -275,11 +301,14 @@ src/
     project-discovery/       scanner, tools, flags
     version-management/      version parsing, detection, catalog, targets, runtime probe
     reporting/               Markdown reports
-    workspace/               read guard and secret-file rules
+    migration-executor/      applying and rolling back changes
+    workspace/               read and write guards, encodings, secret-file rules
   codemod/                   parser/, transformer/, generator/ and SourceCodeAnalyzer
   configuration/             parsers: runtime-config/, docker/, ci-cd/; proposed changes
   dependency/                lockfile-analyzer/, compatibility/
   rules/                     loader/, registry/, matcher/
+  rollback/                  snapshots and run records
+  validation/                checks, local tools, process runner
   models/                    shared data types
   utils/
 migration-rules/node/
@@ -293,7 +322,7 @@ scripts/                     bundling, data generation, VS Code smoke test
 test/                        unit/, integration/, vscode/, fixtures/
 ```
 
-`commands/`, `providers/` and `extension.ts` may import `vscode`; nothing else may. `test/unit/architecture.test.cjs` enforces this, the absence of circular imports, which modules may start processes, that no module writes files, and that only `codemod/` uses the TypeScript compiler. The compiler is loaded on the first analysis, not at activation.
+`commands/`, `providers/` and `extension.ts` may import `vscode`; nothing else may. `test/unit/architecture.test.cjs` enforces this, the absence of circular imports, which modules may start processes or write files, and that only `codemod/` uses the TypeScript compiler. The compiler is loaded on the first analysis, not at activation.
 
 ## 9. Implementation Plan
 
@@ -302,7 +331,7 @@ test/                        unit/, integration/, vscode/, fixtures/
 | 1. Foundation | Activation, sidebar, discovery, source version detection, target selection, tests | Implemented |
 | 2. Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans, comparison | Implemented |
 | 3. AST codemods | Parser, transformations, preview and approval, first automated rules | Implemented |
-| 4. Execution, validation, rollback | Snapshots, applying approved changes, configuration migration, local validation | Next |
-| 5. Dashboard and expansion | Webview, history, more rule packs, local rule import | Planned |
+| 4. Execution, validation, rollback | Snapshots, applying approved changes, configuration migration, local validation | Implemented |
+| 5. Dashboard and expansion | Webview, history, more rule packs, local rule import | Next |
 
 Each phase must compile and pass its tests before the next one begins.

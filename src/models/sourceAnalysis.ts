@@ -21,7 +21,7 @@ export interface BindingRemoval {
   readonly whenEmpty: TextSpan;
 }
 
-/** One reviewable change in one file. It is applied completely or not at all. */
+/** One reviewable change in one source or configuration file. It is applied completely or not at all. */
 export interface CodeChange {
   /** Contains the content hash, so a decision never carries over to changed code. */
   readonly id: string;
@@ -67,4 +67,6 @@ export interface ReviewedChange {
   readonly decision: ChangeDecision;
   /** The result also runs on the source version, so it can be applied before the upgrade. */
   readonly worksOnSource: boolean;
+  /** Set when the change belongs to a later stage and must not be applied yet. */
+  readonly waitsForStage?: number;
 }

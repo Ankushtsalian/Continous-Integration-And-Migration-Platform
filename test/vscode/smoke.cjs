@@ -59,6 +59,50 @@ exports.run = async () => {
   await vscode.commands.executeCommand("cimp.resetChange", first);
   assert.deepEqual(decisions(), ["pending", "rejected"]);
   assert.equal(await readFile(), before);
+
+  // Apply, validate, compare and roll back. The test answers the dialogs.
+  const { showInformationMessage, showWarningMessage } = vscode.window;
+  const questions = [];
+  let answer;
+  vscode.window.showWarningMessage = async (message) => (questions.push(message), answer);
+  vscode.window.showInformationMessage = async (message) => void questions.push(message);
+  try {
+    await vscode.commands.executeCommand("cimp.approveChange", first);
+    await vscode.commands.executeCommand("cimp.applyApprovedChanges");
+    assert.match(questions[0], /Apply 1 approved changes to 1 files\?/);
+    assert.equal(await readFile(), before, "a dismissed dialog applies nothing");
+
+    const document = await vscode.workspace.openTextDocument(file);
+    const editor = await vscode.window.showTextDocument(document);
+    await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), "// unsaved\n"));
+    answer = "Apply";
+    await vscode.commands.executeCommand("cimp.applyApprovedChanges");
+    assert.match(questions.at(-1), /Save or revert/);
+    assert.equal(await readFile(), before);
+    await vscode.commands.executeCommand("workbench.action.files.revert");
+
+    await vscode.commands.executeCommand("cimp.applyApprovedChanges");
+    assert.match(await readFile(), /typeof value === 'boolean'/);
+    const [run] = api.getState().runs;
+    assert.equal(run.status, "applied");
+
+    await vscode.commands.executeCommand("cimp.validateProject", []);
+    const syntax = api.getState().validation.results.find((item) => item.title === "Syntax of changed files");
+    assert.equal(syntax.status, "passed");
+    await vscode.commands.executeCommand("cimp.showValidationReport");
+
+    await vscode.commands.executeCommand("cimp.compareWithSnapshot", { runId: run.id, runFile: "src/legacy.js" });
+    const comparison = vscode.window.tabGroups.activeTabGroup.activeTab.input;
+    assert.equal(comparison.original.scheme, "cimp-snapshot");
+    assert.equal((await vscode.workspace.openTextDocument(comparison.original)).getText(), before);
+
+    answer = "Roll Back";
+    await vscode.commands.executeCommand("cimp.rollbackMigration", { runId: run.id });
+    assert.equal(await readFile(), before);
+    assert.equal(api.getState().runs[0].status, "rolled-back");
+  } finally {
+    Object.assign(vscode.window, { showInformationMessage, showWarningMessage });
+  }
   await vscode.commands.executeCommand("cimp.selectTargetVersion", "22.15.0");
 
   await vscode.commands.executeCommand("cimp.overrideSourceVersion", "24");

@@ -13,7 +13,7 @@ export function renderDiscoveryReport(state: MigrationSessionState): string {
     "",
     "## Node.js version",
     "",
-    `- **Source:** ${source.version ? `${source.version.text} (${source.origin === "override" ? "set manually" : `detected, ${detection.confidence} confidence`})` : "not determined"}`,
+    `- **Source:** ${source.version ? `${source.version.text} (${source.origin === "override" ? "set manually" : source.origin === "migration" ? "before the applied changes" : `detected, ${detection.confidence} confidence`})` : "not determined"}`,
     `- **Detection:** ${escapeMarkdown(detection.explanation)}`,
   ];
   if (target) {

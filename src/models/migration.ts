@@ -1,3 +1,4 @@
+import type { MigrationRun, ValidationReport } from "./execution";
 import type { LocalRuntime, LocalRuntimeReport } from "./localRuntime";
 import type { PlanningState } from "./migrationPlan";
 import type { NodeVersion } from "./nodeVersion";
@@ -37,7 +38,8 @@ export interface TargetAssessment {
 
 export interface SourceSelection {
   readonly version?: NodeVersion;
-  readonly origin: "override" | "detected" | "none";
+  /** `migration`: kept from before CIMP changed the declarations, so that the plan stays the same. */
+  readonly origin: "override" | "migration" | "detected" | "none";
 }
 
 /** Immutable snapshot that UI adapters render. */
@@ -50,6 +52,24 @@ export interface MigrationSessionState {
   readonly target?: TargetAssessment;
   readonly planning: PlanningState;
   readonly sourceCode: SourceAnalysis;
-  /** The automatic changes of the selected plan. Approval does not apply them. */
+  /** The automatic changes of the selected plan. */
   readonly codeChanges: readonly ReviewedChange[];
+  readonly configurationChanges: readonly ReviewedChange[];
+  /** Applied migrations of this workspace, newest first. */
+  readonly runs: readonly MigrationRun[];
+  /** Absent until the project was validated in its current state. */
+  readonly validation?: ValidationReport;
+}
+
+export function reviewedChanges(
+  state: Pick<MigrationSessionState, "codeChanges" | "configurationChanges">,
+): readonly ReviewedChange[] {
+  return [...state.codeChanges, ...state.configurationChanges];
+}
+
+/** Approved, and not waiting for a later stage. */
+export function applicableChanges(
+  state: Pick<MigrationSessionState, "codeChanges" | "configurationChanges">,
+): readonly ReviewedChange[] {
+  return reviewedChanges(state).filter((item) => item.decision === "approved" && item.waitsForStage === undefined);
 }

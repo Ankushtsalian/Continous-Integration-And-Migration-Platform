@@ -1,6 +1,7 @@
 import semver from "semver";
 import { ConfigParseError } from "../../configuration/parsedConfig";
 import { parseRuntimeConfig } from "../../configuration/parseRuntimeConfig";
+import { locateVersions } from "../../configuration/versionLocator";
 import type { LocalRuntimeReport } from "../../models/localRuntime";
 import type { NodeVersion, NodeVersionRange, NodeVersionSpec } from "../../models/nodeVersion";
 import type { ProjectMetadata } from "../../models/projectMetadata";
@@ -11,6 +12,7 @@ import type {
   VersionDeclaration,
   VersionEvidence,
 } from "../../models/versionEvidence";
+import { hashText } from "../../utils/hash";
 import type { ReleaseCatalog, SourceVersionDetector, WorkspaceFiles } from "../contracts";
 import { isInScope } from "../project-discovery/packageOwnership";
 import { WorkspaceAccessError } from "../workspace/WorkspaceReader";
@@ -37,11 +39,25 @@ export class EvidenceBasedVersionDetector implements SourceVersionDetector {
     for (const file of metadata.files.runtimeConfigFiles) {
       signal?.throwIfAborted();
       try {
-        const { declarations, notes } = parseRuntimeConfig(file.kind, await files.readText(file.path));
+        const text = await files.readText(file.path);
+        const { declarations, notes } = parseRuntimeConfig(file.kind, text);
         const inScope = isInScope(file.path, metadata.projectRoot, metadata.packageDirectories);
-        declarations.forEach((declaration, index) => {
-          evidence.push(this.toEvidence(declaration, `${file.path}#${index}`, file.path, inScope));
-        });
+        const items = declarations.map((declaration, index) =>
+          this.toEvidence(declaration, `${file.path}#${index}`, file.path, inScope),
+        );
+        const positions = locateVersions(
+          file.kind,
+          text,
+          declarations,
+          items.map(({ spec }) => (spec.kind === "version" || spec.kind === "range" ? spec.text : undefined)),
+        );
+        const fileHash = hashText(text);
+        evidence.push(
+          ...items.map((item, index) => {
+            const position = positions[index];
+            return position ? { ...item, position, fileHash } : item;
+          }),
+        );
         warnings.push(...notes.map((note) => `${file.path}: ${note}.`));
       } catch (error) {
         if (!(error instanceof ConfigParseError || error instanceof WorkspaceAccessError)) {

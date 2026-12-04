@@ -2,9 +2,10 @@
  * Ports of the migration core. Nothing under core/, configuration/, models/ or
  * utils/ may import `vscode`; a CLI can supply its own adapters for these.
  */
-import type { LocalRuntimeReport } from "../models/localRuntime";
+import type { MigrationRun, ValidationReport } from "../models/execution";
+import type { LocalRuntime, LocalRuntimeReport } from "../models/localRuntime";
 import type { LifecyclePhase } from "../models/migration";
-import type { MigrationStrategy, PlanArea, PlanningState } from "../models/migrationPlan";
+import type { MigrationStage, MigrationStrategy, PlanArea, PlanningState } from "../models/migrationPlan";
 import type { NodeVersion } from "../models/nodeVersion";
 import type { ProjectMetadata } from "../models/projectMetadata";
 import type { SourceAnalysis } from "../models/sourceAnalysis";
@@ -37,6 +38,56 @@ export interface SourceVersionDetector {
 
 export interface SourceAnalyzer {
   analyze(files: WorkspaceFiles, sourceFiles: readonly string[], signal?: AbortSignal): Promise<SourceAnalysis>;
+}
+
+export interface SyntaxChecker {
+  /** Files that are not JavaScript or TypeScript have no errors here. */
+  findError(file: string, text: string): Promise<{ readonly line: number } | undefined>;
+}
+
+/** Keeps run records and original files outside the project. See SnapshotStore. */
+export interface RunStore {
+  create(run: MigrationRun, originals: ReadonlyMap<string, Buffer>): Promise<void>;
+  save(run: MigrationRun): Promise<void>;
+  /** Newest first. */
+  list(workspaceRoot: string): Promise<MigrationRun[]>;
+  readOriginal(run: MigrationRun, file: string): Promise<Buffer>;
+}
+
+export interface ValidationRequest {
+  readonly files: WorkspaceFiles;
+  readonly metadata: ProjectMetadata;
+  readonly sourceCode: SourceAnalysis;
+  readonly target: NodeVersion;
+  /** Installed runtimes that are the target version. */
+  readonly targetRuntimes: readonly LocalRuntime[];
+  readonly otherRuntimes: readonly LocalRuntime[];
+  readonly stage?: MigrationStage;
+  /** Source files that CIMP changed and did not restore. */
+  readonly changedFiles: readonly string[];
+}
+
+export interface ValidationCheck {
+  readonly id: string;
+  readonly title: string;
+  readonly command?: string;
+  /** Runs tools or scripts of the project, which can do anything. */
+  readonly startsProjectCode: boolean;
+  readonly selectable: boolean;
+  readonly recommended: boolean;
+}
+
+export interface ValidationHooks {
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (title: string) => void;
+  /** Output of the tools. It must not reach logs or reports. */
+  readonly onOutput?: (text: string) => void;
+}
+
+export interface ProjectValidation {
+  listChecks(request: ValidationRequest): Promise<ValidationCheck[]>;
+  /** Runs the selected checks and those that need no selection. Throws if aborted. */
+  validate(request: ValidationRequest, selected: readonly string[], hooks?: ValidationHooks): Promise<ValidationReport>;
 }
 
 export interface LocalRuntimeProbe {

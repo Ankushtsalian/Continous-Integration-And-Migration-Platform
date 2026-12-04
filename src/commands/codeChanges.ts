@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { MigrationSession } from "../core/migration-orchestrator/MigrationSession";
+import { reviewedChanges } from "../models/migration";
 import type { CodeChange, ReviewedChange } from "../models/sourceAnalysis";
 import { ChangePreviewProvider, changeIdsOf, previewUri } from "../providers/preview/ChangePreviewProvider";
 import { isRecord } from "../utils/guards";
@@ -27,13 +28,13 @@ export async function previewChange(session: MigrationSession, input: unknown): 
 /** Shows all approved changes together, one diff per file. */
 export async function previewApprovedChanges(session: MigrationSession): Promise<void> {
   const files = new Map<string, CodeChange[]>();
-  for (const { change, decision } of session.state?.codeChanges ?? []) {
+  for (const { change, decision } of reviewed(session)) {
     if (decision === "approved") {
       files.set(change.file, [...(files.get(change.file) ?? []), change]);
     }
   }
   if (files.size === 0) {
-    void vscode.window.showInformationMessage("No code change is approved yet.");
+    void vscode.window.showInformationMessage("No change is approved yet.");
     return;
   }
   const resources: [vscode.Uri, vscode.Uri, vscode.Uri][] = [];
@@ -81,7 +82,7 @@ export function resetChanges(session: MigrationSession, input: unknown): void {
 
 /** Leaves rejected changes alone, and high-risk changes for individual approval. */
 export async function approveAllChanges(session: MigrationSession): Promise<void> {
-  const pending = (session.state?.codeChanges ?? []).filter((item) => item.decision === "pending");
+  const pending = reviewed(session).filter((item) => item.decision === "pending");
   const changes = pending.map(({ change }) => change).filter((change) => change.risk !== "high");
   if (changes.length === 0) {
     void vscode.window.showInformationMessage("There is no low or medium risk change left to review.");
@@ -89,8 +90,8 @@ export async function approveAllChanges(session: MigrationSession): Promise<void
   }
   const files = new Set(changes.map((change) => change.file)).size;
   const choice = await vscode.window.showInformationMessage(
-    `Approve ${changes.length} code changes in ${files} files?`,
-    { modal: true, detail: "Approving records your decision. CIMP does not write to your files in this version." },
+    `Approve ${changes.length} changes in ${files} files?`,
+    { modal: true, detail: "Approving records your decision. Files change only when you apply the approved changes." },
     "Approve All",
   );
   if (choice) {
@@ -123,7 +124,7 @@ function select(session: MigrationSession, input: unknown): ReviewedChange[] {
   } else if (isRecord(input) && Array.isArray(input.changeIds)) {
     ids = input.changeIds;
   }
-  return (session.state?.codeChanges ?? []).filter(({ change }) => ids.includes(change.id));
+  return reviewed(session).filter(({ change }) => ids.includes(change.id));
 }
 
 async function canPreview(session: MigrationSession, changes: readonly CodeChange[]): Promise<boolean> {
@@ -140,6 +141,10 @@ async function canPreview(session: MigrationSession, changes: readonly CodeChang
     }
     return false;
   }
+}
+
+function reviewed(session: MigrationSession): readonly ReviewedChange[] {
+  return session.state ? reviewedChanges(session.state) : [];
 }
 
 function explainMissing(): void {

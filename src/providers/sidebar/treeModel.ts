@@ -1,7 +1,8 @@
 import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
 import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
 import type { MigrationSessionState, TargetAssessment } from "../../models/migration";
-import { codeChangeNodes } from "./codeChangeTree";
+import { changeNodes } from "./codeChangeTree";
+import { applyNodes, historyNodes, validationNodes } from "./executionTree";
 import { planNode } from "./planTree";
 import type { TreeNode } from "./treeNode";
 
@@ -21,7 +22,11 @@ export function buildTree(state: MigrationSessionState): TreeNode[] {
     sourceNode(state),
     targetNode(state.target),
     planNode(state.planning),
-    ...codeChangeNodes(state.codeChanges),
+    ...changeNodes("Code changes", state.codeChanges),
+    ...changeNodes("Configuration changes", state.configurationChanges),
+    ...applyNodes(state),
+    ...validationNodes(state.validation),
+    ...historyNodes(state.runs),
     ...group(
       "Conflicts",
       detection.conflicts.map((conflict) => ({
@@ -108,7 +113,9 @@ function sourceNode({ source, detection }: MigrationSessionState): TreeNode {
   const description =
     source.origin === "override"
       ? "set manually"
-      : source.origin === "detected"
+      : source.origin === "migration"
+        ? "before the applied changes"
+        : source.origin === "detected"
         ? `${detection.confidence} confidence`
         : detection.status === "conflict"
           ? "conflicting declarations"
@@ -120,7 +127,7 @@ function sourceNode({ source, detection }: MigrationSessionState): TreeNode {
     description,
     tooltip: detection.explanation,
     icon: source.version ? "debug-start" : "question",
-    contextValue: source.origin === "override" ? "cimp.source.overridden" : "cimp.source",
+    contextValue: source.origin === "override" || source.origin === "migration" ? "cimp.source.overridden" : "cimp.source",
     ...(source.version ? {} : { command: "cimp.overrideSourceVersion" }),
   };
 }

@@ -10,6 +10,10 @@ const { ProjectDiscovery } = require("../out/core/project-discovery/ProjectDisco
 const { MigrationSession } = require("../out/core/migration-orchestrator/MigrationSession.js");
 const { RuleBasedMigrationPlanner } = require("../out/core/migration-planner/MigrationPlanner.js");
 const { loadKnowledge } = require("../out/rules/loader/rulePackLoader.js");
+const { ParserSyntaxChecker } = require("../out/codemod/ParserSyntaxChecker.js");
+const { MigrationExecutor } = require("../out/core/migration-executor/MigrationExecutor.js");
+const { SnapshotStore } = require("../out/rollback/SnapshotStore.js");
+const { ProjectValidator } = require("../out/validation/ProjectValidator.js");
 const { SourceCodeAnalyzer } = require("../out/codemod/SourceCodeAnalyzer.js");
 const { RuleRegistry } = require("../out/rules/registry/RuleRegistry.js");
 const { WorkspaceReader } = require("../out/core/workspace/WorkspaceReader.js");
@@ -87,10 +91,13 @@ async function createPlanner(packs, sourcePacks) {
   return { assessor, registry, planner: new RuleBasedMigrationPlanner(registry, assessor) };
 }
 
-async function createSession(overrides = {}) {
+async function createSession({ storage = path.join(os.tmpdir(), "cimp-no-history"), ...overrides } = {}) {
   const catalog = await LocalReleaseCatalog.load(catalogPath);
   const { assessor, planner, registry } = await createPlanner();
   const logs = [];
+  const logger = { log: (level, message, fields) => logs.push({ level, message, fields }) };
+  const runStore = overrides.runStore ?? new SnapshotStore(storage, logger);
+  const syntax = new ParserSyntaxChecker();
   const session = new MigrationSession({
     discoverer: new ProjectDiscovery(),
     detector: new EvidenceBasedVersionDetector(catalog),
@@ -98,7 +105,10 @@ async function createSession(overrides = {}) {
     assessor,
     planner,
     sourceAnalyzer: new SourceCodeAnalyzer(registry.sourceRules),
-    logger: { log: (level, message, fields) => logs.push({ level, message, fields }) },
+    runStore,
+    executor: new MigrationExecutor(runStore, syntax, logger),
+    validator: new ProjectValidator(syntax),
+    logger,
     ...overrides,
   });
   return { session, logs };

@@ -3,8 +3,8 @@ import type { TreeNode } from "./treeNode";
 
 const DECISION_ICONS = { pending: "circle-outline", approved: "pass", rejected: "circle-slash" } as const;
 
-/** Automatic code changes by file. Selecting one opens its before and after view. */
-export function codeChangeNodes(changes: readonly ReviewedChange[]): TreeNode[] {
+/** Automatic changes by file. Selecting one opens its before and after view. */
+export function changeNodes(label: string, changes: readonly ReviewedChange[]): TreeNode[] {
   if (changes.length === 0) {
     return [];
   }
@@ -16,9 +16,9 @@ export function codeChangeNodes(changes: readonly ReviewedChange[]): TreeNode[] 
     changes.filter((item) => item.decision === decision).length;
   return [
     {
-      label: "Code changes",
+      label,
       description: `${count("pending")} to review, ${count("approved")} approved, ${count("rejected")} rejected`,
-      tooltip: "Approving records your decision. This version does not write changes to your files.",
+      tooltip: "Approving records your decision. Files change only when you apply the approved changes.",
       icon: "diff",
       contextValue: "cimp.changes",
       expanded: true,
@@ -34,13 +34,14 @@ export function codeChangeNodes(changes: readonly ReviewedChange[]): TreeNode[] 
   ];
 }
 
-function changeNode({ change, decision, worksOnSource }: ReviewedChange): TreeNode {
+function changeNode({ change, decision, worksOnSource, waitsForStage }: ReviewedChange): TreeNode {
   return {
     label: change.title,
     description: `line ${change.line}, ${change.risk} risk${decision === "pending" ? "" : `, ${decision}`}`,
     tooltip: [
       change.title,
       change.note,
+      waitsForStage === undefined ? undefined : `Belongs to stage ${waitsForStage}. It can be applied when you get there.`,
       worksOnSource
         ? "Also works on your current Node.js version, so you can make this change before the upgrade."
         : "Needs the new Node.js version. Make this change together with the upgrade.",

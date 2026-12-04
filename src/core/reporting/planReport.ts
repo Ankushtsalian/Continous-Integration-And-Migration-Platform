@@ -1,4 +1,4 @@
-import type { MigrationSessionState } from "../../models/migration";
+import { reviewedChanges, type MigrationSessionState } from "../../models/migration";
 import type {
   ConfigurationChange,
   DependencyAssessment,
@@ -13,7 +13,7 @@ import { escapeMarkdown, section } from "./markdown";
 const MAX_LISTED_PACKAGES = 50;
 const MAX_LISTED_EVIDENCE = 10;
 
-type PlanReportInput = Pick<MigrationSessionState, "planning" | "codeChanges">;
+type PlanReportInput = Pick<MigrationSessionState, "planning" | "codeChanges" | "configurationChanges">;
 
 const GROUPS: readonly { status: FindingStatus; title: string; introduction: string }[] = [
   { status: "affected", title: "Found in this project", introduction: "The project files show that these changes apply." },
@@ -26,7 +26,8 @@ const GROUPS: readonly { status: FindingStatus; title: string; introduction: str
   },
 ];
 
-export function renderMigrationPlan({ planning, codeChanges }: PlanReportInput): string {
+export function renderMigrationPlan(state: PlanReportInput): string {
+  const { planning } = state;
   if (planning.status === "unavailable") {
     return `# CIMP migration plan\n\n${escapeMarkdown(planning.reason)}\n`;
   }
@@ -35,7 +36,7 @@ export function renderMigrationPlan({ planning, codeChanges }: PlanReportInput):
   const lines = [
     `# Migration plan: Node.js ${plan.source.text} to ${plan.target.text}`,
     "",
-    `**Strategy:** ${plan.strategy}${plan.stages.length > 1 ? ` in ${plan.stages.length} stages` : ""}. CIMP has not changed any file.`,
+    `**Strategy:** ${plan.strategy}${plan.stages.length > 1 ? ` in ${plan.stages.length} stages` : ""}. CIMP changes files only when you apply approved changes.`,
     "",
     "| Result | Count |",
     "| --- | --- |",
@@ -55,7 +56,7 @@ export function renderMigrationPlan({ planning, codeChanges }: PlanReportInput):
   section(lines, "What CIMP does not know", plan.knowledgeGaps.map(escapeMarkdown));
   section(lines, "Assumptions", plan.assumptions.map(escapeMarkdown));
   section(lines, "Affected files", plan.affectedFiles.map(escapeMarkdown));
-  const reviewed = new Map(codeChanges.map((item) => [item.change.id, item]));
+  const reviewed = new Map(reviewedChanges(state).map((item) => [item.change.id, item]));
   plan.stages.forEach((stage, index) =>
     renderStage(lines, stage, reviewed, plan.stages.length > 1 ? index + 1 : undefined),
   );
@@ -142,7 +143,11 @@ function renderStage(
       ruledOut.map(({ rule, explanation }) => `${escapeMarkdown(plain(rule.title))}. ${escapeMarkdown(explanation)}.`),
     );
   }
-  subsection(lines, "Configuration changes", stage.configurationChanges.map(renderConfigurationChange));
+  subsection(
+    lines,
+    "Configuration changes",
+    stage.configurationChanges.map((change) => renderConfigurationChange(change, reviewed)),
+  );
   if (stage.dependencies) {
     renderDependencies(lines, stage.dependencies);
   }
@@ -162,7 +167,7 @@ function renderCode(lines: string[], stage: MigrationStage, reviewed: ReadonlyMa
       "",
       `### Automatic code changes (${changes.length})`,
       "",
-      "Preview and approve these in the CIMP view. This version does not write them to your files.",
+      "Preview, approve and apply these in the CIMP view.",
       "",
       "| Place | Change | Risk | Confidence | Before the upgrade | Decision |",
       "| --- | --- | --- | --- | --- | --- |",
@@ -200,10 +205,19 @@ function renderFinding({ rule, status, evidence, explanation }: Finding): string
   return parts.join("  \n");
 }
 
-function renderConfigurationChange(change: ConfigurationChange): string {
+function renderConfigurationChange(
+  change: ConfigurationChange,
+  reviewed: ReadonlyMap<string, ReviewedChange>,
+): string {
+  const review = change.change && reviewed.get(change.change.id);
+  const handling = review
+    ? `Automatic, ${review.change.risk} risk, ${review.decision}.`
+    : change.change
+      ? "Automatic when you reach this stage."
+      : "Change it by hand.";
   const where = `${change.file}${change.line === undefined ? "" : `:${change.line}`} (${change.location})`;
   const value = change.proposed === undefined ? change.current : `${change.current} → ${change.proposed}`;
-  return `**${escapeMarkdown(where)}:** ${escapeMarkdown(value)}. ${escapeMarkdown(change.guidance)}`;
+  return `**${escapeMarkdown(where)}:** ${escapeMarkdown(value)}. ${escapeMarkdown(change.guidance)} ${handling}`;
 }
 
 function renderDependencies(lines: string[], dependencies: DependencyAssessment): void {

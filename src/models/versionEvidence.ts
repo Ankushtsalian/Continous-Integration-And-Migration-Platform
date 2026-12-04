@@ -34,6 +34,17 @@ export interface VersionDeclaration {
   readonly unresolvedReason?: string;
 }
 
+/** Where a file states a version, if replacing exactly this text changes the declaration and nothing else. */
+export interface VersionPosition {
+  readonly start: number;
+  readonly end: number;
+  readonly line: number;
+  /** Indexes of all declarations in the file that this place decides. */
+  readonly declarations: readonly number[];
+  /** Not part of a longer or quoted value, so YAML can read it as a number. */
+  readonly plainNumber: boolean;
+}
+
 export interface VersionEvidence {
   readonly id: string;
   readonly source: EvidenceSource;
@@ -43,6 +54,9 @@ export interface VersionEvidence {
   readonly location: string;
   readonly line?: number;
   readonly spec: NodeVersionSpec;
+  readonly position?: VersionPosition;
+  /** Hash of the file's text, to which `position` refers. */
+  readonly fileHash?: string;
   /** False when it belongs to a different package in the workspace. */
   readonly inScope: boolean;
 }

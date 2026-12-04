@@ -104,7 +104,7 @@ test("explains why there is no plan", () => {
     const result = plan(source, target);
     assert.equal(result.status, "unavailable");
     assert.match(result.reason, reason);
-    assert.match(renderMigrationPlan({ planning: result, codeChanges: [] }), reason);
+    assert.match(renderMigrationPlan({ planning: result, codeChanges: [], configurationChanges: [] }), reason);
   }
 });
 

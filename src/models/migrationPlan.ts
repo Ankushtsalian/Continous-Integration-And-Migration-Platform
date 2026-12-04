@@ -1,7 +1,7 @@
 import type { LocalRuntime } from "./localRuntime";
 import type { MigrationRule, RuleLevel } from "./migrationRule";
 import type { NodeVersion } from "./nodeVersion";
-import type { SourceUsage } from "./sourceAnalysis";
+import type { CodeChange, SourceUsage } from "./sourceAnalysis";
 
 export type MigrationStrategy = "direct" | "sequential";
 
@@ -56,6 +56,8 @@ export interface ConfigurationChange {
   /** Absent when the new value needs a decision. */
   readonly proposed?: string;
   readonly guidance: string;
+  /** Present when CIMP can make the change after approval. */
+  readonly change?: CodeChange;
 }
 
 export type DependencyStatus =

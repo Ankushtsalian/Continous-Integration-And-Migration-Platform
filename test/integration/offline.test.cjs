@@ -7,6 +7,7 @@ const http2 = require("node:http2");
 const https = require("node:https");
 const Module = require("node:module");
 const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
 const tls = require("node:tls");
 const { test } = require("node:test");
@@ -53,6 +54,9 @@ function blockNetwork(context) {
 function createVscodeStub(workspace) {
   const commands = new Map();
   const errors = [];
+  /** What the user clicks next. Without an entry, a message is dismissed. */
+  const answers = [];
+  const ask = async () => answers.shift();
   const disposable = { dispose() {} };
   class EventEmitter {
     event = () => disposable;
@@ -63,27 +67,32 @@ function createVscodeStub(workspace) {
   const stub = {
     EventEmitter,
     ProgressLocation: {},
+    Disposable: {},
     Uri: class Uri {
       static parse = (value) => ({ value });
       static file = (fsPath) => ({ scheme: "file", fsPath });
+      static joinPath = (base, ...parts) => ({ scheme: "file", fsPath: path.join(base.fsPath, ...parts) });
     },
     commands: {
       registerCommand: (id, handler) => (commands.set(id, handler), disposable),
       executeCommand: async () => undefined,
     },
     window: {
-      createOutputChannel: () => ({ info: log, warn: log, error: log, show: log, dispose: log }),
+      createOutputChannel: () => ({ info: log, warn: log, error: log, show: log, clear: log, append: log, appendLine: log, dispose: log }),
+      showInformationMessage: async () => undefined,
+      showWarningMessage: ask,
       createTreeView: () => disposable,
-      withProgress: (_options, task) => task(),
+      withProgress: (_options, task) => task({ report: log }, { onCancellationRequested: log }),
       showErrorMessage: async (message) => void errors.push(message),
     },
     workspace: {
       isTrusted: true,
+      textDocuments: [],
       workspaceFolders: [{ name: "fixture", uri: { scheme: "file", fsPath: workspace } }],
       registerTextDocumentContentProvider: () => disposable,
     },
   };
-  return { stub, commands, errors };
+  return { stub, commands, errors, answers };
 }
 
 function snapshot(root) {
@@ -102,11 +111,14 @@ test("the network guard detects an attempt", async (context) => {
   assert.deepEqual(attempts, ["get", "connect"]);
 });
 
-test("the shipped bundle analyzes a project with the network blocked and changes no files", async (context) => {
+test("the shipped bundle migrates, validates and rolls back a project with the network blocked", async (context) => {
   const attempts = blockNetwork(context);
-  const workspace = fixture("consistent-node14");
+  const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cimp-offline-")));
+  context.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+  const workspace = path.join(temporary, "project");
+  fs.cpSync(fixture("consistent-node14"), workspace, { recursive: true });
   const before = snapshot(workspace);
-  const { stub, commands, errors } = createVscodeStub(workspace);
+  const { stub, commands, errors, answers } = createVscodeStub(workspace);
   const load = Module._load;
   context.mock.method(Module, "_load", function (request, ...rest) {
     return request === "vscode" ? stub : load.call(this, request, ...rest);
@@ -116,6 +128,7 @@ test("the shipped bundle analyzes a project with the network blocked and changes
   const subscriptions = [];
   const api = await extension.activate({
     subscriptions,
+    globalStorageUri: { fsPath: path.join(temporary, "storage") },
     asAbsolutePath: (relative) => path.join(repositoryRoot, relative),
   });
   await commands.get("cimp.analyzeWorkspace")();
@@ -130,11 +143,23 @@ test("the shipped bundle analyzes a project with the network blocked and changes
   assert.equal(changeIds.length, 2, "the bundled parser found the old API calls");
   await commands.get("cimp.approveChange")({ changeIds });
   assert.ok(api.getState().codeChanges.every(({ decision }) => decision === "approved"));
+  const unchanged = snapshot(workspace);
+  assert.deepEqual(unchanged, before, "analysis and approval change no file");
+  await commands.get("cimp.applyApprovedChanges")();
+  assert.deepEqual(snapshot(workspace), before, "dismissing the confirmation changes no file");
+  answers.push("Apply");
+  await commands.get("cimp.applyApprovedChanges")();
+  assert.match(fs.readFileSync(path.join(workspace, "src/legacy.js"), "utf8"), /typeof value === 'boolean'/);
+  await commands.get("cimp.validateProject")([]);
+  assert.ok(api.getState().validation.results.some((item) => item.title === "Syntax of changed files" && item.status === "passed"));
+  answers.push("Roll Back");
+  await commands.get("cimp.rollbackMigration")({ runId: api.getState().runs[0].id });
   subscriptions.forEach((item) => item.dispose());
   extension.deactivate();
 
   assert.deepEqual(attempts, []);
-  assert.deepEqual(snapshot(workspace), before);
+  const content = (files) => files.map(([file, text]) => [file, text]);
+  assert.deepEqual(content(snapshot(workspace)), content(before));
 });
 
 test("the bundle is self-contained and loads no network module", () => {

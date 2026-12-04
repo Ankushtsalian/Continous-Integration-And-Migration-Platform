@@ -1,0 +1,454 @@
+import path from "node:path";
+import { parseManifest } from "../configuration/runtime-config/packageJson";
+import type {
+  ProjectValidation,
+  SyntaxChecker,
+  ValidationCheck,
+  ValidationHooks,
+  ValidationRequest,
+} from "../core/contracts";
+import { parseNodeVersion } from "../core/version-management/nodeVersionParser";
+import type { ValidationReport, ValidationResult, ValidationStatus } from "../models/execution";
+import type { LocalRuntime } from "../models/localRuntime";
+import type { MigrationStage } from "../models/migrationPlan";
+import { asRecord } from "../utils/guards";
+import { findInstalled, findNpm } from "./localTools";
+import { runProcess, type ProcessResult, type ProcessRunner } from "./processRunner";
+
+const MINUTE = 60_000;
+const MAX_SYNTAX_FILES = 200;
+const PLACEHOLDER_TEST = /no test specified/;
+const INTEGRATION_SCRIPTS = ["test:integration", "integration", "test:int", "test:e2e", "e2e"];
+
+interface Outcome {
+  readonly status: ValidationStatus;
+  readonly detail: string;
+}
+
+interface Check extends ValidationCheck {
+  /** Set when there is nothing to run. */
+  readonly outcome?: Outcome;
+  readonly run?: (hooks: ValidationHooks) => Promise<Outcome>;
+}
+
+/**
+ * Checks a project with what is installed. Project tools run only after the
+ * developer selected them. Build and tests count only on the target runtime:
+ * a pass on another version would say nothing about the migration.
+ */
+export class ProjectValidator implements ProjectValidation {
+  public constructor(
+    private readonly syntax: SyntaxChecker,
+    private readonly run: ProcessRunner = runProcess,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  public async listChecks(request: ValidationRequest): Promise<ValidationCheck[]> {
+    return (await this.createChecks(request)).map(({ id, title, command, startsProjectCode, selectable, recommended }) => ({
+      id,
+      title,
+      startsProjectCode,
+      selectable,
+      recommended,
+      ...(command === undefined ? {} : { command }),
+    }));
+  }
+
+  public async validate(
+    request: ValidationRequest,
+    selected: readonly string[],
+    hooks: ValidationHooks = {},
+  ): Promise<ValidationReport> {
+    const checks = await this.createChecks(request);
+    const results: ValidationResult[] = [];
+    for (const check of checks) {
+      hooks.signal?.throwIfAborted();
+      const startedAt = performance.now();
+      let outcome = check.outcome;
+      if (!outcome && check.run) {
+        if (check.selectable && !selected.includes(check.id)) {
+          outcome = { status: "manual", detail: "You did not select this check." };
+        } else {
+          hooks.onProgress?.(check.title);
+          outcome = await check.run(hooks);
+        }
+      }
+      results.push({
+        title: check.title,
+        ...(outcome ?? { status: "not-available", detail: "This check cannot run." }),
+        ...(check.command === undefined ? {} : { command: check.command }),
+        ...(check.run ? { durationMs: Math.round(performance.now() - startedAt) } : {}),
+      });
+    }
+    const [runtime] = request.targetRuntimes;
+    return {
+      target: request.target.text,
+      finishedAt: this.now().toISOString(),
+      ...(runtime ? { runtime: runtime.version.text } : {}),
+      results,
+    };
+  }
+
+  private async createChecks(request: ValidationRequest): Promise<Check[]> {
+    const { files, metadata, target, targetRuntimes, stage } = request;
+    const [targetRuntime] = targetRuntimes;
+    const anyRuntime = targetRuntime ?? request.otherRuntimes[0];
+    const npm = targetRuntime && (await findNpm(targetRuntime.executable));
+    const scripts = await this.readScripts(request);
+    const missingRuntime: Outcome = {
+      status: "not-available",
+      detail: `Node.js ${target.text} is not installed on this machine, so this was not checked. CIMP never downloads runtimes.`,
+    };
+    const cwd = path.join(files.root, metadata.projectRoot);
+    const onRuntime = (runtime: LocalRuntime): string =>
+      `Ran on Node.js ${runtime.version.text}${runtime === targetRuntime ? "" : ", which is not the target version"}.`;
+
+    const script = (id: string, title: string, name: string | undefined, recommended: boolean): Check => {
+      const text = name === undefined ? undefined : scripts.get(name);
+      const base = { id, title, startsProjectCode: true, recommended };
+      if (name === undefined || text === undefined || (name === "test" && PLACEHOLDER_TEST.test(text))) {
+        return { ...base, selectable: false, outcome: { status: "not-available", detail: "package.json has no script for this." } };
+      }
+      if (!targetRuntime || !npm) {
+        return {
+          ...base,
+          selectable: false,
+          outcome: targetRuntime
+            ? { status: "not-available", detail: `npm was not found next to Node.js ${targetRuntime.version.text}.` }
+            : missingRuntime,
+        };
+      }
+      return {
+        ...base,
+        selectable: true,
+        command: `npm run ${name}`,
+        run: async (hooks) =>
+          describeExit(
+            await this.run({
+              executable: targetRuntime.executable,
+              args: [npm, "run", name],
+              cwd,
+              timeoutMs: 15 * MINUTE,
+              signal: hooks.signal,
+              onOutput: hooks.onOutput,
+            }),
+            `Ran on Node.js ${targetRuntime.version.text}.`,
+          ),
+      };
+    };
+
+    /** A tool that reads code but does not prove anything about the runtime. */
+    const tool = async (
+      id: string,
+      title: string,
+      configured: string | undefined,
+      segments: readonly string[],
+      args: readonly string[],
+      judge: (result: ProcessResult, where: string) => Outcome,
+      command: string,
+    ): Promise<Check> => {
+      const base = { id, title, startsProjectCode: true, recommended: true };
+      const unavailable = (detail: string): Check => ({
+        ...base,
+        selectable: false,
+        outcome: { status: "not-available", detail },
+      });
+      if (configured !== undefined) {
+        return unavailable(configured);
+      }
+      const file = await findInstalled(files.root, metadata.projectRoot, ...segments);
+      if (file === undefined) {
+        return unavailable("It is not installed in this project. Install the project's dependencies first.");
+      }
+      if (!anyRuntime) {
+        return unavailable("No Node.js runtime was found on this machine.");
+      }
+      return {
+        ...base,
+        selectable: true,
+        command,
+        run: async (hooks) =>
+          judge(
+            await this.run({
+              executable: anyRuntime.executable,
+              args: [file, ...args],
+              cwd,
+              timeoutMs: 10 * MINUTE,
+              signal: hooks.signal,
+              // ESLint's machine-readable output quotes source code and helps nobody.
+              onOutput: id === "lint" ? undefined : hooks.onOutput,
+            }),
+            onRuntime(anyRuntime),
+          ),
+      };
+    };
+
+    const hasTool = (name: string): boolean => metadata.tools.some((item) => item.name === name);
+    const tsconfig = [metadata.projectRoot, "tsconfig.json"].filter(Boolean).join("/");
+    const changed = request.changedFiles;
+    const integration = INTEGRATION_SCRIPTS.find((name) => scripts.has(name));
+    return [
+      {
+        id: "runtime",
+        title: "Target runtime",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        ...(targetRuntime ? { run: (hooks) => this.checkRuntime(targetRuntime, hooks) } : { outcome: missingRuntime }),
+      },
+      {
+        id: "syntax",
+        title: "Syntax of changed files",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        ...(changed.length > 0
+          ? { run: (hooks) => this.checkSyntax(request, hooks) }
+          : { outcome: { status: "not-available", detail: "CIMP has not changed any source file." } }),
+      },
+      {
+        id: "apis",
+        title: "Deprecated and removed APIs",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        outcome: checkApis(request),
+      },
+      {
+        id: "engines",
+        title: "Versions that dependencies support",
+        startsProjectCode: false,
+        selectable: false,
+        recommended: true,
+        outcome: checkEngines(stage, target.text),
+      },
+      await this.dependencyTree(request, anyRuntime),
+      await tool(
+        "types",
+        "Type check",
+        metadata.files.configurationFiles.includes(tsconfig) ? undefined : "The project has no tsconfig.json.",
+        ["typescript", "bin", "tsc"],
+        ["--noEmit", "--pretty", "false", "-p", "tsconfig.json"],
+        describeExit,
+        "tsc --noEmit",
+      ),
+      await tool(
+        "lint",
+        "Lint",
+        hasTool("ESLint") ? undefined : "The project does not use ESLint.",
+        ["eslint", "bin", "eslint.js"],
+        [".", "--format", "json"],
+        describeLint,
+        "eslint .",
+      ),
+      script("build", "Build", "build", true),
+      script("test", "Tests", "test", true),
+      script("integration", "Integration tests", integration, false),
+      ...manualChecks(stage),
+    ];
+  }
+
+  private async readScripts({ files, metadata }: ValidationRequest): Promise<Map<string, string>> {
+    if (!metadata.packageManifest.found) {
+      return new Map();
+    }
+    const manifest = parseManifest(await files.readText(path.posix.join(metadata.projectRoot, "package.json")));
+    return new Map(
+      Object.entries(asRecord(manifest.scripts)).flatMap(([name, text]): [string, string][] =>
+        typeof text === "string" ? [[name, text]] : [],
+      ),
+    );
+  }
+
+  private async checkRuntime(runtime: LocalRuntime, hooks: ValidationHooks): Promise<Outcome> {
+    const { exitCode, stdout } = await this.run({
+      executable: runtime.executable,
+      args: ["--version"],
+      cwd: path.dirname(runtime.executable),
+      timeoutMs: MINUTE / 6,
+      signal: hooks.signal,
+    });
+    const actual = parseNodeVersion(stdout.trim())?.text;
+    return exitCode === 0 && actual === runtime.version.text
+      ? { status: "passed", detail: `Node.js ${actual} starts (${runtime.origin}).` }
+      : {
+          status: "failed",
+          detail: `The installation for Node.js ${runtime.version.text} ${actual ? `is version ${actual}` : "does not start"}.`,
+        };
+  }
+
+  private async checkSyntax(request: ValidationRequest, hooks: ValidationHooks): Promise<Outcome> {
+    const { files, changedFiles, targetRuntimes } = request;
+    const [runtime] = targetRuntimes;
+    const invalid: string[] = [];
+    for (const file of changedFiles) {
+      const error = await this.syntax.findError(file, await files.readText(file));
+      if (error) {
+        invalid.push(`${file}:${error.line}`);
+      }
+    }
+    // `node --check` reads JavaScript only, and does not run it.
+    const scripts = changedFiles.filter((file) => /\.[cm]?js$/i.test(file)).slice(0, MAX_SYNTAX_FILES);
+    if (runtime) {
+      for (const file of scripts) {
+        const { exitCode } = await this.run({
+          executable: runtime.executable,
+          args: ["--check", path.join(files.root, file)],
+          cwd: files.root,
+          timeoutMs: MINUTE,
+          signal: hooks.signal,
+          onOutput: hooks.onOutput,
+        });
+        if (exitCode !== 0 && !invalid.some((item) => item.startsWith(`${file}:`))) {
+          invalid.push(file);
+        }
+      }
+    }
+    if (invalid.length > 0) {
+      return { status: "failed", detail: `Not valid: ${invalid.join(", ")}.` };
+    }
+    return {
+      status: "passed",
+      detail: `${changedFiles.length} files parsed${runtime && scripts.length > 0 ? `, ${scripts.length} of them also by Node.js ${runtime.version.text}` : ""}.`,
+    };
+  }
+
+  private async dependencyTree(request: ValidationRequest, runtime: LocalRuntime | undefined): Promise<Check> {
+    const { files, metadata } = request;
+    const base = { id: "dependencies", title: "Installed dependencies", startsProjectCode: false, recommended: true };
+    const unavailable = (detail: string): Check => ({
+      ...base,
+      selectable: false,
+      outcome: { status: "not-available", detail },
+    });
+    const lockfile = [metadata.projectRoot, "package-lock.json"].filter(Boolean).join("/");
+    if (!metadata.files.lockfiles.includes(lockfile)) {
+      return unavailable("CIMP can check this only for projects with a package-lock.json.");
+    }
+    const npm = runtime && (await findNpm(runtime.executable));
+    if (!runtime || !npm) {
+      return unavailable("npm was not found next to a Node.js runtime on this machine.");
+    }
+    return {
+      ...base,
+      selectable: true,
+      command: "npm ls --all",
+      run: async (hooks) => {
+        const { exitCode, problem, stdout } = await this.run({
+          executable: runtime.executable,
+          args: [npm, "ls", "--all", "--json"],
+          cwd: path.join(files.root, metadata.projectRoot),
+          timeoutMs: 2 * MINUTE,
+          signal: hooks.signal,
+        });
+        if (problem) {
+          return describeExit({ problem, stdout }, "");
+        }
+        const problems = countProblems(stdout);
+        if (exitCode === 0 && problems === 0) {
+          return { status: "passed", detail: "The installed packages match package.json and the lockfile." };
+        }
+        return {
+          status: "failed",
+          detail: `npm reports ${problems ?? "an unknown number of"} problems, such as missing or wrong versions. Run npm ls to see them.`,
+        };
+      },
+    };
+  }
+}
+
+function describeExit({ exitCode, problem }: ProcessResult, where: string): Outcome {
+  if (problem === "timeout") {
+    return { status: "failed", detail: `It did not finish in time and was stopped. ${where}`.trim() };
+  }
+  if (exitCode === undefined) {
+    return { status: "failed", detail: `It could not be started or ended unexpectedly. ${where}`.trim() };
+  }
+  return exitCode === 0
+    ? { status: "passed", detail: where }
+    : { status: "failed", detail: `Exit code ${exitCode}. ${where} The CIMP Validation output has the details.` };
+}
+
+function describeLint(result: ProcessResult, where: string): Outcome {
+  let report: unknown;
+  try {
+    report = JSON.parse(result.stdout);
+  } catch {
+    // ESLint prints no report when its configuration is broken.
+    report = undefined;
+  }
+  if (!Array.isArray(report) || result.exitCode === undefined || result.exitCode > 1) {
+    return result.problem
+      ? describeExit(result, where)
+      : { status: "failed", detail: `ESLint could not check the project (exit code ${result.exitCode ?? "none"}). ${where}` };
+  }
+  const sum = (key: string): number =>
+    report.reduce((total: number, file: unknown) => total + (Number(asRecord(file)[key]) || 0), 0);
+  const errors = sum("errorCount");
+  const warnings = sum("warningCount");
+  return {
+    status: errors > 0 ? "failed" : warnings > 0 ? "warning" : "passed",
+    detail: `${errors} errors and ${warnings} warnings in ${report.length} files. ${where}${errors + warnings > 0 ? " Run ESLint to see them." : ""}`,
+  };
+}
+
+function countProblems(stdout: string): number | undefined {
+  try {
+    const { problems } = asRecord(JSON.parse(stdout));
+    return Array.isArray(problems) ? problems.length : 0;
+  } catch {
+    // npm failed before it could print a report.
+    return undefined;
+  }
+}
+
+/** The analysis was refreshed after the last change, so its findings describe the current code. */
+function checkApis({ stage, sourceCode, metadata }: ValidationRequest): Outcome {
+  if (!stage) {
+    return { status: "not-available", detail: "There is no plan to compare the code with. Set the source version." };
+  }
+  if (!stage.findings.some((finding) => finding.area === "runtime")) {
+    return { status: "not-available", detail: "The plan does not cover the runtime." };
+  }
+  const findings = stage.findings.filter((finding) => finding.usages && finding.usages.length > 0);
+  const places = (selected: typeof findings): number =>
+    new Set(selected.flatMap((finding) => finding.usages ?? []).map((use) => `${use.file}:${use.line}:${use.column}`)).size;
+  const breaking = findings.filter((finding) => finding.status === "affected" && finding.rule.severity === "breaking");
+  const incomplete = sourceCode.skippedFiles.length > 0 || metadata.truncated;
+  if (breaking.length > 0) {
+    return { status: "failed", detail: `${places(breaking)} places still use APIs that break in this version.` };
+  }
+  if (findings.length > 0) {
+    return { status: "warning", detail: `${places(findings)} places use deprecated APIs, or may use changed ones.` };
+  }
+  return incomplete
+    ? { status: "warning", detail: "No use found, but some source files could not be analyzed." }
+    : { status: "passed", detail: "No direct use found of the APIs that CIMP can recognize." };
+}
+
+function checkEngines(stage: MigrationStage | undefined, target: string): Outcome {
+  const dependencies = stage?.dependencies;
+  if (!dependencies || Object.values(dependencies.counts).every((count) => count === 0)) {
+    return { status: "not-available", detail: "The plan has no information about installed packages." };
+  }
+  const { excluded, counts, complete } = dependencies;
+  if (excluded.length > 0) {
+    return { status: "warning", detail: `${excluded.length} packages state that they do not support Node.js ${target}.` };
+  }
+  return counts.unknown > 0 || !complete
+    ? { status: "warning", detail: `No package excludes Node.js ${target}, but ${counts.unknown} do not say which versions they support.` }
+    : { status: "passed", detail: `Every package states that it supports Node.js ${target}. That is not a test.` };
+}
+
+function manualChecks(stage: MigrationStage | undefined): Check[] {
+  return (stage?.validation ?? [])
+    .filter((item) => item.availability === "manual")
+    .map((item, index) => ({
+      id: `manual-${index}`,
+      title: item.title,
+      startsProjectCode: false,
+      selectable: false,
+      recommended: false,
+      outcome: { status: "manual", detail: item.detail },
+    }));
+}

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import type { MigrationSession } from "../../core/migration-orchestrator/MigrationSession";
 import { renderDiscoveryReport } from "../../core/reporting/discoveryReport";
 import { renderMigrationPlan, renderPlanComparison } from "../../core/reporting/planReport";
+import { renderValidationReport } from "../../core/reporting/validationReport";
 
 const REPORTS = {
   discovery: { path: "/CIMP-Discovery-Report.md", render: renderDiscoveryReport },
@@ -9,6 +10,7 @@ const REPORTS = {
     path: "/CIMP-Migration-Plan.md",
     render: renderMigrationPlan,
   },
+  validation: { path: "/CIMP-Validation-Report.md", render: renderValidationReport },
   comparison: {
     path: "/CIMP-Plan-Comparison.md",
     render: renderPlanComparison,

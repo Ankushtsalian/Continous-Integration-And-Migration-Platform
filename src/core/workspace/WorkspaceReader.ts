@@ -3,6 +3,7 @@ import path from "node:path";
 import { errorCode } from "../../utils/guards";
 import type { WorkspaceFiles } from "../contracts";
 import { isSecretPath } from "./secretFiles";
+import { decodeText } from "./textEncoding";
 
 export type WorkspaceAccessCode =
   | "invalid-root"
@@ -54,6 +55,10 @@ export class WorkspaceReader implements WorkspaceFiles {
   }
 
   public async readText(relativePath: string, maxBytes = DEFAULT_MAX_BYTES): Promise<string> {
+    return decodeText(await this.readBytes(relativePath, maxBytes));
+  }
+
+  public async readBytes(relativePath: string, maxBytes = DEFAULT_MAX_BYTES): Promise<Buffer> {
     const absolutePath = path.resolve(this.root, relativePath);
     if (!isWithin(this.root, absolutePath)) {
       throw new WorkspaceAccessError("outside-workspace", `${relativePath} is outside the workspace.`);
@@ -80,7 +85,7 @@ export class WorkspaceReader implements WorkspaceFiles {
         if ((await handle.stat()).size > maxBytes) {
           throw new WorkspaceAccessError("too-large", `${relativePath} exceeds the ${maxBytes}-byte read limit.`);
         }
-        return decode(await handle.readFile());
+        return await handle.readFile();
       } finally {
         await handle.close();
       }
@@ -101,12 +106,4 @@ export function isWithin(root: string, candidate: string): boolean {
     relative === "" ||
     (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
   );
-}
-
-/** Windows PowerShell 5.1 redirection writes UTF-16, which is common for .nvmrc. */
-function decode(content: Buffer): string {
-  if (content[0] === 0xff && content[1] === 0xfe) {
-    return content.subarray(2).toString("utf16le");
-  }
-  return content.toString("utf8").replace(/^﻿/, "");
 }
