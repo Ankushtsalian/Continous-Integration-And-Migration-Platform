@@ -48,6 +48,9 @@ export function fixBinding(binding: NamedBinding, action: SourceFixAction, conte
   if (action.kind === "rename") {
     return renameBinding(binding, action);
   }
+  if (isExported(binding)) {
+    return { reason: "Other files can import this name from here." };
+  }
   const edits: TextEdit[] = [];
   const additions: TextEdit[] = [];
   for (const identifier of context.resolver.references.get(binding) ?? []) {
@@ -63,6 +66,15 @@ export function fixBinding(binding: NamedBinding, action: SourceFixAction, conte
   }
   const removal = removeBinding(binding);
   return removal ? { edits, removals: [removal], additions } : { reason: "The import cannot be removed safely." };
+}
+
+/** `export const { isArray } = util`. */
+function isExported(binding: NamedBinding): boolean {
+  let node: ts.Node = binding;
+  while (ts.isBindingElement(node) || ts.isBindingName(node) || ts.isVariableDeclaration(node) || ts.isVariableDeclarationList(node)) {
+    node = node.parent;
+  }
+  return ts.isVariableStatement(node) && node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) === true;
 }
 
 export function fixModule(

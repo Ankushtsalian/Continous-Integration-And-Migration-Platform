@@ -1,4 +1,5 @@
 import type { SourceRule } from "../../models/sourceRule";
+import { hashText } from "../../utils/hash";
 import type { ApiReference } from "../parser/nodeApiResolver";
 
 const NONE: readonly SourceRule[] = [];
@@ -6,6 +7,7 @@ const NONE: readonly SourceRule[] = [];
 /** Finds the few rules that can match one place, instead of trying every rule at every place. */
 export class RuleIndex {
   private readonly byKey = new Map<string, SourceRule[]>();
+  private readonly fixKeys = new Map<SourceRule, string>();
   private names: ReadonlySet<string> | undefined;
 
   public constructor(private readonly rules: readonly SourceRule[]) {
@@ -47,7 +49,14 @@ export class RuleIndex {
     ));
   }
 
-  public member({ module, path }: ApiReference): readonly SourceRule[] {
+  /** Stands for the rule with exactly its current patterns and fixes. */
+  public fixKeyOf(rule: SourceRule): string {
+    const key = this.fixKeys.get(rule) ?? `${rule.id}#${hashText(JSON.stringify(rule.patterns)).slice(0, 12)}`;
+    this.fixKeys.set(rule, key);
+    return key;
+  }
+
+  public member({ module, path }: Pick<ApiReference, "module" | "path">): readonly SourceRule[] {
     return this.byKey.get(`member:${module}:${path.join(".")}`) ?? NONE;
   }
 

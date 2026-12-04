@@ -1,12 +1,16 @@
 import { applyChanges } from "../../codemod/generator/textEdits";
-import type { FileConflict, MigrationRun, RollbackResult, ValidationReport } from "../../models/execution";
-import { applicableChanges, reviewedChanges, type MigrationSessionState, type SourceSelection } from "../../models/migration";
+import { DELETED, type FileConflict, type MigrationRun, type RollbackResult, type ValidationReport } from "../../models/execution";
+import { applicableChanges, canCheckBefore, openHandover, reviewedChanges, type MigrationSessionState, type SourceSelection } from "../../models/migration";
 import { PLAN_AREAS, type MigrationStrategy, type PlanArea, type PlanningState } from "../../models/migrationPlan";
 import type { NodeVersion } from "../../models/nodeVersion";
+import type { ProjectMetadata } from "../../models/projectMetadata";
 import type { ChangeDecision, CodeChange, ReviewedChange } from "../../models/sourceAnalysis";
 import { byText, errorCode, unique } from "../../utils/guards";
-import { hashText } from "../../utils/hash";
+import { hashBytes, hashText } from "../../utils/hash";
+import { assessChange, readExperience, recordOutcomes, type Experience } from "../confidence/assessChange";
+import { compareWithBaseline, toBaseline } from "../confidence/compareWithBaseline";
 import type {
+  FileAnalysis,
   LocalRuntimeProbe,
   Logger,
   MigrationPlanner,
@@ -19,11 +23,12 @@ import type {
   ValidationHooks,
   ValidationRequest,
 } from "../contracts";
+import type { HandoverTracker } from "../migration-executor/HandoverTracker";
 import type { MigrationExecutor } from "../migration-executor/MigrationExecutor";
 import type { TargetAssessor, VersionInputResult } from "../version-management/TargetAssessor";
 import { decodeText } from "../workspace/textEncoding";
 import { readAnswers } from "../handoff/answers";
-import { WorkspaceReader } from "../workspace/WorkspaceReader";
+import { MAX_SNAPSHOT_BYTES, WorkspaceAccessError, WorkspaceReader } from "../workspace/WorkspaceReader";
 
 export interface MigrationSessionDependencies {
   readonly discoverer: ProjectDiscoverer;
@@ -33,6 +38,7 @@ export interface MigrationSessionDependencies {
   readonly planner: MigrationPlanner;
   readonly sourceAnalyzer: SourceAnalyzer;
   readonly executor: MigrationExecutor;
+  readonly handovers: HandoverTracker;
   readonly runStore: RunStore;
   readonly validator: ProjectValidation;
   readonly logger: Logger;
@@ -41,7 +47,11 @@ export interface MigrationSessionDependencies {
 type Analysis = Pick<
   MigrationSessionState,
   "workspaceRoot" | "metadata" | "detection" | "localRuntimes" | "sourceCode" | "runs" | "answers"
->;
+> & { readonly experience: Experience };
+
+/** `before` gives the state that later validations are compared with. */
+export type ValidationMoment = "before" | "now";
+
 const BUSY = {
   writing: "CIMP is changing files. Wait until it has finished.",
   validating: "A validation is running. Wait until it has finished, or cancel it.",
@@ -75,6 +85,8 @@ export class MigrationSession {
   private current: MigrationSessionState | undefined;
   private running: AbortController | undefined;
   private validation: MigrationSessionState["validation"];
+  /** A check before the migration, until a run stores it. */
+  private baseline: ValidationReport | undefined;
   /** Set while files are being written, or project tools run on them. */
   private exclusive: "writing" | "validating" | undefined;
 
@@ -115,7 +127,8 @@ export class MigrationSession {
       for (const { file, reason } of sourceCode.skippedFiles) {
         logger.log("warn", "Source file not analyzed", { file, reason });
       }
-      const runs = await this.dependencies.runStore.list(files.root);
+      const runs = await this.updateHandover(files, metadata);
+      const experience = await this.readExperience();
       const answers = await readAnswers(files, metadata.files.sourceFiles);
       combined.throwIfAborted();
 
@@ -124,11 +137,12 @@ export class MigrationSession {
         this.sourceOverride = undefined;
         this.heldSource = undefined;
         this.target = undefined;
+        this.baseline = undefined;
         this.strategy = "direct";
         this.scope = PLAN_AREAS;
         this.decisions.clear();
       }
-      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs, answers };
+      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs, answers, experience };
       this.validation = undefined;
       for (const warning of [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings]) {
         logger.log("warn", warning);
@@ -276,7 +290,7 @@ export class MigrationSession {
       throw new Error("Select the source and target versions first.");
     }
     return this.write(async (files) => {
-      const run = await this.dependencies.executor.apply(files, { source: source.text, target: target.text }, changes);
+      const run = await this.dependencies.executor.apply(files, this.origin(source, target), changes);
       if (run.status !== "failed" && state.source.origin === "detected") {
         // The declarations name the new version now. The plan must still start at the old one.
         this.heldSource = source;
@@ -292,14 +306,54 @@ export class MigrationSession {
   }
 
   public async rollback(runId: string, paths?: readonly string[]): Promise<RollbackResult> {
-    const run = this.requireRun(runId);
+    const { workspaceRoot } = this.requireRun(runId);
     return this.write(async (files) => {
+      // `write` has just ended an open handover, so its record is another one now.
+      const run = (await this.dependencies.runStore.list(workspaceRoot)).find((item) => item.id === runId);
+      if (!run) {
+        throw new Error("Nothing has changed since the handover.");
+      }
       const result = await this.dependencies.executor.rollback(files, run, paths);
       if (result.run.status === "rolled-back") {
         this.heldSource = undefined;
       }
       return result;
     });
+  }
+
+  /**
+   * Saves the project before an assistant changes it. A handover that is still open goes on,
+   * because the assistant can still be working on it.
+   */
+  public async startHandover(): Promise<MigrationRun> {
+    this.requireIdle();
+    const { workspaceRoot, metadata } = this.requireAnalysis();
+    const { source, runs } = this.requireState();
+    const open = openHandover({ runs });
+    if (open) {
+      return open;
+    }
+    if (runs.some((run) => run.status === "applying")) {
+      throw new Error("An earlier migration was interrupted. Recover it first.");
+    }
+    const { target } = this.validationStage();
+    if (!source.version || !target) {
+      throw new Error("Select the source and target versions first.");
+    }
+    this.exclusive = "writing";
+    try {
+      const files = await WorkspaceReader.open(workspaceRoot);
+      const run = await this.dependencies.handovers.start(files, this.origin(source.version, target), metadata);
+      await this.refreshRuns(workspaceRoot);
+      return run;
+    } finally {
+      this.exclusive = undefined;
+    }
+  }
+
+  /** Ends an open handover and keeps its changes. Later edits are then protected from a rollback. */
+  public async finishHandover(): Promise<void> {
+    await this.write(async () => undefined);
   }
 
   /** Accepts the files of an interrupted run as they are. */
@@ -324,11 +378,36 @@ export class MigrationSession {
   public async compareWithSnapshot(runId: string, file: string): Promise<ChangePreview> {
     const run = this.requireRun(runId);
     const original = decodeText(await this.dependencies.runStore.readOriginal(run, file));
-    return { original, proposed: await (await WorkspaceReader.open(run.workspaceRoot)).readText(file) };
+    const isGone = run.files.some((item) => item.path === file && item.afterHash === DELETED && !item.restored);
+    const proposed = isGone ? "" : await (await WorkspaceReader.open(run.workspaceRoot)).readText(file, MAX_SNAPSHOT_BYTES);
+    return { original, proposed };
   }
 
-  public async listValidationChecks(): Promise<ValidationCheck[]> {
-    return this.dependencies.validator.listChecks(await this.createValidationRequest());
+  public async listValidationChecks(moment: ValidationMoment = "now"): Promise<ValidationCheck[]> {
+    return this.dependencies.validator.listChecks(await this.createValidationRequest(moment));
+  }
+
+  /** Runs the project's own checks on the code as it is, so that a later validation shows what is new. */
+  public async checkBefore(selected: readonly string[], hooks: ValidationHooks = {}): Promise<MigrationSessionState> {
+    this.requireIdle();
+    const analysis = this.requireAnalysis();
+    if (!canCheckBefore(this.requireState())) {
+      throw new Error("Files were already changed for this version. Roll that back first.");
+    }
+    const { target } = this.validationStage();
+    this.exclusive = "validating";
+    try {
+      const request = await this.createValidationRequest("before");
+      const report = await this.dependencies.validator.validate(request, selected, hooks);
+      this.baseline = toBaseline(report, target?.text ?? report.target);
+      this.dependencies.logger.log("info", "Project checked before the migration", {
+        checks: this.baseline.results.length,
+        failed: this.baseline.results.filter((item) => item.status === "failed").length,
+      });
+      return this.publish(analysis);
+    } finally {
+      this.exclusive = undefined;
+    }
   }
 
   public async validate(selected: readonly string[], hooks: ValidationHooks = {}): Promise<MigrationSessionState> {
@@ -336,7 +415,8 @@ export class MigrationSession {
     const analysis = this.requireAnalysis();
     this.exclusive = "validating";
     try {
-      const report = await this.dependencies.validator.validate(await this.createValidationRequest(), selected, hooks);
+      const raw = await this.dependencies.validator.validate(await this.createValidationRequest("now"), selected, hooks);
+      const report = compareWithBaseline(raw, this.currentBaseline(raw.target));
       // The user may have chosen another target while the checks ran.
       if (this.validationStage().target?.text === report.target) {
         this.validation = report;
@@ -349,10 +429,28 @@ export class MigrationSession {
         failed: count("failed"),
         warnings: count("warning"),
       });
-      return this.publish({ ...analysis, runs: this.requireAnalysis().runs });
+      const { runs, experience } = this.requireAnalysis();
+      return this.publish({ ...analysis, runs, experience });
     } finally {
       this.exclusive = undefined;
     }
+  }
+
+  /** The same risk and confidence as in the plan, for the text of an open file. */
+  public assess({ usages, changes }: FileAnalysis): FileAnalysis {
+    const { sourceCode, experience } = this.requireAnalysis();
+    return {
+      usages,
+      changes: changes.map(
+        (change) =>
+          assessChange(
+            change,
+            usages.filter((usage) => usage.changeId === change.id),
+            sourceCode.links,
+            experience,
+          ).change,
+      ),
+    };
   }
 
   /** Cancels running work and drops listeners. */
@@ -391,19 +489,69 @@ export class MigrationSession {
     return run;
   }
 
+  private origin(source: NodeVersion, target: NodeVersion): Pick<MigrationRun, "source" | "target" | "baseline"> {
+    const baseline = this.currentBaseline(target.text);
+    return { source: source.text, target: target.text, ...(baseline ? { baseline } : {}) };
+  }
+
+  /** The runs keep it, so it survives a reload of the window. */
+  private currentBaseline(target: string): ValidationReport | undefined {
+    const stored = (this.analysis?.runs ?? []).filter((run) => run.files.some((file) => !file.restored)).map((run) => run.baseline);
+    return [this.baseline, ...stored].find((item) => item?.target === target);
+  }
+
+  private async updateHandover(files: WorkspaceReader, metadata: ProjectMetadata): Promise<MigrationRun[]> {
+    const { runStore, handovers, logger } = this.dependencies;
+    const runs = await runStore.list(files.root);
+    const open = openHandover({ runs });
+    if (!open) {
+      return runs;
+    }
+    try {
+      const updated = await handovers.update(files, open, metadata);
+      return runs.flatMap((run) => (run === open ? (updated ?? []) : run));
+    } catch (error) {
+      logger.log("error", "The changes since the handover could not be read", { run: open.id, reason: errorCode(error) });
+      return runs;
+    }
+  }
+
+  /** Without it, changes are only assessed by their rules. That must not stop an analysis. */
+  private async readExperience(): Promise<Experience> {
+    try {
+      return readExperience(await this.dependencies.runStore.listAll());
+    } catch (error) {
+      this.dependencies.logger.log("warn", "Earlier results could not be read", { reason: errorCode(error) });
+      return new Map();
+    }
+  }
+
   /** Adds the result to the newest applied migration, so the history shows what was verified. */
   private async recordValidation(report: ValidationReport): Promise<void> {
-    const { runs, workspaceRoot } = this.requireAnalysis();
-    const run = runs.find((item) => item.status === "applied");
+    const { runs, workspaceRoot, metadata, sourceCode } = this.requireAnalysis();
+    const applied = runs.filter((item) => item.status === "applied");
+    const [run] = applied;
     if (!run) {
       return;
     }
     const count = (status: ValidationReport["results"][number]["status"]): number =>
       report.results.filter((item) => item.status === status).length;
-    const message = `Validated for Node.js ${report.target}${report.runtime === undefined ? " without that runtime" : ""}: ${count("passed")} passed, ${count("failed")} failed, ${count("warning")} warnings, ${count("not-available")} not available.`;
+    const message = `Validated for Node.js ${report.target}${report.runtime === undefined ? " without that runtime" : ""}: ${count("passed")} passed, ${count("failed")} failed, ${count("warning")} warnings, ${count("not-available")} not available.${describeNew(report)}`;
     try {
-      await this.dependencies.runStore.save({ ...run, events: [...run.events, { at: report.finishedAt, message }] });
-      this.analysis = { ...this.requireAnalysis(), runs: await this.dependencies.runStore.list(workspaceRoot) };
+      const files = await WorkspaceReader.open(workspaceRoot);
+      const tested = sourceCode.links?.tested ?? new Set<string>();
+      for (const item of applied) {
+        const recorded = recordOutcomes(item, report, await findUnchanged(files, item), tested, metadata);
+        const events = item === run ? [...item.events, { at: report.finishedAt, message }] : item.events;
+        if (item === run || JSON.stringify(recorded) !== JSON.stringify(item)) {
+          await this.dependencies.runStore.save({ ...recorded, events });
+        }
+      }
+      this.analysis = {
+        ...this.requireAnalysis(),
+        runs: await this.dependencies.runStore.list(workspaceRoot),
+        experience: await this.readExperience(),
+      };
     } catch (error) {
       // The result itself is complete and shown.
       this.dependencies.logger.log("warn", "The validation was not added to the history", { reason: errorCode(error) });
@@ -418,12 +566,18 @@ export class MigrationSession {
   /** Runs one writing operation at a time, and then analyzes the new content. */
   private async write<T>(operation: (files: WorkspaceReader) => Promise<T>): Promise<T> {
     this.requireIdle();
-    const { workspaceRoot } = this.requireAnalysis();
+    const { workspaceRoot, metadata } = this.requireAnalysis();
     this.running?.abort();
     this.exclusive = "writing";
     let result: T;
     try {
-      result = await operation(await WorkspaceReader.open(workspaceRoot));
+      const files = await WorkspaceReader.open(workspaceRoot);
+      // What CIMP writes now must not count as the work of an assistant.
+      const open = openHandover({ runs: await this.dependencies.runStore.list(workspaceRoot) });
+      if (open) {
+        await this.dependencies.handovers.finish(files, open, metadata);
+      }
+      result = await operation(files);
     } finally {
       this.exclusive = undefined;
     }
@@ -442,8 +596,7 @@ export class MigrationSession {
   }
 
   /** The version to validate: the first stop of the plan, or the target if there is no plan. */
-  private validationStage(): Pick<ValidationRequest, "stage" | "targetRuntimes"> & { target?: NodeVersion } {
-    const { planning, target } = this.requireState();
+  private validationStage({ planning, target } = this.requireState()): Pick<ValidationRequest, "stage" | "targetRuntimes"> & { target?: NodeVersion } {
     const stage = planning.status === "ready" ? planning.plans[planning.selected].stages[0] : undefined;
     if (stage) {
       return { stage, target: stage.to, targetRuntimes: stage.localRuntimes };
@@ -451,12 +604,19 @@ export class MigrationSession {
     return { ...(target ? { target: target.version } : {}), targetRuntimes: target?.localRuntimes ?? [] };
   }
 
-  private async createValidationRequest(): Promise<ValidationRequest> {
+  private async createValidationRequest(moment: ValidationMoment): Promise<ValidationRequest> {
     const { workspaceRoot, metadata, sourceCode, localRuntimes, runs } = this.requireAnalysis();
-    const { target, targetRuntimes, stage } = this.validationStage();
-    if (!target) {
+    const { stage, ...now } = this.validationStage();
+    if (!now.target) {
       throw new Error("Select a target version first.");
     }
+    const source = this.requireState().source.version;
+    const sourceRuntimes = source ? this.dependencies.assessor.assess(source, source, localRuntimes).localRuntimes : [];
+    // The old code belongs on the old version. If that is not installed, the new one at least shows what fails there already.
+    const { target, targetRuntimes } =
+      moment === "before" && source && sourceRuntimes.length > 0
+        ? { target: source, targetRuntimes: sourceRuntimes }
+        : { target: now.target, targetRuntimes: now.targetRuntimes };
     const sources = new Set(metadata.files.sourceFiles);
     const changed = runs
       .filter((run) => run.status === "applied")
@@ -469,6 +629,7 @@ export class MigrationSession {
       targetRuntimes,
       otherRuntimes: localRuntimes.runtimes.filter((runtime) => !targetRuntimes.includes(runtime)),
       ...(stage ? { stage } : {}),
+      ...(moment === "before" ? { toolsOnly: true } : {}),
       changedFiles: unique(changed).sort(byText),
     };
   }
@@ -482,7 +643,7 @@ export class MigrationSession {
   }
 
   private reviewChanges(
-    { sourceCode }: Analysis,
+    { sourceCode, experience }: Analysis,
     planning: PlanningState,
   ): Pick<MigrationSessionState, "codeChanges" | "configurationChanges"> {
     if (planning.status === "unavailable") {
@@ -490,8 +651,12 @@ export class MigrationSession {
     }
     const { stages } = planning.plans[planning.selected];
     const changes = new Map(sourceCode.changes.map((change) => [change.id, change]));
+    const usages = new Map<string | undefined, (typeof sourceCode.usages)[number][]>();
+    for (const usage of sourceCode.usages) {
+      usages.set(usage.changeId, [...(usages.get(usage.changeId) ?? []), usage]);
+    }
     const review = (change: CodeChange, worksOnSource: boolean, waitsForStage?: number): ReviewedChange => ({
-      change,
+      ...assessChange(change, usages.get(change.id) ?? [], sourceCode.links, experience),
       decision: this.decisions.get(change.id) ?? "pending",
       worksOnSource,
       ...(waitsForStage === undefined ? {} : { waitsForStage }),
@@ -530,8 +695,9 @@ export class MigrationSession {
       localRuntimes: analysis.localRuntimes,
       sourceCode: analysis.sourceCode,
     });
+    const { experience: _, ...visible } = analysis;
     const state: MigrationSessionState = {
-      ...analysis,
+      ...visible,
       source,
       ...(this.target
         ? { target: this.dependencies.assessor.assess(this.target, source.version, analysis.localRuntimes) }
@@ -540,11 +706,13 @@ export class MigrationSession {
       ...this.reviewChanges(analysis, planning),
       ...(this.validation ? { validation: this.validation } : {}),
     };
-    this.current = state;
+    const { target } = this.validationStage(state);
+    const baseline = target && this.currentBaseline(target.text);
+    this.current = baseline ? { ...state, baseline } : state;
     for (const listener of this.listeners) {
-      listener(state);
+      listener(this.current);
     }
-    return state;
+    return this.current;
   }
 
   private selectSource({ detection }: Analysis): SourceSelection {
@@ -556,4 +724,27 @@ export class MigrationSession {
     }
     return detection.version ? { version: detection.version, origin: "detected" } : { origin: "none" };
   }
+}
+
+function describeNew({ results, comparedWith }: ValidationReport): string {
+  return comparedWith === undefined
+    ? ""
+    : ` New failures since the check before the migration: ${results.filter((item) => item.comparison === "new-failure").length}.`;
+}
+
+/** Files that still have exactly the content that the run wrote. */
+async function findUnchanged(files: WorkspaceReader, run: MigrationRun): Promise<ReadonlySet<string>> {
+  const unchanged = new Set<string>();
+  for (const { path, afterHash, restored } of run.files) {
+    try {
+      if (!restored && hashBytes(await files.readBytes(path, MAX_SNAPSHOT_BYTES)) === afterHash) {
+        unchanged.add(path);
+      }
+    } catch (error) {
+      if (!(error instanceof WorkspaceAccessError)) {
+        throw error;
+      }
+    }
+  }
+  return unchanged;
 }

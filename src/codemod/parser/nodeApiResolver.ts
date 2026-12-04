@@ -117,7 +117,9 @@ export class NodeApiResolver {
       return undefined;
     }
     if (ts.isImportClause(declaration)) {
-      return moduleReference(declaration.parent.moduleSpecifier);
+      const reference = moduleReference(declaration.parent.moduleSpecifier);
+      // A file of the project can have a default export next to other names.
+      return reference && isRelative(reference.module) ? { ...reference, path: ["default"] } : reference;
     }
     if (ts.isNamespaceImport(declaration)) {
       return moduleReference(declaration.parent.parent.moduleSpecifier);
@@ -278,7 +280,11 @@ function globalReference(name: string): ApiReference {
   }
 }
 
-function moduleReference(specifier: ts.Node | undefined): ApiReference | undefined {
+export function isRelative(module: string): boolean {
+  return module.startsWith("./") || module.startsWith("../") || module === "." || module === "..";
+}
+
+export function moduleReference(specifier: ts.Node | undefined): ApiReference | undefined {
   if (!specifier || !ts.isStringLiteralLike(specifier)) {
     return undefined;
   }
@@ -302,5 +308,5 @@ function member(container: ApiReference | undefined, name: string): ApiReference
     return globalReference(name);
   }
   // `import * as x` and compiled TypeScript reach the module through `default`.
-  return name === "default" && path.length === 0 ? { module, path } : { module, path: [...path, name] };
+  return name === "default" && path.length === 0 && !isRelative(module) ? { module, path } : { module, path: [...path, name] };
 }

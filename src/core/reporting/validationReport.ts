@@ -10,11 +10,17 @@ export const STATUS_TEXT: Readonly<Record<ValidationStatus, string>> = {
   manual: "Manual verification required",
 };
 
+export const COMPARISON_TEXT: Readonly<Record<NonNullable<ValidationResult["comparison"]>, string>> = {
+  "new-failure": "new",
+  "failed-before": "as before",
+  fixed: "fixed",
+};
+
 export function renderValidationReport({ validation }: Pick<MigrationSessionState, "validation">): string {
   if (!validation) {
     return "# CIMP validation report\n\nThe project has not been validated in its current state. Run **CIMP: Validate Project**.\n";
   }
-  const { target, runtime, results, finishedAt } = validation;
+  const { target, runtime, results, finishedAt, comparedWith } = validation;
   const count = (status: ValidationStatus): number => results.filter((item) => item.status === status).length;
   return `${[
     `# Validation report: Node.js ${target}`,
@@ -22,6 +28,7 @@ export function renderValidationReport({ validation }: Pick<MigrationSessionStat
     `- **Finished:** ${finishedAt}`,
     `- **Target runtime:** ${runtime ? `Node.js ${runtime}, installed on this machine` : "not installed, so nothing was verified on it"}`,
     `- **Result:** ${(Object.keys(STATUS_TEXT) as ValidationStatus[]).map((status) => `${count(status)} ${STATUS_TEXT[status].toLowerCase()}`).join(", ")}`,
+    `- **Before the migration:** ${comparedWith === undefined ? "not checked, so CIMP cannot tell which failures are new" : `checked on ${comparedWith}, new failures: ${results.filter((item) => item.comparison === "new-failure").length}`}`,
     "",
     "| Check | Result | Detail |",
     "| --- | --- | --- |",
@@ -42,13 +49,13 @@ function renderProblems({ title, problems = [] }: ValidationResult): string[] {
         "The messages are in the output of the tool.",
         "",
         ...problems.map(
-          ({ code, file, line }) =>
-            `- ${escapeMarkdown(code)}${file === undefined ? "" : ` in ${escapeMarkdown(`${file}${line === undefined ? "" : `:${line}`}`)}`}`,
+          ({ code, file, line, isNew }) =>
+            `- ${isNew ? "**New:** " : ""}${escapeMarkdown(code)}${file === undefined ? "" : ` in ${escapeMarkdown(`${file}${line === undefined ? "" : `:${line}`}`)}`}`,
         ),
       ];
 }
 
-function renderResult({ title, status, detail, command }: ValidationResult): string {
+function renderResult({ title, status, detail, command, comparison }: ValidationResult): string {
   const name = command === undefined ? title : `${title} (${command})`;
-  return `| ${escapeMarkdown(name)} | ${STATUS_TEXT[status]} | ${escapeMarkdown(detail)} |`;
+  return `| ${escapeMarkdown(name)} | ${STATUS_TEXT[status]}${comparison === undefined ? "" : ` (${COMPARISON_TEXT[comparison]})`} | ${escapeMarkdown(detail)} |`;
 }

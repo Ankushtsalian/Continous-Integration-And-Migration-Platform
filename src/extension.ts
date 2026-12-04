@@ -13,9 +13,11 @@ import {
 import {
   applyApprovedChanges,
   autoFix,
+  checkBeforeMigration,
   compareWithSnapshot,
   deleteMigration,
   recoverMigration,
+  reviewHandover,
   rollbackMigration,
   validateProject,
   watchForInterruption,
@@ -24,8 +26,10 @@ import { LessonKeeper } from "./commands/learn";
 import { preparePackageTask } from "./commands/packageTasks";
 import { selectMigrationScope, selectMigrationStrategy } from "./commands/planOptions";
 import { importRulePacks, removeRulePack, type RuleUser } from "./commands/rulePacks";
+import { scanFileOrFolder } from "./commands/scanPath";
 import { overrideSourceVersion, selectTargetVersion } from "./commands/selectVersions";
 import type { RuleCompiler, SourceAnalyzer, SyntaxChecker } from "./core/contracts";
+import { HandoverTracker } from "./core/migration-executor/HandoverTracker";
 import { MigrationExecutor } from "./core/migration-executor/MigrationExecutor";
 import { MigrationSession } from "./core/migration-orchestrator/MigrationSession";
 import { RuleBasedMigrationPlanner } from "./core/migration-planner/MigrationPlanner";
@@ -34,7 +38,7 @@ import { LocalReleaseCatalog } from "./core/version-management/LocalReleaseCatal
 import { EvidenceBasedVersionDetector } from "./core/version-management/SourceVersionDetection";
 import { SystemRuntimeProbe } from "./core/version-management/SystemRuntimeProbe";
 import { TargetAssessor } from "./core/version-management/TargetAssessor";
-import { applicableChanges, reviewedChanges, type MigrationSessionState } from "./models/migration";
+import { applicableChanges, canCheckBefore, reviewedChanges, type MigrationSessionState } from "./models/migration";
 import { DashboardPanel } from "./providers/dashboard/DashboardPanel";
 import { OutputChannelLogger } from "./providers/OutputChannelLogger";
 import { ChangePreviewProvider } from "./providers/preview/ChangePreviewProvider";
@@ -101,6 +105,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     planner: new RuleBasedMigrationPlanner(knowledge.registry, assessor),
     sourceAnalyzer,
     executor: new MigrationExecutor(runStore, syntax, logger),
+    handovers: new HandoverTracker(runStore, logger),
     runStore,
     validator: new ProjectValidator(syntax),
     logger,
@@ -171,6 +176,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
         "cimp.canRollBack",
         state?.runs.some((run) => run.files.some((file) => !file.restored)) === true,
       );
+      void vscode.commands.executeCommand("setContext", "cimp.canCheckBefore", state !== undefined && canCheckBefore(state));
+      void vscode.commands.executeCommand("setContext", "cimp.hasHandover", state?.runs.some((run) => run.author) === true);
       void vscode.commands.executeCommand(
         "setContext",
         "cimp.isInterrupted",
@@ -179,6 +186,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     }),
     registerCommand("cimp.analyzeWorkspace", analyze),
     registerCommand("cimp.refreshAnalysis", analyze),
+    registerCommand("cimp.scanPath", (input?: unknown) => scanFileOrFolder(session, logger, (path) => dashboard.showScan(path), input)),
     registerCommand("cimp.selectTargetVersion", (input?: unknown) => selectTargetVersion(session, assessor, input)),
     registerCommand("cimp.overrideSourceVersion", (input?: unknown) => overrideSourceVersion(session, assessor, input)),
     registerCommand("cimp.clearSourceOverride", () => session.clearSourceOverride()),
@@ -209,6 +217,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.recoverMigration", () => recoverMigration(session)),
     registerCommand("cimp.deleteMigration", (input?: unknown) => deleteMigration(session, input)),
     registerCommand("cimp.compareWithSnapshot", (input?: unknown) => compareWithSnapshot(session, input)),
+    registerCommand("cimp.checkBeforeMigration", (input?: unknown) => checkBeforeMigration(session, toolOutput, input)),
+    registerCommand("cimp.reviewClaudeChanges", () => reviewHandover(session)),
     registerCommand("cimp.validateProject", (input?: unknown) => validateProject(session, toolOutput, input)),
     registerCommand("cimp.showValidationReport", () => reports.show("validation")),
     registerCommand("cimp.showMigrationPlan", () => reports.show("plan")),

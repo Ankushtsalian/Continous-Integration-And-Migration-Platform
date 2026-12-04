@@ -78,6 +78,7 @@ export class ProjectValidator implements ProjectValidation {
         }
       }
       results.push({
+        id: check.id,
         title: check.title,
         ...(outcome ?? { status: "not-available" as const, detail: "This check cannot run." }),
         ...(check.command === undefined ? {} : { command: check.command }),
@@ -99,6 +100,9 @@ export class ProjectValidator implements ProjectValidation {
     const packages = await Promise.all(
       metadata.analyzedPackages.map(async (directory) => ({ directory, checks: await this.packageChecks(request, directory) })),
     );
+    if (request.toolsOnly === true) {
+      return combine(packages);
+    }
     return [
       {
         id: "runtime",

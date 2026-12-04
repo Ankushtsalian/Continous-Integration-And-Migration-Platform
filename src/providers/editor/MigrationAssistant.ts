@@ -169,7 +169,7 @@ export class MigrationAssistant implements vscode.CodeActionProvider, vscode.Dis
       if (!analysis || document.isClosed || document.version !== version || this.session.state !== state) {
         return [];
       }
-      const hints = createHints(analysis, state.planning.plans[state.planning.selected], sourceRulesFor);
+      const hints = createHints(this.session.assess(analysis), state.planning.plans[state.planning.selected], sourceRulesFor);
       this.known.set(key, { version, hints });
       this.diagnostics.set(
         document.uri,

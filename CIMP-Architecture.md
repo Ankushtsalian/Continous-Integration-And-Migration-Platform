@@ -158,6 +158,16 @@ flowchart LR
 4. **Match and fix.** A rule names an API, optional conditions on the call, and one of a fixed set of fix actions. Rules contain no code, so a new rule needs no change to the engine. A fix that cannot be proven safe returns a reason, which becomes a manual task.
 5. **Verify.** Edits replace only the changed text. The combined result is parsed again, and if it is not valid, every proposal for that file becomes a manual task.
 
+### APIs that pass through several files
+
+`readExports` lists what a file only passes on, such as `exports.isArray = util.isArray`, `module.exports = require("util")` or `export * from "util"`. It gives up on exports that only running the code would show. `ModuleGraph` connects relative imports and follows a name through any number of files to the Node.js module.
+
+- If a file names the API to export it, that file is reported and changed, and the usage lists the places that use it (`usedIn`). If files pass on only the module, the place that names the API is changed.
+- Such a change lists the files it relies on with their hashes. The executor refuses it if one of them differs.
+- Results for files that use passed-on APIs are kept only while no exporting file changes.
+
+The same graph says which files a test file loads, and which files use a place that Claude has to fix.
+
 A `CodeChange` holds text edits, the hash of the file it was made for, risk, confidence, and the releases that first had the replacement. The planner offers it in the first stage whose release has the replacement. Configuration changes have the same form, so review, preview and execution treat both alike.
 
 `MigrationSession` holds the decisions. A change starts as pending. A high-risk change is approved only if the caller confirms it by id, which the core enforces and not only the user interface. Auto-fix approves and applies in one step: one dialog lists all files and names each high-risk change (up to 15). The id of a change contains the file hash, so a decision never carries over to edited code. A preview reads the file again and refuses if the hash differs.
@@ -172,9 +182,19 @@ An npm 5 or 6 lockfile holds only names and versions. The installed manifests in
 
 ### Hints in the editor
 
+`scanPath` limits the state to the findings and changes of one file or folder, and the dashboard shows them in its usual lists. It reads nothing itself: the command `cimp.scanPath` refreshes the project analysis first, because versions and cross-file links decide what one file needs, and unchanged files come from the cache. `toScanPath` accepts only paths inside the open folder. The dashboard keeps the path and renders the result from the state, so it follows every Auto-fix and rollback.
+
 `MigrationAssistant` analyzes the text of open files with the same rules as the project analysis. `createHints` keeps the uses that matter for the selected plan and offers a change only if its result works at the current stage. A Quick Fix is an edit of the open editor: the developer starts it, can undo it, and saves it. It is the only place that creates a `WorkspaceEdit`. Only files that the project analysis reads are checked, so secret files and other folders stay out. `source.fixAll.cimp` leaves out high-risk changes, because it can run on every save.
 
 A match that is only possible can have an automatic change if the change is high risk. Auto-fix then names it in its question.
+
+### Confidence
+
+`assessChange` decides how far a change can be trusted in this project: how it was matched, whether a test file loads the file, and how the same fix did before. It returns the change with its final risk and confidence, so everything that depends on the risk, such as separate approval, follows from it.
+
+`recordOutcomes` adds the result of a validation to each applied change. `verified` needs passing tests on the target runtime that load the file, and a file with exactly the content that CIMP wrote. `failed` means that types, build or tests fail that did not fail before. All unverified changes of a run are then suspects, and a later validation clears the innocent ones. `readExperience` counts the outcomes of all workspaces by `fixKey`, which contains a hash of the rule, so experience never carries over to another fix. There is no second store: experience is read from the run records.
+
+Only learned fixes can lose their high risk, because theirs is a default. For a bundled or imported rule, a person chose it.
 
 ### Handover to Claude Code
 
@@ -186,6 +206,8 @@ A match that is only possible can have an automatic change if the change is high
 - `TaskFolder` is the only code that creates files in a project.
 - `readAnswers` reads the ticked boxes of earlier lists during each analysis. An answer counts for the same versions only, and not if the code still has a certain match. Source files that are newer than the list make an answer outdated, and the next list names them. This uses file times, so an edit made before the last change of the list is not noticed.
 
+`HandoverTracker` saves the known files before a handover as a run with the status `open`. Each analysis compares them with the disk and updates the list of changed, deleted and new files. The run becomes `applied` when the developer keeps the changes, when CIMP writes files itself, or after a day. From then on the normal conflict rules protect later edits. Originals of unchanged files are then deleted.
+
 ### Learned fixes
 
 Claude can write reusable fixes to `.cimp/learned.json`. `lessonGuide.ts` describes the format. `readLessons` turns each one into a source rule pack with an id that starts with `learned/`, and the normal parser checks it.
@@ -193,7 +215,7 @@ Claude can write reusable fixes to `.cimp/learned.json`. `lessonGuide.ts` descri
 - `testExample` runs a rule on its `before` code. The result must be exactly `after`, and the rule must not match `after`. The check program reports failures, so Claude can correct them. This tests the edit, and not whether the program still works.
 - The check does not print `DONE` until every finished task with a known place has a lesson or a reason to skip it.
 - The action `helper` uses a function that is added to the file, so that a fix of several lines can also be automatic. `parseHelper` accepts one plain function that loads only modules of Node.js, and none that start processes or run text as code. The function is an `addition` of the change: several changes can need it, and it is inserted once. Files with `import` get imports instead of `require`. TypeScript files are left out, because the function has no types.
-- The risk is always high, whatever the file says.
+- The risk of the rule is always high, whatever the file says. See Confidence for when a proven fix counts as medium.
 - A fix that no action can express is kept as text in `solutions` and appears in later task lists.
 - A learned change takes the place of a bundled rule without a change, if it stands for at least the same migration rules.
 - `LessonKeeper` saves by itself in a workspace from which the developer handed work over, after agreeing to it. A `learned.json` that came with a project waits for a review. It never waits for a message without a modal dialog, because such a message can stay open for ever. The packs are in the storage of imported packs, outside every project. Each lesson is a separate pack, so one that no longer fits after an update does not affect the others.
@@ -243,6 +265,8 @@ After a run that changes version declarations, the session keeps the old source 
 ### Validation
 
 `ProjectValidator` builds a list of checks, and the developer selects those that run project code. Tools are started directly with a Node.js executable and a file from the workspace's `node_modules`, without a shell. npm comes from the same installation as the runtime. Build and test scripts run only on the target version. Type check and lint may use another runtime, and the result says so. Anything that could not run is `not-available`, and a tool that breaks is `failed`.
+
+`checkBefore` runs only the tools and scripts of the project, before the first change for a target. It uses the source runtime if it is installed. The result is stored in the run records, so it survives a reload. `compareWithBaseline` compares each check by its id, and problems by code and file without the line, because edits move code. If a list of problems is missing or was cut off, the result says that the reasons may differ.
 
 ### Imported rule packs
 

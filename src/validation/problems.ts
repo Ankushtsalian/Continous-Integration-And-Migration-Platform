@@ -1,8 +1,9 @@
 import path from "node:path";
+import { PROBLEM_LIMIT } from "../core/confidence/compareWithBaseline";
 import type { ValidationProblem } from "../models/execution";
 import { asRecord } from "../utils/guards";
 
-const MAX_PROBLEMS = 100;
+const MAX_PROBLEMS = PROBLEM_LIMIT;
 const TYPE_ERROR = /^(.+?)\((\d+),\d+\): error (TS\d+):/gm;
 const NPM_PROBLEM = /^(missing|invalid|extraneous|peer dep missing):\s*((?:@[^\s/@,]+\/)?[^\s/@,]+)@([^\s,]+)/;
 /** Anything else can be an address, which can contain a password. */

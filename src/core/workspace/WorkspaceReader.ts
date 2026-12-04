@@ -26,6 +26,8 @@ export class WorkspaceAccessError extends Error {
 }
 
 const DEFAULT_MAX_BYTES = 1_000_000;
+/** For files that are saved and put back, such as lockfiles. They are not parsed. */
+export const MAX_SNAPSHOT_BYTES = 20_000_000;
 
 /**
  * Read-only access to one workspace. Every content read in the core passes

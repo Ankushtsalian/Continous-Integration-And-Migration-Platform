@@ -3,6 +3,21 @@ import type { SourceMatch, SourceRule } from "../models/sourceRule";
 /** Modules that code can also reach through a global variable, without naming the module. */
 const GLOBAL_MODULES: ReadonlySet<string> = new Set(["global", "buffer", "process"]);
 
+/** Modules with members that rules are about. A file can pass these on to other files. */
+export function passableModules(rules: readonly SourceRule[]): ReadonlySet<string> {
+  return new Set(rules.flatMap(({ patterns }) => patterns.flatMap(({ match }) => (match.kind === "member" ? [match.module] : []))));
+}
+
+/**
+ * Creates a quick test for whether a file can pass on one of the modules. `Buffer` is the
+ * only global variable for which that is usual.
+ */
+export function createExportFilter(modules: ReadonlySet<string>): (text: string) => boolean {
+  const names = [...modules].map((name) => name.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("|");
+  const loaded = new RegExp(`["'\`](?:node:)?(?:${names || "(?!)"})(?:/[\\w/]+)?["'\`]`);
+  return (text) => /\bexports?\b/.test(text) && (loaded.test(text) || /[{,=:]\s*Buffer\s*(?:[,;}\r\n]|$)/.test(text));
+}
+
 /**
  * Creates a quick test for whether a file can match any rule, so that most files need no parsing.
  * A member of a module needs both the name of the module and the name of the member.

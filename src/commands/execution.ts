@@ -1,12 +1,15 @@
 import * as vscode from "vscode";
-import type { MigrationSession } from "../core/migration-orchestrator/MigrationSession";
-import type { MigrationRun } from "../models/execution";
-import { applicableChanges, fixableChanges, reviewedChanges } from "../models/migration";
+import type { ValidationHooks } from "../core/contracts";
+import type { MigrationSession, ValidationMoment } from "../core/migration-orchestrator/MigrationSession";
+import { DELETED, type MigrationRun } from "../models/execution";
+import { applicableChanges, canCheckBefore, fixableChanges, openHandover, reviewedChanges, type MigrationSessionState } from "../models/migration";
 import { snapshotUri } from "../providers/preview/SnapshotProvider";
 import type { ReviewedChange } from "../models/sourceAnalysis";
 import { isRecord } from "../utils/guards";
 
 const VIEW = { viewId: "cimp.projectAnalysis" };
+const CHECK_FIRST = "Check First";
+const CHECK_FIRST_NOTE = `"${CHECK_FIRST}" runs the project's own tests before anything changes. CIMP can then tell you what the changes broke, and what was broken already.`;
 
 /** Asks once more with the exact extent, and then writes the approved changes. */
 export async function applyApprovedChanges(session: MigrationSession): Promise<void> {
@@ -29,6 +32,7 @@ export async function applyApprovedChanges(session: MigrationSession): Promise<v
   if (!(await areSaved(state.workspaceRoot, files))) {
     return;
   }
+  const canCheck = await offersCheck(session);
   const choice = await vscode.window.showWarningMessage(
     `Apply ${changes.length} approved changes to ${files.length} files?`,
     {
@@ -38,12 +42,20 @@ export async function applyApprovedChanges(session: MigrationSession): Promise<v
         waitingNote,
         newVersionNote(session, applicable),
         "CIMP saves the original files outside the project first, so you can roll back.",
+        canCheck ? CHECK_FIRST_NOTE : "",
       ]
         .filter(Boolean)
         .join("\n\n"),
     },
     "Apply",
+    ...(canCheck ? [CHECK_FIRST] : []),
   );
+  if (choice === CHECK_FIRST) {
+    if (await runCheckBefore(session)) {
+      await applyApprovedChanges(session);
+    }
+    return;
+  }
   if (choice !== "Apply") {
     return;
   }
@@ -107,6 +119,7 @@ export async function autoFix(session: MigrationSession, input: unknown): Promis
     return;
   }
   const highRisk = changes.filter((change) => change.risk === "high");
+  const canCheck = await offersCheck(session);
   const waiting = wanted.filter((item) => item.decision !== "rejected").length - changes.length;
   const choice = await vscode.window.showWarningMessage(
     `Fix ${changes.length} ${changes.length === 1 ? "place" : "places"} in ${files.length} ${files.length === 1 ? "file" : "files"} now?`,
@@ -120,12 +133,20 @@ export async function autoFix(session: MigrationSession, input: unknown): Promis
         waiting > 0 ? `${waiting} changes wait for a later stage of the sequential plan and stay as they are.` : "",
         newVersionNote(session, fixable),
         "CIMP saves the original files outside the project first, so you can roll back.",
+        canCheck ? CHECK_FIRST_NOTE : "",
       ]
         .filter(Boolean)
         .join("\n\n"),
     },
     "Fix Now",
+    ...(canCheck ? [CHECK_FIRST] : []),
   );
+  if (choice === CHECK_FIRST) {
+    if (await runCheckBefore(session)) {
+      await autoFix(session, input);
+    }
+    return;
+  }
   if (choice === "Fix Now") {
     await apply(
       session,
@@ -149,11 +170,16 @@ function newVersionNote({ state }: MigrationSession, changes: readonly ReviewedC
 
 /** Rolls back a whole migration, or one file of it. */
 export async function rollbackMigration(session: MigrationSession, input: unknown): Promise<void> {
+  if (session.state && openHandover(session.state)) {
+    // The question below must name everything that changed until now.
+    await vscode.commands.executeCommand("cimp.refreshAnalysis");
+  }
   const selection = selectRun(session, input) ?? (await pickRun(session));
   if (!selection) {
     return;
   }
   const { run, file } = selection;
+  const isOpen = run.status === "open";
   const paths = file === undefined ? run.files.filter((item) => !item.restored).map((item) => item.path) : [file];
   if (paths.length === 0) {
     void vscode.window.showInformationMessage("Every file of this migration was already restored.");
@@ -165,6 +191,17 @@ export async function rollbackMigration(session: MigrationSession, input: unknow
   await attempt("The rollback did not run.", async () => {
     const conflicts = await session.findRollbackConflicts(run.id, paths);
     const list = conflicts.map((conflict) => `${conflict.path}: ${conflict.reason}`).join("\n");
+    const detail = [
+      isOpen
+        ? `This undoes everything that changed in these files since ${new Date(run.createdAt).toLocaleString()}, also your own edits:\n${paths.slice(0, 15).join("\n")}${paths.length > 15 ? `\nand ${paths.length - 15} more` : ""}`
+        : "",
+      list ? `These files stay as they are:\n${list}` : "",
+      file === undefined && run.created && run.created.length > 0
+        ? `New files stay too. Delete them yourself if you do not need them:\n${run.created.slice(0, 15).join("\n")}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     if (conflicts.length === paths.length) {
       void vscode.window.showWarningMessage("CIMP cannot restore these files without losing other changes.", {
         modal: true,
@@ -173,8 +210,8 @@ export async function rollbackMigration(session: MigrationSession, input: unknow
       return;
     }
     const choice = await vscode.window.showWarningMessage(
-      `Restore ${paths.length - conflicts.length} files to their content before the migration?`,
-      { modal: true, ...(list ? { detail: `These files stay as they are:\n${list}` } : {}) },
+      `Restore ${paths.length - conflicts.length} files to their content before the ${run.author ? "handover to Claude" : "migration"}?`,
+      { modal: true, ...(detail ? { detail } : {}) },
       "Roll Back",
     );
     if (choice !== "Roll Back") {
@@ -243,7 +280,13 @@ export async function compareWithSnapshot(session: MigrationSession, input: unkn
     return;
   }
   await attempt("The comparison is not available.", async () => {
-    await session.compareWithSnapshot(selection.run.id, file);
+    const { proposed } = await session.compareWithSnapshot(selection.run.id, file);
+    const entry = selection.run.files.find((item) => item.path === file);
+    if (proposed === "" && entry?.afterHash === DELETED && !entry.restored) {
+      // There is no file to compare with.
+      await vscode.window.showTextDocument(snapshotUri(selection.run.id, file), { preview: true });
+      return;
+    }
     await vscode.commands.executeCommand(
       "vscode.diff",
       snapshotUri(selection.run.id, file),
@@ -254,14 +297,119 @@ export async function compareWithSnapshot(session: MigrationSession, input: unkn
   });
 }
 
-/** The developer sees every command and chooses which ones run. `input` can name check ids instead. */
+/** Shows everything that changed since the handover, and lets the developer decide about it. */
+export async function reviewHandover(session: MigrationSession): Promise<void> {
+  if (!session.state) {
+    return;
+  }
+  await vscode.commands.executeCommand("cimp.refreshAnalysis");
+  const run = session.state && (openHandover(session.state) ?? session.state.runs.find((item) => item.author));
+  if (!run || (run.files.length === 0 && (run.created ?? []).length === 0)) {
+    void vscode.window.showInformationMessage("No file has changed since the handover to Claude.");
+    return;
+  }
+  const root = vscode.Uri.file(run.workspaceRoot);
+  const created = run.created ?? [];
+  await vscode.commands.executeCommand("vscode.changes", "CIMP: Changes since the Handover to Claude", [
+    ...run.files
+      .filter((file) => !file.restored)
+      .map(({ path, afterHash }) => {
+        const uri = vscode.Uri.joinPath(root, path);
+        return [uri, snapshotUri(run.id, path), afterHash === DELETED ? undefined : uri];
+      }),
+    ...created.map((path) => [vscode.Uri.joinPath(root, path), undefined, vscode.Uri.joinPath(root, path)]),
+  ]);
+  const choice = await vscode.window.showInformationMessage(
+    `${run.files.length} files changed and ${created.length} are new since the handover to Claude.`,
+    "Validate Project",
+    ...(run.status === "open" ? ["Keep Changes"] : []),
+    "Roll Back",
+  );
+  if (choice === "Validate Project") {
+    await vscode.commands.executeCommand("cimp.validateProject");
+  } else if (choice === "Keep Changes") {
+    await attempt("The handover was not ended.", () => session.finishHandover());
+  } else if (choice === "Roll Back") {
+    await rollbackMigration(session, { runId: run.id });
+  }
+}
+
+/** Only if it could run something that is worth comparing, and nothing was changed or checked yet. */
+async function offersCheck(session: MigrationSession): Promise<boolean> {
+  if (!session.state || session.state.baseline || !canCheckBefore(session.state)) {
+    return false;
+  }
+  try {
+    return (await session.listValidationChecks("before")).some((check) => check.selectable && check.startsProjectCode);
+  } catch {
+    // Applying does not need it, and the command itself reports the reason.
+    return false;
+  }
+}
+
+/** True if the developer ran the check, whatever its result was. */
+async function runCheckBefore(session: MigrationSession): Promise<boolean> {
+  const before = session.state?.baseline;
+  await vscode.commands.executeCommand("cimp.checkBeforeMigration");
+  return session.state?.baseline !== before;
+}
+
+/** Runs the project's checks before any change. `input` can name check ids. */
+export async function checkBeforeMigration(
+  session: MigrationSession,
+  output: vscode.OutputChannel,
+  input: unknown,
+): Promise<void> {
+  await runChecks(session, output, input, "before", (state) => {
+    const results = state.baseline?.results ?? [];
+    const failed = results.filter((item) => item.status === "failed").length;
+    void vscode.window.showInformationMessage(
+      results.length === 0
+        ? "No check ran, so there is nothing to compare with later."
+        : `${results.length} checks ran on Node.js ${state.baseline?.runtime ?? "(another version)"}, and ${failed} failed. CIMP compares later validations with this.`,
+    );
+  });
+}
+
 export async function validateProject(
   session: MigrationSession,
   output: vscode.OutputChannel,
   input: unknown,
 ): Promise<void> {
-  await attempt("The validation did not run.", async () => {
-    const checks = (await session.listValidationChecks()).filter((check) => check.selectable);
+  await runChecks(session, output, input, "now", async ({ validation, runs }) => {
+    const results = validation?.results ?? [];
+    const failed = results.filter((item) => item.status === "failed").length;
+    const added = results.filter((item) => item.comparison === "new-failure").length;
+    const compared = validation?.comparedWith === undefined ? "" : added > 0 ? ` New since the migration: ${added}.` : " None of them is new.";
+    const message = failed > 0 ? `${failed} checks failed.${compared}` : "No check failed. See the report for what was not verified.";
+    const run = added > 0 ? runs.find((item) => item.files.some((file) => !file.restored)) : undefined;
+    const actions = ["Show Report", "Show Output", ...(run ? ["Roll Back"] : [])];
+    const choice = await (failed > 0
+      ? vscode.window.showWarningMessage(message, ...actions)
+      : vscode.window.showInformationMessage(message, ...actions));
+    if (choice === "Show Report") {
+      await vscode.commands.executeCommand("cimp.showValidationReport");
+    } else if (choice === "Show Output") {
+      output.show();
+    } else if (choice === "Roll Back" && run) {
+      await rollbackMigration(session, { runId: run.id });
+    }
+  });
+}
+
+/** The developer sees every command and chooses which ones run. `input` can name check ids instead. */
+async function runChecks(
+  session: MigrationSession,
+  output: vscode.OutputChannel,
+  input: unknown,
+  moment: ValidationMoment,
+  report: (state: MigrationSessionState) => Promise<void> | void,
+): Promise<void> {
+  await attempt("The checks did not run.", async () => {
+    if (moment === "before" && session.state && !canCheckBefore(session.state)) {
+      throw new Error("Files were already changed for this version. Roll that back first, or validate the project as it is.");
+    }
+    const checks = (await session.listValidationChecks(moment)).filter((check) => check.selectable);
     let selected: readonly string[];
     if (Array.isArray(input)) {
       selected = checks.map((check) => check.id).filter((id) => input.includes(id));
@@ -278,7 +426,7 @@ export async function validateProject(
         })),
         {
           canPickMany: true,
-          title: "Validate Project",
+          title: moment === "before" ? "Check Before Migration" : "Validate Project",
           placeHolder: "Choose what to run. Project scripts can write files and use the network.",
         },
       );
@@ -289,34 +437,25 @@ export async function validateProject(
     }
     output.clear();
     const state = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: "Validating", cancellable: true },
+      { location: vscode.ProgressLocation.Notification, title: moment === "before" ? "Checking" : "Validating", cancellable: true },
       (progress, token) => {
         const controller = new AbortController();
         token.onCancellationRequested(() => controller.abort());
-        return session.validate(selected, {
+        const hooks: ValidationHooks = {
           signal: controller.signal,
           onProgress: (title) => {
             progress.report({ message: title });
             output.appendLine(`\n=== ${title} ===`);
           },
           onOutput: (text) => output.append(text),
-        });
+        };
+        return moment === "before" ? session.checkBefore(selected, hooks) : session.validate(selected, hooks);
       },
     );
     if (Array.isArray(input)) {
       return;
     }
-    const failed = state.validation?.results.filter((item) => item.status === "failed").length ?? 0;
-    const message = failed > 0 ? `${failed} checks failed.` : "No check failed. See the report for what was not verified.";
-    const actions = ["Show Report", "Show Output"] as const;
-    const choice = await (failed > 0
-      ? vscode.window.showWarningMessage(message, ...actions)
-      : vscode.window.showInformationMessage(message, ...actions));
-    if (choice === "Show Report") {
-      await vscode.commands.executeCommand("cimp.showValidationReport");
-    } else if (choice === "Show Output") {
-      output.show();
-    }
+    await report(state);
   });
 }
 

@@ -15,6 +15,7 @@ import { renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type Dashboard
  */
 const COMMANDS: Readonly<Record<string, string>> = {
   analyze: "cimp.analyzeWorkspace",
+  scan: "cimp.scanPath",
   setTarget: "cimp.selectTargetVersion",
   overrideSource: "cimp.overrideSourceVersion",
   clearSource: "cimp.clearSourceOverride",
@@ -32,6 +33,8 @@ const COMMANDS: Readonly<Record<string, string>> = {
   saveFixes: "cimp.saveLearnedFixes",
   apply: "cimp.applyApprovedChanges",
   validate: "cimp.validateProject",
+  checkBefore: "cimp.checkBeforeMigration",
+  reviewClaude: "cimp.reviewClaudeChanges",
   recover: "cimp.recoverMigration",
   rollback: "cimp.rollbackMigration",
   compare: "cimp.compareWithSnapshot",
@@ -49,6 +52,10 @@ const COMMANDS: Readonly<Record<string, string>> = {
 export class DashboardPanel implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private filter: DashboardFilter = { severity: "all", openOnly: true };
+  /** The scanned path, and the project that it belongs to. */
+  private scan: { readonly root: string; readonly path: string } | undefined;
+  /** Set until the page has received a new scan and can scroll to it. */
+  private revealScan = false;
   private sent: DashboardSections = {};
   private pending: ReturnType<typeof setTimeout> | undefined;
   private readonly subscription: vscode.Disposable;
@@ -82,6 +89,17 @@ export class DashboardPanel implements vscode.Disposable {
     panel.webview.html = createPage(panel.webview.cspSource, uri("dashboard.css"), uri("dashboard.js"));
   }
 
+  /** Limits the lists of changes to one file or folder. They still follow the state, for example after an Auto-fix. */
+  public showScan(path: string): void {
+    const root = this.session.state?.workspaceRoot;
+    if (root !== undefined) {
+      this.scan = { root, path };
+      this.revealScan = true;
+      this.show();
+      this.refresh();
+    }
+  }
+
   public dispose(): void {
     clearTimeout(this.pending);
     this.subscription.dispose();
@@ -105,10 +123,15 @@ export class DashboardPanel implements vscode.Disposable {
       importedPacks: this.knowledge.imported.map(({ pack }) => ({ id: pack.id, title: pack.title, rules: pack.rules.length, learned: isLearned(pack.id) })),
       filter: this.filter,
       waitingFixes: this.waitingFixes(),
+      ...(this.scan && this.scan.root === state?.workspaceRoot ? { scannedPath: this.scan.path } : {}),
     });
     const changed = Object.fromEntries(Object.entries(sections).filter(([id, content]) => this.sent[id] !== content));
     this.sent = sections;
-    void this.panel.webview.postMessage({ type: "update", sections: changed });
+    void this.panel.webview
+      .postMessage({ type: "update", sections: changed, ...(this.revealScan ? { reveal: "scan" } : {}) })
+      .then((received) => {
+        this.revealScan &&= !received;
+      });
   }
 
   private async receive(message: unknown): Promise<void> {
@@ -122,6 +145,9 @@ export class DashboardPanel implements vscode.Disposable {
       this.update();
     } else if (action === "setFilter") {
       this.setFilter(argument);
+    } else if (action === "clearScan") {
+      this.scan = undefined;
+      this.update();
     } else if (action === "openFile") {
       await this.openFile(argument);
     } else if (typeof action === "string" && Object.hasOwn(COMMANDS, action)) {
@@ -161,7 +187,7 @@ export class DashboardPanel implements vscode.Disposable {
 
 /** Only the two bundled files can load. There is no inline code, and no connection is possible. */
 function createPage(source: string, style: string, script: string): string {
-  const sections = ["header", "progress", "overview", "impact", "findings", "changes", "plan", "validation", "history", "evidence", "rules"];
+  const sections = ["header", "progress", "overview", "scan", "impact", "findings", "changes", "plan", "validation", "history", "evidence", "rules"];
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

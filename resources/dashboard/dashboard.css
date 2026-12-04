@@ -160,6 +160,10 @@ input {
   width: 13em;
 }
 
+input.path {
+  flex: 0 1 32em;
+}
+
 :focus-visible {
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: 1px;

@@ -172,8 +172,8 @@ function renderCode(lines: string[], stage: MigrationStage, reviewed: ReadonlyMa
       "| Place | Change | Risk | Confidence | Before the upgrade | Decision |",
       "| --- | --- | --- | --- | --- | --- |",
       ...changes.map(
-        ({ change, decision, worksOnSource }) =>
-          `| ${escapeMarkdown(`${change.file}:${change.line}`)} | ${escapeMarkdown([change.title, change.note].filter(Boolean).join(". "))} | ${change.risk} | ${change.confidence} | ${worksOnSource ? "works" : "needs the new version"} | ${decision} |`,
+        ({ change, decision, worksOnSource, reasons }) =>
+          `| ${escapeMarkdown(`${change.file}:${change.line}`)} | ${escapeMarkdown([change.title, change.note].filter(Boolean).join(". "))} | ${change.risk} | ${escapeMarkdown([change.confidence, ...reasons].join(". "))} | ${worksOnSource ? "works" : "needs the new version"} | ${decision} |`,
       ),
     );
   }

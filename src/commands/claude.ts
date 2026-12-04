@@ -10,7 +10,7 @@ import { isRecord } from "../utils/guards";
 
 const CLAUDE_EXTENSION = "anthropic.claude-code";
 /** Changes with the text, so that everyone agrees to what it says now. */
-const CONSENT = "cimp.claudeExplained.2";
+const CONSENT = "cimp.claudeExplained.3";
 
 /**
  * Prepares work for Claude Code, for one finding or for everything that needs attention.
@@ -63,6 +63,24 @@ export async function fixWithClaude(
     return;
   }
   await lessons.workspace.update(KEEP_FIXES, true);
+  let notSaved: readonly string[];
+  try {
+    const run = await vscode.window.withProgress(
+      { location: { viewId: "cimp.projectAnalysis" }, title: "Saving the project" },
+      () => session.startHandover(),
+    );
+    notSaved = run.notSaved ?? [];
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "unknown error";
+    logger.log("error", "The project could not be saved before the handover", { reason });
+    void vscode.window.showErrorMessage(`CIMP could not save your files first, so nothing was handed over. ${reason}`);
+    return;
+  }
+  if (notSaved.length > 0) {
+    void vscode.window.showWarningMessage(
+      `CIMP could not save ${notSaved.length} files, so it cannot roll them back: ${notSaved.slice(0, 5).join(", ")}${notSaved.length > 5 ? " and others" : ""}.`,
+    );
+  }
   try {
     await writeTaskFolder(state.workspaceRoot, tasks, program);
   } catch (error) {
@@ -102,7 +120,7 @@ async function explain(memory: vscode.Memento): Promise<boolean> {
     "Hand this over to Claude Code?",
     {
       modal: true,
-      detail: `CIMP writes a task list to the folder ${TASK_FOLDER} and opens Claude Code with a prompt. Nothing starts until you send it.\n\nCIMP itself stays offline. Claude Code is a separate tool: it sends the code it reads to Anthropic and uses your Claude plan.\n\nCIMP saves the fixes that Claude writes down, and Auto-fix can use them in every project. It tests automatic fixes on an example first, and Auto-fix still asks before it changes files.`,
+      detail: `CIMP writes a task list to the folder ${TASK_FOLDER} and opens Claude Code with a prompt. Nothing starts until you send it. It saves your source and configuration files first, so you can compare and roll back what Claude changes.\n\nCIMP itself stays offline. Claude Code is a separate tool: it sends the code it reads to Anthropic and uses your Claude plan.\n\nCIMP saves the fixes that Claude writes down, and Auto-fix can use them in every project. It tests automatic fixes on an example first, and Auto-fix still asks before it changes files.`,
     },
     "Continue",
   );
@@ -119,7 +137,7 @@ async function openClaude(workspaceRoot: string, prompt: string, count: number):
     const link = vscode.Uri.parse(`${vscode.env.uriScheme}://${CLAUDE_EXTENSION}/open?prompt=${encodeURIComponent(prompt)}`);
     if (await vscode.env.openExternal(link)) {
       void vscode.window.showInformationMessage(
-        `${work} Press Enter in Claude Code to start. When it is done, refresh the analysis.`,
+        `${work} Press Enter in Claude Code to start. When it is done, run CIMP: Review Claude's Changes.`,
       );
       return;
     }
@@ -128,7 +146,7 @@ async function openClaude(workspaceRoot: string, prompt: string, count: number):
   terminal.show();
   terminal.sendText(`claude "${prompt}"`, false);
   const copy = await vscode.window.showInformationMessage(
-    `${work} Press Enter in the terminal to start Claude Code. When it is done, refresh the analysis.`,
+    `${work} Press Enter in the terminal to start Claude Code. When it is done, run CIMP: Review Claude's Changes.`,
     "Copy Prompt",
   );
   if (copy === "Copy Prompt") {

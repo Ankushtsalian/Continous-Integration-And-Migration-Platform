@@ -1,4 +1,4 @@
-import { STATUS_TEXT } from "../../core/reporting/validationReport";
+import { COMPARISON_TEXT, STATUS_TEXT } from "../../core/reporting/validationReport";
 import type { MigrationRun, ValidationReport, ValidationStatus } from "../../models/execution";
 import { applicableChanges, type MigrationSessionState } from "../../models/migration";
 import type { TreeNode } from "./treeNode";
@@ -38,9 +38,9 @@ export function validationNodes(validation: ValidationReport | undefined): TreeN
       icon: "beaker",
       contextValue: "cimp.validation",
       expanded: true,
-      children: validation.results.map(({ title, status, detail }) => ({
+      children: validation.results.map(({ title, status, detail, comparison }) => ({
         label: title,
-        description: STATUS_TEXT[status],
+        description: `${STATUS_TEXT[status]}${comparison === undefined ? "" : ` (${COMPARISON_TEXT[comparison]})`}`,
         tooltip: detail,
         icon: VALIDATION_ICONS[status],
         command: "cimp.showValidationReport",
@@ -60,24 +60,28 @@ function runNode(run: MigrationRun): TreeNode {
   const interrupted = run.status === "applying";
   const status = interrupted
     ? "interrupted"
-    : run.status === "applied" && restored > 0
-      ? `${restored} of ${run.files.length} files rolled back`
-      : run.status.replace("-", " ");
+    : run.status === "open"
+      ? `${run.files.length} files changed until now`
+      : run.status === "applied" && restored > 0
+        ? `${restored} of ${run.files.length} files rolled back`
+        : run.status.replace("-", " ");
   return {
-    label: `Node.js ${run.source} to ${run.target}`,
+    label: `${run.author ? "Claude: " : ""}Node.js ${run.source} to ${run.target}`,
     description: `${status}, ${new Date(run.createdAt).toLocaleString()}`,
     tooltip: run.events.map((event) => `${new Date(event.at).toLocaleString()}  ${event.message}`).join("\n"),
-    icon: interrupted ? "warning" : run.status === "applied" ? "pass" : "discard",
+    icon: interrupted ? "warning" : run.status === "open" ? "sparkle" : run.status === "applied" ? "pass" : "discard",
     contextValue: interrupted ? "cimp.run.interrupted" : restored < run.files.length ? "cimp.run" : "cimp.run.restored",
     runId: run.id,
     ...(interrupted ? { command: "cimp.recoverMigration" } : {}),
     children: run.files.map((file) => ({
       label: file.path,
       ...(file.restored ? { description: "restored" } : {}),
-      tooltip: run.changes
-        .filter((change) => change.file === file.path)
-        .map((change) => `Line ${change.line}: ${change.title}`)
-        .join("\n"),
+      tooltip: run.author
+        ? "Changed since the handover to Claude"
+        : run.changes
+            .filter((change) => change.file === file.path)
+            .map((change) => `Line ${change.line}: ${change.title}`)
+            .join("\n"),
       icon: "file-code",
       contextValue: file.restored ? "cimp.run.file.restored" : "cimp.run.file",
       command: "cimp.compareWithSnapshot",

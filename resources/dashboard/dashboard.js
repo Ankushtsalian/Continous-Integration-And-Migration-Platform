@@ -47,7 +47,7 @@
   }
 
   function send(action, argument) {
-    if (action !== "setFilter" && action !== "openFile") {
+    if (!["setFilter", "openFile", "clearScan"].includes(action)) {
       busy.textContent = "Working…";
       document.body.classList.add("working");
     }
@@ -57,6 +57,9 @@
   window.addEventListener("message", ({ data }) => {
     if (data.type === "update") {
       update(data.sections);
+      if (data.reveal) {
+        document.getElementById(data.reveal)?.scrollIntoView({ block: "start" });
+      }
     } else if (data.type === "idle") {
       busy.textContent = "";
       document.body.classList.remove("working");

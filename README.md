@@ -2,7 +2,7 @@
 
 CIMP (Continuous Intelligence & Modernization Platform) is a VS Code extension that helps you move a Node.js application from its current Node.js version to any version you choose. It works entirely offline.
 
-**Version 0.15.1 covers all five planned phases.** It detects your Node.js version, lets you select a target, creates a migration plan, proposes code and configuration changes, applies the ones you approve, validates the result with your own tools, and can roll everything back. A dashboard shows the whole migration on one page.
+**Version 0.16.0 covers all five planned phases.** It detects your Node.js version, lets you select a target, creates a migration plan, proposes code and configuration changes, applies the ones you approve, validates the result with your own tools, and can roll everything back. A dashboard shows the whole migration on one page.
 
 New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 
@@ -19,6 +19,7 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
   - What CIMP does not know, stated in every plan.
 - **Finds affected code** with a JavaScript and TypeScript parser, not text search. 136 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
 - **Proposes code changes** for 65 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
+- **Scans one file or folder.** Type a path in the dashboard, or right-click it in the Explorer. The lists of changes then show only that path, and Auto-fix above them changes only that path.
 - **Works in the editor.** Outdated code is underlined while you type, and the light bulb (`Ctrl+.`) updates one place or the whole file. `source.fixAll.cimp` does it on save.
 - **Hands the rest to Claude Code.** One button prepares a short task list with a check that Claude repeats until everything is done. CIMP stays offline: you start Claude Code, which sends the code it reads to Anthropic.
 - **Remembers what Claude found.** You agree to this once, before the first handover. Then a fix becomes an automatic change for every project, so Claude is asked only once. Fixes that differ in each place become a known solution for the next task list. Answers are kept until the code changes.
@@ -26,6 +27,10 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 - **Applies approved changes safely.** It asks for confirmation, saves the original files outside the project, and changes all files or none.
 - **Rolls back** a whole migration or single files. A file that you edited afterwards is reported and never overwritten. An interrupted migration is detected and can be undone.
 - **Validates** syntax, remaining API use, dependencies, types, lint, build and tests, with the tools already in your project. Build and tests count only on the target Node.js version.
+- **Tells new failures from old ones.** If you run the project's checks before the migration, a later validation says what the migration broke and what was broken already.
+- **Follows APIs across your files.** If one file passes `util` or `util.isArray` on to others, CIMP finds and fixes the right place.
+- **Learns how far to trust a fix.** Each change shows why its confidence is high or low. Results of your tests raise or lower it, and the risk decides which changes ask for their own confirmation.
+- **Covers Claude's work.** CIMP saves your files before a handover to Claude Code, shows what changed, and can roll it back.
 - **Leaves unsafe cases to you.** If CIMP cannot prove that a change keeps the meaning, it lists the place, the reason and what to do.
 - **Shows everything in a dashboard:** versions and evidence, a chart of the changes in each release, breaking changes, proposals with approval, the plan, validation results and the migration history.
 - **Accepts your own rules** from local JSON, JavaScript or TypeScript files. See [RULE-PACKS.md](RULE-PACKS.md).
@@ -37,6 +42,7 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 | --- | --- |
 | CIMP: Open Dashboard | See and control the whole migration on one page |
 | CIMP: Analyze Workspace | Scan the project |
+| CIMP: Scan File or Folder | See and fix only what the migration changes in one path |
 | CIMP: Refresh Analysis | Scan again and keep your selections |
 | CIMP: Select Target Node.js Version | Choose or type a target; does not rescan |
 | CIMP: Override Source Node.js Version | Set the source version yourself |
@@ -50,7 +56,9 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 | CIMP: Prepare npm Install in a Terminal | Type `npm install` into a terminal for each package with an old lockfile. You start it |
 | CIMP: Auto-Fix All Changes | Approve and apply every automatic change of every risk in one step, after one confirmation |
 | CIMP: Apply Approved Changes | Write the approved changes to your files, after confirmation |
+| CIMP: Check Before Migration | Run the project's checks before any change, to compare with later |
 | CIMP: Validate Project | Choose and run checks |
+| CIMP: Review Claude's Changes | See what changed since the handover, then validate, keep or roll back |
 | CIMP: Show Validation Report | Open the results |
 | CIMP: Show Validation Output | Open the output of the tools that ran |
 | CIMP: Roll Back Migration | Restore the files of a migration |
@@ -83,10 +91,23 @@ To preview, approve, reject or reset a single change, use the **Code changes** a
 | Not available | Not checked, for example because the target Node.js version is not installed |
 | Manual verification required | Only you can check it, or you did not select it |
 
+After **Check Before Migration**, failures are also marked **new** or **as before**. The earlier check uses the source version of Node.js if it is installed, or else the target version. If a tool does not name its problems, as most test runners do not, CIMP can say that it failed before too, but not whether the same tests fail.
+
+## How confidence works
+
+| What CIMP sees | Effect |
+| --- | --- |
+| Only a name matches | Low confidence |
+| No test file loads the changed file | At most medium confidence |
+| Something failed after the same fix that did not fail before | Low confidence and high risk, until the fix passes more often than it fails |
+| A fix learned from Claude passed the tests in 3 migrations and never failed, and tests load the file | High confidence, and medium instead of high risk |
+
+A fix passes only if the tests ran on the target version, load the changed file, and the file is exactly as CIMP wrote it. "Load" means through `import` or `require` from a test file. CIMP does not measure coverage. Deleting a migration from the history also deletes what CIMP learned from it.
+
 ## Safety
 
 - CIMP makes no network requests and sends no telemetry.
-- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. A Quick Fix changes the open editor, and you save it. A handover to Claude Code creates the folder `.cimp`, and Claude's own changes are not part of a CIMP rollback. It changes only existing files in the open folder, and refuses if a file differs from what you reviewed.
+- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. A Quick Fix changes the open editor, and you save it. A handover to Claude Code creates the folder `.cimp`. It changes only existing files in the open folder, brings back files that Claude deleted if you roll back, and refuses if a file differs from what you reviewed.
 - Original files and the history are kept in VS Code's storage folder for CIMP on your computer, outside the project. They are copies of your source code. They stay there until you delete the migration from the history.
 - It never opens files that may hold secrets, such as `.env`, `.npmrc` and private keys. This includes source files named like `secrets.js` or `credentials.ts`, and everything in folders named `secrets` or `credentials`. It lists them by name only.
 - It opens the JavaScript and TypeScript files of the analyzed packages, except type declarations, minified files, build output and `node_modules`. Code is parsed, never run. Reports and logs name files, lines and APIs, but never quote your code.
@@ -100,7 +121,9 @@ To preview, approve, reject or reset a single change, use the **Code changes** a
 
 ## Known limits
 
-- Source analysis looks at one file at a time. It does not follow an API that one of your files passes to another, and it does not see computed names such as `util[name]`.
+- CIMP follows an API between files only if they name each other by relative paths and the export is plain, such as `exports.x = util.x`. It does not follow path aliases, packages of a monorepo, your own functions around an API, or computed names such as `util[name]`.
+- CIMP cannot tell who edited a file. Until you select **Keep Changes**, let CIMP change files itself, or a day has passed, your own edits count as changes since the handover to Claude. The rollback lists every file first.
+- Only source, configuration and lockfiles that CIMP knows are saved before a handover, up to 20 MB each and 200 MB together. A rollback does not delete files that Claude created.
 - Many changes in Node.js behavior have no source rule and are listed as not checked.
 - Source files over 1 MB, and files with syntax the parser does not accept, such as Flow types, are skipped and listed in the discovery report.
 - These configuration changes are left to you: version ranges such as `>=14 <16`, CI matrices, images pinned by digest, codenames such as `lts/fermium`, runtime flags, and `@types/node`, which needs your package manager.
@@ -128,7 +151,7 @@ You need Node.js 22 or later and VS Code 1.90 or later.
 npm install           # once; the only step that uses the network
 npm test              # build, then unit, fixture and offline tests
 npm run test:vscode   # smoke test in your installed VS Code
-npm run package       # creates cimp-0.15.1.vsix
+npm run package       # creates cimp-0.16.0.vsix
 ```
 
 Press `F5` to open an Extension Development Host with CIMP loaded.

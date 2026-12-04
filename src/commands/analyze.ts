@@ -4,9 +4,11 @@ import type { MigrationSession } from "../core/migration-orchestrator/MigrationS
 import { WorkspaceAccessError } from "../core/workspace/WorkspaceReader";
 import { errorCode } from "../utils/guards";
 
+const NOT_TRUSTED = "CIMP needs a trusted workspace before it can read project files.";
+
 export async function analyzeWorkspace(session: MigrationSession, logger: Logger): Promise<void> {
   if (!vscode.workspace.isTrusted) {
-    void vscode.window.showWarningMessage("CIMP needs a trusted workspace before it can read project files.");
+    void vscode.window.showWarningMessage(NOT_TRUSTED);
     return;
   }
   const folders = vscode.workspace.workspaceFolders ?? [];
@@ -18,23 +20,36 @@ export async function analyzeWorkspace(session: MigrationSession, logger: Logger
     folders.length === 1
       ? folders[0]
       : await vscode.window.showWorkspaceFolderPick({ placeHolder: "Choose the folder to analyze" });
-  if (!folder) {
-    return;
+  if (folder) {
+    await analyzeFolder(session, logger, folder);
+  }
+}
+
+/** False if there is no new analysis. The developer was then told why. */
+export async function analyzeFolder(
+  session: MigrationSession,
+  logger: Logger,
+  folder: vscode.WorkspaceFolder,
+): Promise<boolean> {
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showWarningMessage(NOT_TRUSTED);
+    return false;
   }
   if (folder.uri.scheme !== "file") {
     void vscode.window.showErrorMessage("CIMP can analyze only folders on a local file system.");
-    return;
+    return false;
   }
 
-  await vscode.window.withProgress(
+  return vscode.window.withProgress(
     { location: { viewId: "cimp.projectAnalysis" }, title: `Analyzing ${folder.name}` },
     async () => {
       try {
         await session.analyze(folder.uri.fsPath);
+        return true;
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") {
           logger.log("info", "Analysis was replaced by a newer one");
-          return;
+          return false;
         }
         const reason = error instanceof WorkspaceAccessError ? error.message : describe(error);
         logger.log("error", `Analysis failed: ${reason}`);
@@ -42,6 +57,7 @@ export async function analyzeWorkspace(session: MigrationSession, logger: Logger
         if (choice) {
           await vscode.commands.executeCommand("cimp.showOutput");
         }
+        return false;
       }
     },
   );

@@ -45,6 +45,15 @@ exports.run = async () => {
   await vscode.commands.executeCommand("cimp.showMigrationPlan");
   await vscode.commands.executeCommand("cimp.comparePlans");
 
+  // A scan of one path, from a typed path and from the Explorer.
+  const folder = vscode.workspace.workspaceFolders[0].uri;
+  const scanned = await vscode.commands.executeCommand("cimp.scanPath", "src");
+  assert.equal(scanned.path, "src");
+  assert.ok(scanned.files.includes("src/legacy.js"));
+  assert.equal((await vscode.commands.executeCommand("cimp.scanPath", vscode.Uri.joinPath(folder, "src/legacy.js"))).path, "src/legacy.js");
+  assert.equal((await vscode.commands.executeCommand("cimp.scanPath", vscode.Uri.joinPath(folder, "src/legacy.js").fsPath)).path, "src/legacy.js");
+  assert.equal(await vscode.commands.executeCommand("cimp.scanPath", path.join(folder.fsPath, "..", "other.js")), undefined);
+
   // Code changes: preview, decide, and leave the file alone.
   await vscode.commands.executeCommand("cimp.selectMigrationScope", ["runtime", "configuration", "dependencies"]);
   await vscode.commands.executeCommand("cimp.selectTargetVersion", "24.0.0");
@@ -151,8 +160,29 @@ exports.run = async () => {
     await until(() => knows(2));
     await until(() => questions.length > 0);
     assert.deepEqual(questions.filter((text) => !/^CIMP saved 1 fix from Claude/.test(text)), []);
+
+    // Whatever changes after the handover can be reviewed and taken back.
+    const handover = () => api.getState().runs.find((item) => item.author === "claude");
+    assert.equal(handover().status, "open");
+    await vscode.workspace.fs.writeFile(file, Buffer.from(`${before}// by Claude
+`));
+    questions.length = 0;
+    answer = "Roll Back";
+    vscode.window.showInformationMessage = async (message, ...items) => (questions.push(message), items.find((item) => item === "Roll Back"));
+    await vscode.commands.executeCommand("cimp.reviewClaudeChanges");
+    assert.match(questions[0], /1 files changed and 0 are new since the handover/);
+    assert.match(questions[1], /Restore 1 files to their content before the handover to Claude\?/);
+    assert.equal(await readFile(), before);
+    assert.equal(handover().status, "rolled-back");
+    answer = "Delete";
+    await vscode.commands.executeCommand("cimp.deleteMigration", { runId: handover().id });
+    answer = undefined;
     vscode.window.showInformationMessage = async (message) => void questions.push(message);
     questions.length = 0;
+
+    // The check before the migration asks for nothing if it gets the ids.
+    await vscode.commands.executeCommand("cimp.checkBeforeMigration", []);
+    assert.deepEqual(api.getState().baseline.results, []);
 
     await vscode.commands.executeCommand("cimp.approveChange", first);
     await vscode.commands.executeCommand("cimp.applyApprovedChanges");

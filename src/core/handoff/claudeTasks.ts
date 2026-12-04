@@ -1,6 +1,7 @@
 import type { MigrationSessionState } from "../../models/migration";
 import type { TaskAnswer } from "../../models/taskAnswer";
 import type { Finding, MigrationPlan } from "../../models/migrationPlan";
+import type { ProjectLinks } from "../../models/sourceAnalysis";
 import { unique } from "../../utils/guards";
 import { uniqueFindings } from "../reporting/releaseImpact";
 import { GUIDE_FILE, LEARNED_FILE, TASK_FOLDER } from "./answers";
@@ -12,6 +13,8 @@ const MAX_TEXT = 320;
 /** Warnings and notes are many, and most do not apply. */
 const MAX_MINOR_TEXT = 150;
 const MAX_SOLUTION = 800;
+/** A fix must also suit the code that uses it. Reading more than these costs more than it helps. */
+const MAX_USERS = 8;
 /** With more changed files, a complete search is as cheap. */
 const MAX_CHANGED_FILES = 25;
 
@@ -50,7 +53,7 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string): T
     return undefined;
   }
   const sections = single
-    ? [{ title: "Task", tasks: [findingTask(single, true)] }]
+    ? [{ title: "Task", tasks: [findingTask(single, true, MAX_TEXT, state.sourceCode.links)] }]
     : bulkSections(state, stage);
   const used = sections.filter(({ tasks }) => tasks.length > 0);
   const count = used.reduce((sum, { tasks }) => sum + tasks.length, 0);
@@ -138,7 +141,7 @@ function bulkSections(state: MigrationSessionState, stage: Stage): Section[] {
   const again = changedFiles.length > MAX_CHANGED_FILES ? [] : search.filter((finding) => answerFor(state, finding));
   const unanswered = search.filter((item) => !again.includes(item));
   return [
-    { title: "Known places", tasks: open.filter((item) => !isOutside(item)).map((item) => findingTask(item, false)) },
+    { title: "Known places", tasks: open.filter((item) => !isOutside(item)).map((item) => findingTask(item, false, MAX_TEXT, state.sourceCode.links)) },
     {
       title: "Configuration",
       tasks: stage.configurationChanges
@@ -215,10 +218,23 @@ function instructions({ metadata }: MigrationSessionState, stage: Stage, check: 
   ];
 }
 
-function findingTask({ rule, evidence, usages, solutions = [] }: Finding, withAutomatic: boolean, maximum = MAX_TEXT): Task {
+function findingTask(
+  { rule, evidence, usages, solutions = [] }: Finding,
+  withAutomatic: boolean,
+  maximum = MAX_TEXT,
+  links?: ProjectLinks,
+): Task {
+  const own = (usages ?? []).filter(({ changeId }) => withAutomatic || changeId === undefined);
+  // Exact places if the API itself is passed on, or else the files that load the one to change.
+  const exact = unique(own.flatMap(({ usedIn = [] }) => usedIn));
+  const users = exact.length > 0 ? exact : unique(own.flatMap(({ file }) => links?.importedBy.get(file) ?? []));
+  const callers =
+    users.length === 0
+      ? ""
+      : ` ${exact.length > 0 ? "Used in" : "Loaded by"}: ${groupByFile(users.slice(0, MAX_USERS).map((item) => oneLine(item)))}${users.length > MAX_USERS ? ` and ${users.length - MAX_USERS} more` : ""}.`;
   const places = unique(
     usages && usages.length > 0
-      ? usages.filter(({ changeId }) => withAutomatic || changeId === undefined).map(({ file, line }) => place(file, line))
+      ? own.map(({ file, line }) => place(file, line))
       : evidence.flatMap(({ file, line }) => (file === undefined ? [] : [place(file, line)])),
   );
   const listed = groupByFile(places.slice(0, MAX_PLACES));
@@ -229,7 +245,7 @@ function findingTask({ rule, evidence, usages, solutions = [] }: Finding, withAu
   const target = "target" in rule.detection && places.length === 0 ? ` About: ${oneLine(rule.detection.target)}.` : "";
   return {
     id: rule.id,
-    text: `${rule.severity}: ${oneLine(rule.title)}. ${oneLine(advice, maximum)}.${target}${listed === "" ? "" : ` At: ${listed}${more}`}${solutions.map((item) => ` Solved before: ${oneLine(item, MAX_SOLUTION)}.`).join("")}`,
+    text: `${rule.severity}: ${oneLine(rule.title)}. ${oneLine(advice, maximum)}.${target}${listed === "" ? "" : ` At: ${listed}${more}${callers === "" ? "" : `.${callers}`}`}${solutions.map((item) => ` Solved before: ${oneLine(item, MAX_SOLUTION)}.`).join("")}`,
   };
 }
 

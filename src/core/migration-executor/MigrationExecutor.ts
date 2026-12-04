@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { applyChanges } from "../../codemod/generator/textEdits";
-import type { FileConflict, MigrationRun, RollbackResult, RunFile, RunStatus } from "../../models/execution";
+import {
+  DELETED,
+  type FileConflict,
+  type MigrationRun,
+  type RollbackResult,
+  type RunFile,
+  type RunStatus,
+} from "../../models/execution";
 import type { CodeChange } from "../../models/sourceAnalysis";
 import { byText, errorCode } from "../../utils/guards";
 import { hashBytes, hashText } from "../../utils/hash";
 import type { Logger, RunStore, SyntaxChecker } from "../contracts";
 import { decodeText, encodeLike } from "../workspace/textEncoding";
-import { WorkspaceAccessError, type WorkspaceReader } from "../workspace/WorkspaceReader";
+import { MAX_SNAPSHOT_BYTES, WorkspaceAccessError, type WorkspaceReader } from "../workspace/WorkspaceReader";
 import { FileChangedError, WorkspaceWriter } from "../workspace/WorkspaceWriter";
 
 interface PreparedFile {
@@ -37,7 +44,7 @@ export class MigrationExecutor {
    */
   public async apply(
     files: WorkspaceReader,
-    versions: { readonly source: string; readonly target: string },
+    origin: Pick<MigrationRun, "source" | "target" | "baseline">,
     changes: readonly CodeChange[],
   ): Promise<MigrationRun> {
     const interrupted = (await this.store.list(files.root)).some((run) => run.status === "applying");
@@ -50,7 +57,7 @@ export class MigrationExecutor {
       id: `${createdAt.replace(/\D/g, "")}-${randomUUID().slice(0, 8)}`,
       workspaceRoot: files.root,
       createdAt,
-      ...versions,
+      ...origin,
       status: "applying",
       files: prepared.map(({ path, original, content }) => ({
         path,
@@ -58,7 +65,14 @@ export class MigrationExecutor {
         afterHash: hashBytes(content),
         restored: false,
       })),
-      changes: changes.map(({ id, file, line, title, risk }) => ({ id, file, line, title, risk })),
+      changes: changes.map(({ id, file, line, title, risk, fixKey }) => ({
+        id,
+        file,
+        line,
+        title,
+        risk,
+        ...(fixKey === undefined ? {} : { fixKey }),
+      })),
       events: [{ at: createdAt, message: `Saved the original content of ${prepared.length} files.` }],
     };
     await this.store.create(run, new Map(prepared.map((file) => [file.path, file.original])));
@@ -104,7 +118,8 @@ export class MigrationExecutor {
           continue;
         }
         if (state.kind === "migrated") {
-          await writer.replace(file.path, file.afterHash, await this.store.readOriginal(run, file.path));
+          const original = await this.store.readOriginal(run, file.path);
+          await (file.afterHash === DELETED ? writer.restore(file.path, original) : writer.replace(file.path, file.afterHash, original));
         }
         restored.push(file.path);
       } catch (error) {
@@ -163,6 +178,11 @@ export class MigrationExecutor {
     for (const change of changes) {
       byFile.set(change.file, [...(byFile.get(change.file) ?? []), change]);
     }
+    for (const { file, hash } of changes.flatMap((change) => change.reliesOn ?? [])) {
+      if (hashText(decodeText(await files.readBytes(file))) !== hash) {
+        throw new Error(`${file} has changed since the analysis, and a change relies on it. Refresh the analysis first.`);
+      }
+    }
     const prepared: PreparedFile[] = [];
     for (const [path, own] of [...byFile].sort(([left], [right]) => byText(left, right))) {
       const original = await files.readBytes(path);
@@ -214,8 +234,11 @@ export class MigrationExecutor {
   ): Promise<{ readonly kind: Exclude<FileState, "conflict"> } | { readonly kind: "conflict"; readonly reason: string }> {
     let hash: string;
     try {
-      hash = hashBytes(await files.readBytes(file.path));
+      hash = hashBytes(await files.readBytes(file.path, MAX_SNAPSHOT_BYTES));
     } catch (error) {
+      if (file.afterHash === DELETED && error instanceof WorkspaceAccessError && errorCode(error.cause) === "ENOENT") {
+        return { kind: "migrated" };
+      }
       return { kind: "conflict", reason: explain(error) };
     }
     if (hash === file.beforeHash) {

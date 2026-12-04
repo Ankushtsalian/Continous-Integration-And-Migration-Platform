@@ -5,6 +5,8 @@ import type { ProjectMetadata } from "../../models/projectMetadata";
 import type { SourceAnalysis, SourceUsage } from "../../models/sourceAnalysis";
 import type { SourceRule } from "../../models/sourceRule";
 
+const MAX_LINKS = 5;
+
 export interface DetectionResult {
   readonly status: FindingStatus;
   readonly evidence: readonly FindingEvidence[];
@@ -93,7 +95,11 @@ const DETECTORS: DetectorTable = {
     if (usages.length > 0) {
       return {
         status: usages.some((usage) => usage.certainty === "certain") ? "affected" : "review",
-        evidence: usages.map(({ api, file, line }) => ({ detail: `${api} in ${file}:${line}`, file, line })),
+        evidence: usages.map((usage) => ({
+          detail: `${usage.api}${describeLinks(usage)} in ${usage.file}:${usage.line}`,
+          file: usage.file,
+          line: usage.line,
+        })),
         explanation: "Found in the source code",
         usages,
       };
@@ -112,6 +118,12 @@ const DETECTORS: DetectorTable = {
 
   manual: ({ target }) => ({ status: "review", evidence: [], explanation: `Check: ${target}` }),
 };
+
+/** How an API gets from one file of the project to another. */
+function describeLinks({ through, usedIn = [] }: SourceUsage): string {
+  const more = usedIn.length > MAX_LINKS ? ` and ${usedIn.length - MAX_LINKS} more` : "";
+  return `${through === undefined ? "" : ` from ${through}`}${usedIn.length === 0 ? "" : ` (exported, and used in ${usedIn.slice(0, MAX_LINKS).join(", ")}${more})`}`;
+}
 
 /** With several lockfiles, it is not known which one a package comes from. */
 function fileOf({ files }: ProjectMetadata["dependencies"]): { file?: string } {

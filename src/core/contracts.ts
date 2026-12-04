@@ -59,7 +59,11 @@ export interface RunStore {
   save(run: MigrationRun): Promise<void>;
   /** Newest first. */
   list(workspaceRoot: string): Promise<MigrationRun[]>;
+  /** Of every workspace, in no order. */
+  listAll(): Promise<MigrationRun[]>;
   readOriginal(run: MigrationRun, file: string): Promise<Buffer>;
+  /** Deletes the original content of files that the record no longer has. */
+  prune(run: MigrationRun, files: readonly string[]): Promise<void>;
   /** Deletes the record and the original files. */
   remove(run: MigrationRun): Promise<void>;
 }
@@ -73,8 +77,10 @@ export interface ValidationRequest {
   readonly targetRuntimes: readonly LocalRuntime[];
   readonly otherRuntimes: readonly LocalRuntime[];
   readonly stage?: MigrationStage;
-  /** Source files that CIMP changed and did not restore. */
+  /** Source files that CIMP or an assistant changed and did not restore. */
   readonly changedFiles: readonly string[];
+  /** Leaves out everything except the tools and scripts of the project. */
+  readonly toolsOnly?: boolean;
 }
 
 export interface ValidationCheck {

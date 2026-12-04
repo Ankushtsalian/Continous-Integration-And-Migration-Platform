@@ -12,6 +12,7 @@ const { RuleBasedMigrationPlanner } = require("../out/core/migration-planner/Mig
 const { loadKnowledge } = require("../out/rules/loader/rulePackLoader.js");
 const { ParserSyntaxChecker } = require("../out/codemod/ParserSyntaxChecker.js");
 const { MigrationExecutor } = require("../out/core/migration-executor/MigrationExecutor.js");
+const { HandoverTracker } = require("../out/core/migration-executor/HandoverTracker.js");
 const { SnapshotStore } = require("../out/rollback/SnapshotStore.js");
 const { ProjectValidator } = require("../out/validation/ProjectValidator.js");
 const { SourceCodeAnalyzer } = require("../out/codemod/SourceCodeAnalyzer.js");
@@ -107,6 +108,7 @@ async function createSession({ storage = path.join(os.tmpdir(), "cimp-no-history
     sourceAnalyzer: new SourceCodeAnalyzer(registry.sourceRules),
     runStore,
     executor: new MigrationExecutor(runStore, syntax, logger),
+    handovers: new HandoverTracker(runStore, logger),
     validator: new ProjectValidator(syntax),
     logger,
     ...overrides,

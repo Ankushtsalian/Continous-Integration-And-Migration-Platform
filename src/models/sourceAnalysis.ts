@@ -38,6 +38,10 @@ export interface CodeChange {
   readonly confidence: RuleLevel;
   readonly availableSince: readonly string[];
   readonly note?: string;
+  /** Changes when the fix of the rule changes, so that experience never carries over to another fix. */
+  readonly fixKey?: string;
+  /** Other files that show what the code means. The change is not valid if they change. */
+  readonly reliesOn?: readonly { readonly file: string; readonly hash: string }[];
 }
 
 /** A place that uses a changed API. Holds API names only, never source text. */
@@ -51,6 +55,18 @@ export interface SourceUsage {
   readonly changeId?: string;
   /** Why there is no automatic change. */
   readonly manualReason?: string;
+  /** The file of the project from which this one got the API. */
+  readonly through?: string;
+  /** Places in other files that use what this place exports, such as `src/a.js:3`. */
+  readonly usedIn?: readonly string[];
+}
+
+/** How the files of a project load each other by relative names. */
+export interface ProjectLinks {
+  readonly importedBy: ReadonlyMap<string, readonly string[]>;
+  /** Test files and everything that they load, directly or not. That is not a measured coverage. */
+  readonly tested: ReadonlySet<string>;
+  readonly hasTests: boolean;
 }
 
 /** Independent of source and target versions, so changing those needs no new scan. */
@@ -59,13 +75,17 @@ export interface SourceAnalysis {
   readonly skippedFiles: readonly { readonly file: string; readonly reason: string }[];
   readonly usages: readonly SourceUsage[];
   readonly changes: readonly CodeChange[];
+  readonly links?: ProjectLinks;
 }
 
 export type ChangeDecision = "pending" | "approved" | "rejected";
 
 /** A change that belongs to the current plan, with the developer's decision. */
 export interface ReviewedChange {
+  /** Its risk and confidence take the project and earlier results into account. */
   readonly change: CodeChange;
+  /** Why the confidence is what it is. */
+  readonly reasons: readonly string[];
   readonly decision: ChangeDecision;
   /** The result also runs on the source version, so it can be applied before the upgrade. */
   readonly worksOnSource: boolean;

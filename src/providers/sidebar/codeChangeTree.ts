@@ -34,13 +34,14 @@ export function changeNodes(label: string, changes: readonly ReviewedChange[]): 
   ];
 }
 
-function changeNode({ change, decision, worksOnSource, waitsForStage }: ReviewedChange): TreeNode {
+function changeNode({ change, decision, worksOnSource, waitsForStage, reasons }: ReviewedChange): TreeNode {
   return {
     label: change.title,
     description: `line ${change.line}, ${change.risk} risk${decision === "pending" ? "" : `, ${decision}`}`,
     tooltip: [
       change.title,
       change.note,
+      reasons.length > 0 ? `Confidence: ${change.confidence}. ${reasons.join(". ")}.` : undefined,
       waitsForStage === undefined ? undefined : `Belongs to stage ${waitsForStage}. It can be applied when you get there.`,
       worksOnSource
         ? "Also works on your current Node.js version, so you can make this change before the upgrade."

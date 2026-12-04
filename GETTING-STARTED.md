@@ -13,11 +13,11 @@ CIMP moves a Node.js project from its current Node.js version to the version you
 
 ## Part 1: Install
 
-You need VS Code 1.90 or later and the file `cimp-0.15.1.vsix`.
+You need VS Code 1.90 or later and the file `cimp-0.16.0.vsix`.
 
 1. In VS Code, open the **Extensions** view (`Ctrl+Shift+X`).
 2. Select the **...** menu at the top of that view, then **Install from VSIX...**.
-3. Choose `cimp-0.15.1.vsix`.
+3. Choose `cimp-0.16.0.vsix`.
 4. If VS Code asks you to reload, do it.
 
 You now see a **CIMP** icon in the bar on the far left.
@@ -142,7 +142,18 @@ To update code on every save, add this to your VS Code settings. It leaves out h
 "editor.codeActionsOnSave": { "source.fixAll.cimp": "explicit" }
 ```
 
-Then select **Open the full plan**. Two lists there are work for you: **Code to change by hand**, and the **Configuration changes** that CIMP does not propose itself.
+#### Look at one file or folder
+
+1. Right-click a file or folder in the Explorer and select **Scan File or Folder**. Or type its path under **Scan a file or folder** in the dashboard, such as `src/auth.js`, `src` or a full path.
+2. If you have not set a target yet, choose one.
+3. The lists of changes now show only that path. **Auto-fix** changes only that path too.
+4. Select **Show the whole project** to see everything again.
+
+CIMP reads the saved files. Save your edits and select **Scan again** to update the list. The path must be in the folder that is open in VS Code. CIMP still analyzes the whole project, because other files can decide what one file needs.
+
+#### Read the full plan
+
+Select **Open the full plan**. Two lists there are work for you: **Code to change by hand**, and the **Configuration changes** that CIMP does not propose itself.
 
 #### Let Claude Code fix the rest
 
@@ -153,15 +164,15 @@ You need Claude Code, as a VS Code extension or in the terminal.
 3. The first time, CIMP explains what happens. Select **Continue**.
 4. Claude Code opens with a short prompt. If VS Code asks whether to open the link, allow it. Press **Enter** to start.
 5. Claude works through the list, and checks itself with `node .cimp/check.cjs` until it prints `DONE`. Allow that command when Claude asks.
-6. Read the changes, for example in the Source Control view. Commit your work before you start, because CIMP's rollback does not cover Claude's changes.
+6. Select **Review Claude's changes** in the dashboard. CIMP saved your files before the handover, so it shows every difference, and you can **Validate Project**, **Keep Changes** or **Roll Back**. Until you decide, your own edits count as part of it.
 7. CIMP saves the fixes that Claude wrote down, and says so. If the dashboard has the button **Save ... fixes from Claude**, select it: those fixes came from somewhere else, so CIMP asks first.
-8. Select **Refresh analysis**, then validate.
+8. Validate the project.
 
 Claude sends the code it reads to Anthropic and uses your Claude plan. CIMP itself stays offline. The folder `.cimp` has the list and Claude's answers. Git ignores it. If you delete it, Claude starts from the beginning.
 
 CIMP remembers the work, so that you do not pay for it twice:
 
-- **Fixes** become rules. **Auto-fix** then does them in every project, without Claude. If a fix needs several lines, CIMP adds a small function to the file. Learned fixes count as high risk, so the question before Auto-fix names them.
+- **Fixes** become rules. **Auto-fix** then does them in every project, without Claude. If a fix needs several lines, CIMP adds a small function to the file. Learned fixes count as high risk, so the question before Auto-fix names them. After one passed the tests in 3 migrations, it counts as medium risk in files that your tests load.
 - **Fixes that differ in each place** become a short description, which the next task list contains as "Solved before". CIMP cannot test these.
 - **Answers** such as "not used" are kept for this project. If files change, Claude looks only at those files. The dashboard shows **Answered by Claude** or **For you to decide**.
 
@@ -184,6 +195,8 @@ If you edit a file, the decisions for that file start again.
 
 CIMP saves the original files outside your project first. It changes all files or none.
 
+If your project has tests or a build, the question has the button **Check First**. It runs them on the old code, so that CIMP can tell you in step 8 what the changes broke, and what was broken already. **Auto-fix** has it too.
+
 ### Step 7: Reinstall your dependencies
 
 1. Switch to the target Node.js version. In a new terminal, `node --version` must show it.
@@ -193,7 +206,7 @@ CIMP saves the original files outside your project first. It changes all files o
 
 ### Step 8: Validate
 
-Select **Validate project** and choose the checks. Your build and test scripts run as they would in a terminal.
+Select **Validate project** and choose the checks. Your build and test scripts run as they would in a terminal. If something fails that did not fail before, CIMP offers to roll back.
 
 | Result | Meaning |
 | --- | --- |

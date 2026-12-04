@@ -2,7 +2,7 @@
   "name": "cimp",
   "displayName": "CIMP - Node.js Runtime Modernization",
   "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, migration planning, reviewed changes, validation, rollback and dashboard.",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "private": true,
   "publisher": "cimp",
   "engines": {
@@ -42,6 +42,12 @@
         "title": "Refresh Analysis",
         "category": "CIMP",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "cimp.scanPath",
+        "title": "Scan File or Folder",
+        "category": "CIMP",
+        "icon": "$(search)"
       },
       {
         "command": "cimp.selectTargetVersion",
@@ -132,6 +138,18 @@
         "title": "Validate Project",
         "category": "CIMP",
         "icon": "$(beaker)"
+      },
+      {
+        "command": "cimp.checkBeforeMigration",
+        "title": "Check Before Migration",
+        "category": "CIMP",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "cimp.reviewClaudeChanges",
+        "title": "Review Claude's Changes",
+        "category": "CIMP",
+        "icon": "$(diff-multiple)"
       },
       {
         "command": "cimp.showValidationReport",
@@ -328,6 +346,14 @@
           "when": "cimp.hasTarget"
         },
         {
+          "command": "cimp.checkBeforeMigration",
+          "when": "cimp.hasTarget && cimp.canCheckBefore"
+        },
+        {
+          "command": "cimp.reviewClaudeChanges",
+          "when": "cimp.hasHandover"
+        },
+        {
           "command": "cimp.showValidationReport",
           "when": "cimp.hasValidation"
         },
@@ -372,6 +398,20 @@
           "when": "cimp.hasAnalysis"
         }
       ],
+      "explorer/context": [
+        {
+          "command": "cimp.scanPath",
+          "when": "resourceScheme == file && isWorkspaceTrusted && !listMultiSelection",
+          "group": "7_modification@9"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "cimp.scanPath",
+          "when": "resourceScheme == file && isWorkspaceTrusted && editorLangId =~ /^(javascript|typescript)(react)?$/",
+          "group": "z_cimp@1"
+        }
+      ],
       "view/title": [
         {
           "command": "cimp.openDashboard",
@@ -397,6 +437,11 @@
           "command": "cimp.refreshAnalysis",
           "when": "view == cimp.projectAnalysis",
           "group": "navigation@4"
+        },
+        {
+          "command": "cimp.scanPath",
+          "when": "view == cimp.projectAnalysis",
+          "group": "2_run@0"
         },
         {
           "command": "cimp.validateProject",

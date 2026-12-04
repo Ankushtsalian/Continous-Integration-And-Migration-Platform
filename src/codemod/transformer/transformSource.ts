@@ -10,6 +10,7 @@ import {
   type NamedBinding,
 } from "../parser/nodeApiResolver";
 import { lineOf, parseSource, type ParsedSource } from "../parser/sourceParser";
+import type { PassedOnReference } from "../moduleGraph";
 import { invocationOf, meetsCondition } from "./callConditions";
 import type { RuleIndex } from "./ruleIndex";
 import { fixProperty } from "./callFixes";
@@ -25,7 +26,24 @@ export interface SourceInput {
 export interface SourceResult {
   readonly usages: readonly SourceUsage[];
   readonly changes: readonly CodeChange[];
+  /** Uses of an API that another file names and exports. That file has to change, and not this one. */
+  readonly passedOn?: readonly PassedOnUse[];
 }
+
+export interface PassedOnUse {
+  readonly sourceRuleId: string;
+  readonly namedIn: string;
+  readonly place: string;
+}
+
+/** What the rest of the project says about a name that was loaded from another file. */
+export interface ProjectContext {
+  follow(reference: ApiReference): PassedOnReference | undefined;
+  hashOf(file: string): string | undefined;
+}
+
+/** An API, and how it got here if it came through other files. */
+type FoundReference = ApiReference & { readonly passed?: PassedOnReference };
 
 /** A place, or a name with all its places, that one pattern matched. */
 interface Hit {
@@ -33,15 +51,19 @@ interface Hit {
   readonly pattern: SourcePattern;
   readonly api: string;
   readonly nodes: readonly ts.Node[];
+  readonly passed?: PassedOnReference | undefined;
   readonly fix: (context: FixContext) => FixResult;
 }
 
 /** Finds uses of changed APIs in one parsed file and prepares the changes that are safe. */
-export function transformSource(input: SourceInput, parsed: ParsedSource, rules: RuleIndex): SourceResult {
+export function transformSource(input: SourceInput, parsed: ParsedSource, rules: RuleIndex, project?: ProjectContext): SourceResult {
   const { sourceFile } = parsed;
   const resolver = new NodeApiResolver(parsed);
   // A helper that a fix added was reviewed with its rule, so only certain matches count in it.
-  const hits = findHits(sourceFile, resolver, rules).filter(
+  const passedOn: PassedOnUse[] = [];
+  const hits = findHits(sourceFile, resolver, rules, project, (rule, namedIn, node) =>
+    passedOn.push({ sourceRuleId: rule.id, namedIn, place: `${input.file}:${lineOf(sourceFile, node.getStart())}` }),
+  ).filter(
     ({ pattern, nodes }) => pattern.certainty === "certain" || !nodes.every((node) => isInHelper(node, rules.helperNames)),
   );
   const context: FixContext = {
@@ -82,6 +104,10 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
       confidence: fix.confidence,
       availableSince: fix.availableSince,
       ...(fix.note === undefined ? {} : { note: fix.note }),
+      fixKey: rules.fixKeyOf(hit.rule),
+      ...(hit.passed
+        ? { reliesOn: hit.passed.files.flatMap((file) => ({ file, hash: project?.hashOf(file) ?? "" })) }
+        : {}),
     };
     if (!canCombine(input.text, [...accepted, change])) {
       return { hit, reason: `Another change edits the same code. ${hit.rule.guidance}` };
@@ -116,10 +142,11 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
         ...(change && valid
           ? { changeId: change.id }
           : { manualReason: reason ?? `The automatic result was not valid code. ${hit.rule.guidance}` }),
+        ...(hit.passed?.files[0] === undefined ? {} : { through: hit.passed.files[0] }),
       };
     }),
   );
-  return { usages, changes: valid ? accepted : [] };
+  return { usages, changes: valid ? accepted : [], ...(passedOn.length > 0 ? { passedOn } : {}) };
 }
 
 function isInHelper(node: ts.Node, names: ReadonlySet<string>): boolean {
@@ -142,25 +169,47 @@ function canCombine(text: string, changes: readonly CodeChange[]): boolean {
   }
 }
 
-function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: RuleIndex): Hit[] {
+function findHits(
+  sourceFile: ts.SourceFile,
+  resolver: NodeApiResolver,
+  rules: RuleIndex,
+  project: ProjectContext | undefined,
+  reportPassedOn: (rule: SourceRule, namedIn: string, node: ts.Node) => void,
+): Hit[] {
   const hits: Hit[] = [];
+  const follow = (reference: ApiReference | undefined): FoundReference | undefined => {
+    const passed = reference && project?.follow(reference);
+    return reference && passed ? { ...reference, module: passed.module, path: passed.path, passed } : reference;
+  };
   const report = (
     candidates: readonly SourceRule[],
     matches: (match: SourceMatch) => boolean,
     api: string,
     nodes: readonly ts.Node[],
     fix: (pattern: SourcePattern, context: FixContext) => FixResult,
+    passed?: PassedOnReference,
   ): void => {
     for (const rule of candidates) {
       const pattern = rule.patterns.find((candidate) => matches(candidate.match));
-      if (pattern) {
-        hits.push({ rule, pattern, api, nodes, fix: (context) => fix(pattern, context) });
+      if (pattern?.match.kind === "member" && pattern.match.use === "any" && passed?.namedIn !== undefined) {
+        // The file that exports it is reported. Once that is changed, nothing is left to do here.
+        const { namedIn } = passed;
+        nodes.forEach((node) => reportPassedOn(rule, namedIn, node));
+      } else if (pattern) {
+        hits.push({
+          rule,
+          pattern,
+          api,
+          nodes,
+          passed,
+          fix: (context) => passed && needsModule(pattern, passed) ? { reason: `It comes from ${passed.files[0]}, which does not have the replacement.` } : fix(pattern, context),
+        });
       }
     }
   };
 
   const visitBinding = (binding: NamedBinding | ts.ExportSpecifier): void => {
-    const reference = resolver.resolveBinding(binding);
+    const reference = follow(resolver.resolveBinding(binding));
     if (!reference) {
       return;
     }
@@ -173,12 +222,13 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: R
       ({ fix }, context) =>
         !fix || ts.isExportSpecifier(binding)
           ? { reason: "The API is exported again from this file." }
-          : fixBinding(binding, fix.action, context),
+          : keepImport(binding, fixBinding(binding, fix.action, context), reference.passed),
+      reference.passed,
     );
   };
 
   const visitExpression = (node: ts.Expression): void => {
-    const reference = resolver.resolve(node);
+    const reference = follow(resolver.resolve(node));
     if (!reference) {
       return;
     }
@@ -203,6 +253,7 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: R
       [node],
       ({ fix }, context) =>
         fix ? fixReference(node, fix.action, context) : { reason: "There is no automatic change." },
+      reference.passed,
     );
   };
 
@@ -277,6 +328,26 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: R
   };
   visit(sourceFile);
   return hits;
+}
+
+/** A new name exists in the Node.js module, but not in a file that exports single names. */
+function needsModule({ fix }: SourcePattern, { namedIn }: PassedOnReference): boolean {
+  return (
+    namedIn !== undefined &&
+    (fix?.action.kind === "rename" || (fix?.action.kind === "arguments" && fix.action.rename !== undefined))
+  );
+}
+
+/** Loading a file of the project can have effects, so the import stays even if no name is left in it. */
+function keepImport(binding: NamedBinding, result: FixResult, passed: PassedOnReference | undefined): FixResult {
+  if (!passed || "reason" in result || !result.removals) {
+    return result;
+  }
+  const names = binding.parent;
+  return {
+    ...result,
+    removals: result.removals.map((removal) => ({ ...removal, whenEmpty: { start: names.getStart() + 1, end: names.getEnd() - 1 } })),
+  };
 }
 
 /** The name `assert` in `import(file, { assert: ... })`. It has no effect next to `with`. */

@@ -120,7 +120,7 @@ test("every button has a command, and the page loads only its two files", async 
   const known = new Set([...panel.matchAll(/^ {2}(\w+): "cimp\./gm)].map((match) => match[1]));
   const used = [...view.matchAll(/data-action="(\w+)"|button\(\s*(?:"[^"]*"|`(?:[^`$]|\$\{[^}]*\})*`|[^,"]+),\s*"(\w+)"/g)].map((match) => match[1] ?? match[2]);
   assert.ok(used.length > 25);
-  assert.deepEqual([...new Set(used)].filter((action) => !known.has(action) && !["setFilter", "openFile"].includes(action)), []);
+  assert.deepEqual([...new Set(used)].filter((action) => !known.has(action) && !["setFilter", "openFile", "clearScan"].includes(action)), []);
   assert.match(panel, /default-src 'none'; base-uri 'none'; form-action 'none'; style-src \$\{source\}; script-src \$\{source\}"/);
   const client = ["dashboard.js", "dashboard.css"].map((name) => fs.readFileSync(path.join(repositoryRoot, "resources/dashboard", name), "utf8")).join("");
   assert.doesNotMatch(client, /https?:|\bfetch\b|XMLHttpRequest|WebSocket|sendBeacon|@import|url\(|\beval\b|\bimport\s*\(/);

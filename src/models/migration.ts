@@ -62,6 +62,19 @@ export interface MigrationSessionState {
   readonly answers: TaskAnswers;
   /** Absent until the project was validated in its current state. */
   readonly validation?: ValidationReport;
+  /** What the project's own checks said before the first change for this target. */
+  readonly baseline?: ValidationReport;
+}
+
+/** False once files were changed for the next stop. A check would then not show the state before. */
+export function canCheckBefore({ planning, target, runs }: Pick<MigrationSessionState, "planning" | "target" | "runs">): boolean {
+  const stop = (planning.status === "ready" ? planning.plans[planning.selected].stages[0]?.to : undefined) ?? target?.version;
+  return stop !== undefined && !runs.some((run) => run.target === stop.text && run.files.some((file) => !file.restored));
+}
+
+/** The work of an assistant that was not reviewed yet. */
+export function openHandover({ runs }: Pick<MigrationSessionState, "runs">): MigrationRun | undefined {
+  return runs.find((run) => run.status === "open");
 }
 
 export function reviewedChanges(

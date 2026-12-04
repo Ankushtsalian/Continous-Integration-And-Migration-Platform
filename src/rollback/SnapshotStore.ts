@@ -8,6 +8,8 @@ import { hashBytes, hashText } from "../utils/hash";
 import { parseRun } from "./parseRun";
 
 const RECORD = "run.json";
+/** Saving waits mostly for the disk. */
+const CONCURRENT_WRITES = 16;
 
 /**
  * Keeps run records and the original files in a folder outside the project:
@@ -24,12 +26,17 @@ export class SnapshotStore implements RunStore {
   public async create(run: MigrationRun, originals: ReadonlyMap<string, Buffer>): Promise<void> {
     const directory = this.directoryOf(run);
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    for (const { path: file, beforeHash } of run.files) {
-      const content = originals.get(file);
-      if (!content || hashBytes(content) !== beforeHash) {
-        throw new Error(`The snapshot of ${file} is not complete.`);
-      }
-      await replaceFile(path.join(directory, snapshotName(file)), content);
+    const entries = [...run.files, ...(run.tracked ?? [])];
+    for (let start = 0; start < entries.length; start += CONCURRENT_WRITES) {
+      await Promise.all(
+        entries.slice(start, start + CONCURRENT_WRITES).map(async ({ path: file, beforeHash }) => {
+          const content = originals.get(file);
+          if (!content || hashBytes(content) !== beforeHash) {
+            throw new Error(`The snapshot of ${file} is not complete.`);
+          }
+          await replaceFile(path.join(directory, snapshotName(file)), content);
+        }),
+      );
     }
     await this.save(run);
   }
@@ -40,21 +47,24 @@ export class SnapshotStore implements RunStore {
 
   /** Newest first. */
   public async list(workspaceRoot: string): Promise<MigrationRun[]> {
-    const directory = path.join(this.storage, hashText(workspaceRoot));
-    let names: string[];
-    try {
-      names = await readdir(directory);
-    } catch (error) {
-      if (errorCode(error) === "ENOENT") {
-        return [];
-      }
-      throw new Error(`The migration history cannot be read (${errorCode(error)}).`, { cause: error });
-    }
+    return this.read(hashText(workspaceRoot));
+  }
+
+  public async listAll(): Promise<MigrationRun[]> {
     const runs: MigrationRun[] = [];
-    for (const name of names) {
+    for (const name of await namesIn(this.storage)) {
+      runs.push(...(await this.read(name)));
+    }
+    return runs;
+  }
+
+  private async read(workspace: string): Promise<MigrationRun[]> {
+    const directory = path.join(this.storage, workspace);
+    const runs: MigrationRun[] = [];
+    for (const name of await namesIn(directory)) {
       try {
         const run = parseRun(await readFile(path.join(directory, name, RECORD), "utf8"));
-        if (run.id !== name || run.workspaceRoot !== workspaceRoot) {
+        if (run.id !== name || hashText(run.workspaceRoot) !== workspace) {
           throw new Error("The record belongs to another run.");
         }
         runs.push(run);
@@ -69,7 +79,7 @@ export class SnapshotStore implements RunStore {
   }
 
   public async readOriginal(run: MigrationRun, file: string): Promise<Buffer> {
-    const entry = run.files.find((item) => item.path === file);
+    const entry = [...run.files, ...(run.tracked ?? [])].find((item) => item.path === file);
     if (!entry) {
       throw new Error(`${file} is not part of this migration.`);
     }
@@ -78,6 +88,13 @@ export class SnapshotStore implements RunStore {
       throw new Error(`The snapshot of ${file} is damaged.`);
     }
     return content;
+  }
+
+  public async prune(run: MigrationRun, files: readonly string[]): Promise<void> {
+    const directory = this.directoryOf(run);
+    for (const file of files) {
+      await removeFile(path.join(directory, snapshotName(file)));
+    }
   }
 
   /** The record goes first, so a partly deleted snapshot is never offered for a rollback. */
@@ -89,6 +106,18 @@ export class SnapshotStore implements RunStore {
 
   private directoryOf(run: MigrationRun): string {
     return path.join(this.storage, hashText(run.workspaceRoot), run.id);
+  }
+}
+
+async function namesIn(directory: string): Promise<string[]> {
+  try {
+    return await readdir(directory);
+  } catch (error) {
+    // ENOTDIR: a file that some other program put there.
+    if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") {
+      return [];
+    }
+    throw new Error(`The migration history cannot be read (${errorCode(error)}).`, { cause: error });
   }
 }
 

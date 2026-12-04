@@ -1,12 +1,13 @@
 import { answerFor, createTaskList, isOutdated } from "../../core/handoff/claudeTasks";
+import { scanPath, type PathScan } from "../../core/path-scan/pathScan";
 import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
 import { isWebLink } from "../../core/reporting/markdown";
 import { PACKAGE_TASK_COMMANDS, taskFor, type PackageTask } from "../../core/reporting/packageTasks";
 import { releaseImpact, uniqueFindings } from "../../core/reporting/releaseImpact";
-import { STATUS_TEXT } from "../../core/reporting/validationReport";
+import { COMPARISON_TEXT, STATUS_TEXT } from "../../core/reporting/validationReport";
 import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
 import type { MigrationRun, ValidationResult, ValidationStatus } from "../../models/execution";
-import { applicableChanges, fixableChanges, reviewedChanges, type MigrationSessionState } from "../../models/migration";
+import { applicableChanges, canCheckBefore, fixableChanges, openHandover, reviewedChanges, type MigrationSessionState } from "../../models/migration";
 import { PLAN_AREAS, type Finding, type FindingStatus, type MigrationPlan } from "../../models/migrationPlan";
 import type { RuleSeverity } from "../../models/migrationRule";
 import type { ReviewedChange } from "../../models/sourceAnalysis";
@@ -39,6 +40,8 @@ export interface DashboardInput {
   readonly filter: DashboardFilter;
   /** Fixes from Claude that were not saved yet. */
   readonly waitingFixes?: number;
+  /** A file or folder of the project, to which the lists of changes are limited. */
+  readonly scannedPath?: string;
 }
 
 const STATUSES: readonly { status: FindingStatus; label: string; icon: string }[] = [
@@ -62,13 +65,17 @@ export function renderDashboard(input: DashboardInput): DashboardSections {
   const { state, filter, importedPacks } = input;
   const empty = html``;
   const plan = state?.planning.status === "ready" ? state.planning.plans[state.planning.selected] : undefined;
+  const scan = state && input.scannedPath !== undefined ? scanPath(state, input.scannedPath) : undefined;
+  const shown = scan?.state ?? state;
+  const shownPlan = shown?.planning.status === "ready" ? shown.planning.plans[shown.planning.selected] : undefined;
   const sections: Record<string, Markup> = {
     header: renderHeader(input),
     progress: state ? renderProgress(state) : empty,
     overview: state ? renderOverview(state, plan) : empty,
-    impact: plan ? renderImpact(plan, filter) : empty,
-    findings: state && plan ? renderFindings(state, plan, filter, input.waitingFixes ?? 0) : empty,
-    changes: state ? renderChanges(state) : empty,
+    scan: renderScan(state, scan),
+    impact: shownPlan ? renderImpact(shownPlan, filter) : empty,
+    findings: shown && shownPlan ? renderFindings(shown, shownPlan, filter, input.waitingFixes ?? 0, scan !== undefined) : empty,
+    changes: shown ? renderChanges(shown, scan !== undefined) : empty,
     plan: state ? renderPlan(state, plan) : empty,
     evidence: state ? renderEvidence(state) : empty,
     validation: state?.target ? renderValidation(state) : empty,
@@ -167,6 +174,7 @@ function renderHeader({ state, targets }: DashboardInput): Markup {
       state.runs.some((run) => run.status === "applying") &&
       html`<p class="notice" role="alert">A migration was interrupted while files were changed. ${button("Recover", "recover", undefined, { primary: true })}</p>`
     }
+    ${renderHandover(state)}
     ${
       metadata.analyzedPackages.length > 1 &&
       html`<p class="muted">${metadata.analyzedPackages.length} packages are analyzed together: ${metadata.analyzedPackages.map((directory) => directory || "workspace root").join(", ")}.</p>`
@@ -175,11 +183,50 @@ function renderHeader({ state, targets }: DashboardInput): Markup {
     ${planning.status === "unavailable" && html`<p class="notice">${planning.reason}</p>`}`;
 }
 
+/** Limits the lists below to one file or folder. */
+function renderScan(state: MigrationSessionState | undefined, scan: PathScan | undefined): Markup {
+  const name = scan?.path === "" ? "." : scan?.path;
+  return html`<h2>Scan a file or folder</h2>
+    <form data-action="scan" class="buttons">
+      <label class="hidden" for="scan-path">Path of the file or folder</label>
+      <input id="scan-path" class="path" name="value" autocomplete="off" spellcheck="false" placeholder="For example src/auth.js or src" value="${name ?? ""}">
+      <button type="submit" class="primary">${scan ? "Scan again" : "Scan"}</button>
+      ${scan && button("Show the whole project", "clearScan")}
+    </form>
+    ${
+      scan &&
+      (scan.files.length === 0
+        ? html`<p class="notice">CIMP analyzes no file in ${name}. Check the spelling. CIMP leaves out installed packages, build output, sample projects, and files that may contain secrets.</p>`
+        : state?.planning.status === "ready" && html`<p>The changes below are only those in <strong>${name}</strong> (${plural(scan.files.length, "file")}).</p>`)
+    }
+    ${
+      scan &&
+      scan.skippedFiles.length > 0 &&
+      html`<p class="notice">Not analyzed: ${scan.skippedFiles.slice(0, MAX_FILES).map(({ file, reason }) => html`<br>${fileLink(file)} ${reason}`)}</p>`
+    }`;
+}
+
+/** Until the developer decides, everything that changes counts as the work of Claude. */
+function renderHandover(state: MigrationSessionState): Markup | false {
+  const run = openHandover(state);
+  if (!run) {
+    return false;
+  }
+  const created = run.created?.length ?? 0;
+  return html`<p class="notice">Handed over to Claude on ${new Date(run.createdAt).toLocaleString()}. Changed since then: ${plural(run.files.length, "file")}${created > 0 && `, and ${created} new`}. ${
+    run.files.length + created > 0
+      ? button("Review Claude's changes", "reviewClaude", undefined, { primary: true })
+      : "Refresh the analysis when Claude is done."
+  }</p>`;
+}
+
 function renderProgress(state: MigrationSessionState): Markup {
   const changes = reviewedChanges(state);
   const decided = changes.filter((item) => item.decision !== "pending").length;
-  const applied = state.runs.find((run) => run.status === "applied");
-  const failed = state.validation?.results.filter((item) => item.status === "failed").length;
+  const applied = state.runs.find((run) => run.status === "applied" && !run.author);
+  const results = state.validation?.results;
+  const failed = results?.filter((item) => item.status === "failed").length;
+  const added = results?.filter((item) => item.comparison === "new-failure").length ?? 0;
   const steps: readonly { title: string; detail: string; done: boolean }[] = [
     { title: "Analyze", detail: `${plural(state.metadata.scannedFileCount, "file")} seen`, done: true },
     {
@@ -199,7 +246,7 @@ function renderProgress(state: MigrationSessionState): Markup {
     },
     {
       title: "Validate",
-      detail: failed === undefined ? "not validated" : failed > 0 ? `${failed} failed` : "no check failed",
+      detail: failed === undefined ? "not validated" : failed > 0 ? `${failed} failed${state.validation?.comparedWith === undefined ? "" : `, ${added} new`}` : "no check failed",
       done: failed === 0,
     },
   ];
@@ -270,7 +317,13 @@ function renderImpact(plan: MigrationPlan, filter: DashboardFilter): Markup {
     </figure>`;
 }
 
-function renderFindings(state: MigrationSessionState, plan: MigrationPlan, filter: DashboardFilter, waiting: number): Markup {
+function renderFindings(
+  state: MigrationSessionState,
+  plan: MigrationPlan,
+  filter: DashboardFilter,
+  waiting: number,
+  isLimited: boolean,
+): Markup {
   const changes = reviewedChanges(state);
   const changesOf = ({ usages = [] }: Finding): readonly ReviewedChange[] => {
     const ids = new Set(usages.map((usage) => usage.changeId));
@@ -305,14 +358,14 @@ function renderFindings(state: MigrationSessionState, plan: MigrationPlan, filte
       changes.length > 0
         ? html`<p>${plural(changes.length, "automatic change")} ready: ${state.codeChanges.length} in code and ${state.configurationChanges.length} in version files.</p>`
         : html`<p>${
-            state.runs.some((run) => run.status === "applied")
+            state.runs.some((run) => run.status === "applied" && !run.author)
               ? "All automatic changes are applied."
               : "CIMP found no code or version file that it can change automatically."
           }</p>`
     }
     ${waiting > 0 && html`<p class="buttons">${button(`Save ${waiting === 1 ? "1 fix" : `${waiting} fixes`} from Claude`, "saveFixes", undefined, { primary: true })}<span class="muted">Not saved yet. Auto-fix can use them only after this</span></p>`}
-    ${changes.length > 0 && renderReviewButtons(state)}
-    ${renderClaudeButton(state)}
+    ${changes.length > 0 && renderReviewButtons(state, isLimited)}
+    ${!isLimited && renderClaudeButton(state)}
     ${list(checked)}
     ${
       unchecked.length > 0 &&
@@ -331,8 +384,12 @@ function renderClaudeButton(state: MigrationSessionState): Markup | false {
 }
 
 /** For all changes, including those of version files, which belong to no entry of the list. */
-function renderReviewButtons(state: MigrationSessionState): Markup {
+function renderReviewButtons(state: MigrationSessionState, isLimited: boolean): Markup {
   const changes = reviewedChanges(state);
+  if (isLimited) {
+    // The other buttons always mean the whole project.
+    return html`<p class="buttons">${renderFixButton("all changes in the scanned path", changes)}</p>${renderWaiting(state, changes)}`;
+  }
   const fixable = fixableChanges(changes).length;
   const open = changes.filter(({ change, decision }) => decision === "pending" && change.risk !== "high").length;
   const applicable = applicableChanges(state).length;
@@ -478,7 +535,7 @@ function renderFindingEvidence({ detail, file, line }: Finding["evidence"][numbe
   return html`<li>${detail.endsWith(place) ? detail.slice(0, -place.length) : detail === file ? "" : detail} ${fileLink(file, line)}</li>`;
 }
 
-function renderChanges(state: MigrationSessionState): Markup {
+function renderChanges(state: MigrationSessionState, isLimited: boolean): Markup {
   if (state.planning.status !== "ready") {
     return html``;
   }
@@ -488,7 +545,7 @@ function renderChanges(state: MigrationSessionState): Markup {
     ${
       changes.length === 0
         ? html`<p>CIMP has no automatic change for this plan. The changes above say what to do by hand.</p>`
-        : html`${renderReviewButtons(state)}
+        : html`${renderReviewButtons(state, isLimited)}
           <p class="muted">Auto-fix approves and changes the files in one step, for every risk. It asks once and saves the original files first.</p>`
     }
     ${files.slice(0, MAX_FILES).map((file) => renderFile(file, changes.filter((item) => item.change.file === file)))}
@@ -501,14 +558,17 @@ function renderFile(file: string, changes: readonly ReviewedChange[]): Markup {
       <span class="muted">${plural(changes.length, "change")}: ${count("approved")} approved, ${count("rejected")} rejected, ${count("pending")} open</span></summary>
     <table><thead><tr><th>Line</th><th>Change</th><th>Risk</th><th>Decision</th><th></th></tr></thead><tbody>${changes.map(
       (item) => {
-        const { change, decision, worksOnSource, waitsForStage } = item;
+        const { change, decision, worksOnSource, waitsForStage, reasons } = item;
         return html`<tr><td class="number">${change.line}</td><td>${change.title}<br><span class="muted">${
           waitsForStage === undefined
             ? worksOnSource
               ? "Also works on the source version"
               : "Needs the new version"
             : `Can be applied at stage ${waitsForStage}`
-        }${change.note !== undefined && `. ${plain(change.note)}`}</span></td><td>${change.risk}</td><td>${waitsForStage === undefined || decision === "rejected" ? decision : "waits"}</td>
+        }${change.note !== undefined && `. ${plain(change.note)}`}</span>${
+          reasons.length > 0 &&
+          html`<details data-key="why-${change.id}"><summary>${change.confidence} confidence</summary><ul>${reasons.map((reason) => html`<li>${reason}</li>`)}</ul></details>`
+        }</td><td>${change.risk}</td><td>${waitsForStage === undefined || decision === "rejected" ? decision : "waits"}</td>
         <td class="buttons">${renderDecisionButtons(item)}</td></tr>`;
       },
     )}</tbody></table></details>`;
@@ -567,16 +627,23 @@ function renderEvidence({ detection, metadata, localRuntimes }: MigrationSession
     ${warnings.length > 0 && html`<h3>Warnings from the analysis</h3><ul>${warnings.map((warning) => html`<li>${warning}</li>`)}</ul>`}`;
 }
 
-function renderValidation({ validation, target }: MigrationSessionState): Markup {
+function renderValidation(state: MigrationSessionState): Markup {
+  const { validation, target, baseline } = state;
   const run = button(validation ? "Validate again" : "Validate project", "validate", undefined, { primary: !validation });
+  const before = baseline
+    ? html`<p class="muted">Checked before the migration on ${new Date(baseline.finishedAt).toLocaleString()}${baseline.runtime !== undefined && `, with Node.js ${baseline.runtime}`}: ${baseline.results.length} checks ran, ${baseline.results.filter((item) => item.status === "failed").length} failed. A validation says which failures are new.
+      ${canCheckBefore(state) && button("Check again", "checkBefore", undefined, { title: "Check the project again before the migration" })}</p>`
+    : html``;
   if (!validation) {
     return html`<h2>Validation</h2>
-      <p>The project has not been validated for Node.js ${target?.version.text} in its current state. You choose which checks run.</p><p>${run}</p>`;
+      <p>The project has not been validated for Node.js ${target?.version.text} in its current state. You choose which checks run.</p>${before}
+      <p class="buttons">${run}${!baseline && canCheckBefore(state) && html`${button("Check before migration", "checkBefore")}<span class="muted">Shows later what the migration broke, and what was broken already</span>`}</p>`;
   }
   const { results, runtime, finishedAt } = validation;
   return html`<h2>Validation: Node.js ${validation.target}</h2>
     <p>${runtime === undefined ? "This version is not installed, so nothing was verified on it." : `Node.js ${runtime} is installed on this machine.`}
       Finished ${new Date(finishedAt).toLocaleString()}.</p>
+    ${before}
     <ul class="legend">${(Object.keys(VALIDATION_LOOK) as ValidationStatus[]).map((status) => {
       const { tone, icon } = VALIDATION_LOOK[status];
       return html`<li>${badge(tone, icon, `${STATUS_TEXT[status]}: ${results.filter((item) => item.status === status).length}`)}</li>`;
@@ -586,13 +653,13 @@ function renderValidation({ validation, target }: MigrationSessionState): Markup
     <p class="buttons">${run}${button("Open the report", "showValidation")}${button("Tool output", "showToolOutput")}</p>`;
 }
 
-function renderResult({ title, status, detail, command, durationMs, problems = [] }: ValidationResult): Markup {
+function renderResult({ title, status, detail, command, durationMs, comparison, problems = [] }: ValidationResult): Markup {
   const { tone, icon } = VALIDATION_LOOK[status];
-  return html`<tr><td>${title}${command !== undefined && html`<br><code>${command}</code>`}</td><td>${badge(tone, icon, STATUS_TEXT[status])}</td>
+  return html`<tr><td>${title}${command !== undefined && html`<br><code>${command}</code>`}</td><td>${badge(tone, icon, `${STATUS_TEXT[status]}${comparison === undefined ? "" : ` (${COMPARISON_TEXT[comparison]})`}`)}</td>
     <td>${detail}${
       problems.length > 0 &&
       html`<details data-key="problems-${title}"><summary>${plural(problems.length, "place")}</summary><ul>${problems.map(
-        ({ code, file, line }) => html`<li>${code}${file !== undefined && html` ${fileLink(file, line)}`}</li>`,
+        ({ code, file, line, isNew }) => html`<li>${isNew && html`<strong>New:</strong> `}${code}${file !== undefined && html` ${fileLink(file, line)}`}</li>`,
       )}</ul></details>`
     }</td><td class="number">${durationMs === undefined ? "" : durationMs < 1000 ? `${durationMs} ms` : `${(durationMs / 1000).toFixed(1)} s`}</td></tr>`;
 }
@@ -603,12 +670,13 @@ function renderHistory(runs: readonly MigrationRun[]): Markup {
     ${runs.map((run) => {
       const restored = run.files.filter((file) => file.restored).length;
       const status = run.status === "applying" ? "interrupted" : run.status.replace("-", " ");
-      return html`<details class="run" data-key="run-${run.id}"><summary><span class="title">Node.js ${run.source} to ${run.target}</span>
+      return html`<details class="run" data-key="run-${run.id}"><summary><span class="title">${run.author && "Claude: "}Node.js ${run.source} to ${run.target}</span>
           <span class="muted">${new Date(run.createdAt).toLocaleString()}, ${status}, ${plural(run.files.length, "file")}${restored > 0 && `, ${restored} restored`}</span></summary>
         <div class="body">
-          <p class="buttons">${run.status === "applying" && button("Recover", "recover", undefined, { primary: true })}${
+          <p class="buttons">${run.status === "open" && button("Review Claude's changes", "reviewClaude", undefined, { primary: true })}${run.status === "applying" && button("Recover", "recover", undefined, { primary: true })}${
             run.status !== "applying" && restored < run.files.length && button("Roll back", "rollback", { runId: run.id })
           }${run.status !== "applying" && button("Delete from history", "deleteRun", { runId: run.id })}</p>
+          ${run.created && run.created.length > 0 && html`<p>New files, which a rollback leaves alone: ${run.created.slice(0, MAX_FILES).map((file, index) => html`${index > 0 && ", "}${fileLink(file)}`)}</p>`}
           <table><thead><tr><th>File</th><th>Changes</th><th></th></tr></thead><tbody>${run.files.map((file) => {
             const argument = { runId: run.id, runFile: file.path };
             return html`<tr><td>${fileLink(file.path)}</td><td>${run.changes
