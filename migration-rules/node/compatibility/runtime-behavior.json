@@ -1,0 +1,935 @@
+{
+  "schemaVersion": 1,
+  "kind": "rule-pack",
+  "id": "node-runtime-behavior",
+  "title": "Node.js runtime behavior changes",
+  "technology": "nodejs",
+  "retrievedOn": "2026-12-04",
+  "sources": [
+    "https://github.com/nodejs/node/tree/main/doc/changelogs",
+    "https://nodejs.org/api/"
+  ],
+  "coverage": {
+    "area": "runtime behavior",
+    "fromLine": "15",
+    "toLine": "25",
+    "completeness": "curated",
+    "note": "A reviewed selection of changes with wide impact, not every change in the Node.js changelogs."
+  },
+  "defaults": {
+    "confidence": "high",
+    "rollback": "Restore the previous source code, dependencies and Node.js version."
+  },
+  "rules": [
+    {
+      "id": "unhandled-rejections-throw",
+      "title": "Unhandled promise rejections stop the process",
+      "description": "The default for --unhandled-rejections changed from a warning to throw. A rejected promise without a handler now ends the process like an uncaught exception.",
+      "category": "behavior",
+      "effectiveIn": [
+        "15.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": {
+        "kind": "source-code",
+        "target": "Promises without a rejection handler"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Handle every rejection, or add a process 'unhandledRejection' handler that logs and exits. --unhandled-rejections=warn restores the old behavior temporarily."
+      },
+      "validation": [
+        "Exercise failure paths and confirm that the process does not exit unexpectedly."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/33021"
+      ]
+    },
+    {
+      "id": "npm-7-peer-dependencies",
+      "title": "npm 7 installs peer dependencies and changes the lockfile format",
+      "description": "Node.js 15 and later include npm 7 or newer. It installs peer dependencies automatically, so conflicting peer ranges can fail the installation, and it writes a newer package-lock.json format.",
+      "category": "toolchain",
+      "effectiveIn": [
+        "15.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "project-file",
+        "names": [
+          "package-lock.json",
+          "npm-shrinkwrap.json"
+        ]
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Run npm install on the target version, resolve peer dependency conflicts, and commit the new lockfile. --legacy-peer-deps is a temporary workaround."
+      },
+      "validation": [
+        "Run npm ci from a clean checkout with the target version."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/35631",
+        "https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V15.md"
+      ]
+    },
+    {
+      "id": "net-socket-autodestroy",
+      "title": "Sockets are destroyed automatically when they end",
+      "description": "net.Socket now uses autoDestroy, so the order of 'end', 'finish' and 'close' events can differ.",
+      "category": "default",
+      "effectiveIn": [
+        "15.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that relies on socket event order or keeps using a socket after it ends"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Do not use a socket after 'close'. Do cleanup in the 'close' handler."
+      },
+      "validation": [
+        "Test connection shutdown and error handling."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/31806"
+      ]
+    },
+    {
+      "id": "inspect-max-string-length",
+      "title": "util.inspect shortens long strings",
+      "description": "The default maxStringLength for util.inspect is 10000 characters, which also affects console.log of objects.",
+      "category": "default",
+      "effectiveIn": [
+        "15.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "util.inspect or console.log output that other programs read"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Pass maxStringLength: null where complete output is needed."
+      },
+      "validation": [
+        "Check logs that contain long strings."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/32744"
+      ]
+    },
+    {
+      "id": "rmdir-recursive-strict",
+      "title": "Recursive fs.rmdir fails for missing paths and files",
+      "description": "fs.rmdir with recursive: true no longer ignores a path that does not exist or is a file.",
+      "category": "behavior",
+      "effectiveIn": [
+        "16.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "fs.rmdir with the recursive option"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Use fs.rm with recursive: true and force: true."
+      },
+      "validation": [
+        "Run cleanup code when the folder is missing."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/37216"
+      ]
+    },
+    {
+      "id": "openssl-3",
+      "title": "OpenSSL 3 rejects older algorithms and small keys",
+      "description": "Node.js moved from OpenSSL 1.1.1 to OpenSSL 3. Algorithms such as MD4, and some key sizes, fail with errors such as ERR_OSSL_EVP_UNSUPPORTED.",
+      "category": "crypto",
+      "effectiveIn": [
+        "17.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": {
+        "kind": "source-code",
+        "target": "Cryptography, TLS certificates and keys, including those used by dependencies"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Move to current algorithms and key sizes. --openssl-legacy-provider is a temporary workaround and lowers security."
+      },
+      "validation": [
+        "Test TLS connections, encryption, decryption and key loading with production-like keys."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/38512",
+        "https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V17.md"
+      ]
+    },
+    {
+      "id": "webpack-md4",
+      "title": "This webpack version fails on OpenSSL 3",
+      "description": "Webpack before 4.47.0, and webpack 5 before 5.61.0, hashes with OpenSSL's MD4. The build fails with ERR_OSSL_EVP_UNSUPPORTED on Node.js 17 and later.",
+      "category": "crypto",
+      "effectiveIn": [
+        "17.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": {
+        "kind": "dependency",
+        "package": "webpack",
+        "versions": "<4.47.0 || >=5.0.0 <5.61.0"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Upgrade to webpack 4.47.0 or later in version 4, or 5.61.0 or later in version 5."
+      },
+      "validation": [
+        "Run the production build on the target version without --openssl-legacy-provider."
+      ],
+      "references": [
+        "https://github.com/webpack/webpack/releases/tag/v4.47.0",
+        "https://github.com/webpack/webpack/releases/tag/v5.61.0"
+      ]
+    },
+    {
+      "id": "dns-verbatim-order",
+      "title": "localhost can resolve to IPv6 first",
+      "description": "dns.lookup returns addresses in the order the resolver gives them, instead of IPv4 first. Connecting to localhost can use ::1 and be refused when the server listens only on 127.0.0.1.",
+      "category": "default",
+      "effectiveIn": [
+        "17.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Connections to localhost or to hosts with both address types"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Listen on both address types, or use 127.0.0.1 explicitly. dns.setDefaultResultOrder('ipv4first') restores the old order."
+      },
+      "validation": [
+        "Test connections to local services, including databases in development and CI."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/39987"
+      ]
+    },
+    {
+      "id": "http-request-timeout",
+      "title": "HTTP servers close requests that take longer than 5 minutes to arrive",
+      "description": "server.requestTimeout changed from no limit to 300 seconds. Slow uploads receive status 408.",
+      "category": "default",
+      "effectiveIn": [
+        "18.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "HTTP servers that accept large or slow uploads"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Set server.requestTimeout to a value that fits the longest expected upload."
+      },
+      "validation": [
+        "Test the slowest expected upload."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/41263",
+        "https://nodejs.org/api/http.html#serverrequesttimeout"
+      ]
+    },
+    {
+      "id": "glibc-2-28",
+      "title": "Official Linux binaries need glibc 2.28 or later",
+      "description": "They run on distributions such as RHEL 8, Debian 10 and Ubuntu 20.04 or later, and do not start on older ones such as RHEL 7.",
+      "category": "platform",
+      "effectiveIn": [
+        "18.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": {
+        "kind": "manual",
+        "target": "Operating system versions of servers, containers and build machines"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Upgrade the operating system or base image before Node.js."
+      },
+      "validation": [
+        "Run node --version on every target machine or image."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/42659",
+        "https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V18.md"
+      ]
+    },
+    {
+      "id": "global-fetch",
+      "title": "fetch is a global",
+      "description": "Libraries and polyfills that check for a global fetch can switch to the built-in one, which differs from node-fetch in details such as streams and errors.",
+      "category": "behavior",
+      "effectiveIn": [
+        "18.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "fetch polyfills and code that checks whether fetch exists"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Import the intended fetch implementation explicitly, or move to the built-in one deliberately."
+      },
+      "validation": [
+        "Test outgoing HTTP calls, including errors and proxies."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/41811"
+      ]
+    },
+    {
+      "id": "server-address-family-number",
+      "title": "server.address().family is a number",
+      "description": "Releases 18.0 to 18.3 return 4 or 6 instead of 'IPv4' or 'IPv6'. This was reverted in 18.4.0.",
+      "category": "behavior",
+      "effectiveIn": [
+        "18.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Uses of server.address().family"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Choose 18.4.0 or later as the target."
+      },
+      "validation": [
+        "Check code that reads the address family."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/41431",
+        "https://github.com/nodejs/node/pull/43054"
+      ],
+      "until": [
+        "18.4.0"
+      ]
+    },
+    {
+      "id": "http-keep-alive-default",
+      "title": "Outgoing HTTP connections are kept alive",
+      "description": "The global HTTP and HTTPS agents use keep-alive. Reused connections can be reset by servers that close idle connections, and open sockets can delay a clean shutdown.",
+      "category": "default",
+      "effectiveIn": [
+        "19.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "http.request and https.request with the default agent"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Retry idempotent requests on ECONNRESET. Pass an agent with keepAlive: false where reuse is not wanted."
+      },
+      "validation": [
+        "Test repeated calls to each external service, and process shutdown."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/43522"
+      ]
+    },
+    {
+      "id": "specifier-resolution-removed",
+      "title": "--experimental-specifier-resolution has no effect",
+      "description": "The flag is still accepted but ignored, so ES module imports without a file extension or that name a folder fail.",
+      "category": "module-system",
+      "effectiveIn": [
+        "19.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "runtime-flag",
+        "flags": [
+          "--experimental-specifier-resolution",
+          "--es-module-specifier-resolution"
+        ]
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Write full file names in import statements, or use a custom loader."
+      },
+      "validation": [
+        "Start the application without the flag."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/44859"
+      ]
+    },
+    {
+      "id": "auto-select-family",
+      "title": "Connections try IPv6 and IPv4 in turn",
+      "description": "net.connect uses autoSelectFamily by default. Each address gets a short time limit, so slow networks can produce ETIMEDOUT errors.",
+      "category": "default",
+      "effectiveIn": [
+        "20.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Outgoing connections to distant or slow hosts"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Raise the limit with net.setDefaultAutoSelectFamilyAttemptTimeout if connections time out."
+      },
+      "validation": [
+        "Test connections from the production network."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/46790"
+      ]
+    },
+    {
+      "id": "http-host-header-required",
+      "title": "HTTP servers reject requests without a Host header",
+      "description": "HTTP/1.1 requests without a Host header receive status 400.",
+      "category": "behavior",
+      "effectiveIn": [
+        "20.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "HTTP servers called by custom clients or health checks"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Send a Host header, or create the server with requireHostHeader: false."
+      },
+      "validation": [
+        "Test health checks, load balancers and embedded clients."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/45597"
+      ]
+    },
+    {
+      "id": "loader-hooks-thread",
+      "title": "Module loader hooks run in a separate thread",
+      "description": "Hooks given with --loader or --experimental-loader no longer share global state with the application.",
+      "category": "module-system",
+      "effectiveIn": [
+        "20.0.0",
+        "18.19.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "runtime-flag",
+        "flags": [
+          "--loader",
+          "--experimental-loader"
+        ]
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Upgrade the loader package to a version that supports module.register, or remove the loader."
+      },
+      "validation": [
+        "Start the application and run the tests with the loader."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/44710",
+        "https://nodejs.org/api/module.html"
+      ]
+    },
+    {
+      "id": "max-connections-zero",
+      "title": "server.maxConnections = 0 refuses every connection",
+      "description": "Zero previously meant no limit.",
+      "category": "behavior",
+      "effectiveIn": [
+        "21.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Assignments to server.maxConnections"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Leave maxConnections unset for no limit."
+      },
+      "validation": [
+        "Check servers that set maxConnections."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/48276"
+      ]
+    },
+    {
+      "id": "import-assertions-removed",
+      "title": "Import assertions are a syntax error",
+      "description": "The form import data from './data.json' assert { type: 'json' } no longer parses.",
+      "category": "module-system",
+      "effectiveIn": [
+        "22.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "import statements that use assert"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Replace assert with with. This needs Node.js 18.20, 20.10 or later."
+      },
+      "validation": [
+        "Load every module that imports JSON."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/52104",
+        "https://nodejs.org/api/esm.html#import-attributes"
+      ]
+    },
+    {
+      "id": "stream-high-water-mark",
+      "title": "Streams buffer up to 64 KiB",
+      "description": "The default highWaterMark of byte streams rose from 16 KiB to 64 KiB. Chunk sizes change and memory use can grow.",
+      "category": "default",
+      "effectiveIn": [
+        "22.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Stream code that depends on chunk size, or many concurrent streams"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Do not rely on chunk boundaries. stream.setDefaultHighWaterMark restores the old value."
+      },
+      "validation": [
+        "Compare memory use under load."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/52037"
+      ]
+    },
+    {
+      "id": "global-websocket",
+      "title": "WebSocket is a global",
+      "description": "Libraries that check for a global WebSocket can switch from the ws package to the built-in client.",
+      "category": "behavior",
+      "effectiveIn": [
+        "22.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that checks whether WebSocket exists"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Import the intended implementation explicitly."
+      },
+      "validation": [
+        "Test WebSocket clients."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/51594"
+      ]
+    },
+    {
+      "id": "require-esm",
+      "title": "require() can load ES modules",
+      "description": "Loading an ES module with require returns its namespace object instead of throwing ERR_REQUIRE_ESM. Fallback code that expects the error no longer runs. Modules with top-level await still throw.",
+      "category": "module-system",
+      "effectiveIn": [
+        "23.0.0",
+        "22.12.0",
+        "20.19.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that catches ERR_REQUIRE_ESM"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Remove fallbacks that depend on the error, and check how default exports are read."
+      },
+      "validation": [
+        "Test code that loads configuration or plugins with require."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/55085",
+        "https://nodejs.org/api/modules.html#loading-ecmascript-modules-using-require"
+      ]
+    },
+    {
+      "id": "windows-32-bit-removed",
+      "title": "32-bit Windows is not supported",
+      "description": "Node.js no longer provides or supports 32-bit Windows builds.",
+      "category": "platform",
+      "effectiveIn": [
+        "23.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": {
+        "kind": "manual",
+        "target": "Windows machines that run the application"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Move to 64-bit Windows and reinstall native addons."
+      },
+      "validation": [
+        "Check that process.arch is not ia32 on every Windows machine."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/53184"
+      ]
+    },
+    {
+      "id": "timer-invalid-delay-warning",
+      "title": "Timers warn about negative or invalid delays",
+      "description": "setTimeout and setInterval emit a process warning when the delay is negative or NaN.",
+      "category": "behavior",
+      "effectiveIn": [
+        "23.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Timers with computed delays"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Clamp computed delays to zero or more."
+      },
+      "validation": [
+        "Look for new timer warnings in the logs."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/46678"
+      ]
+    },
+    {
+      "id": "pipeline-closed-stream",
+      "title": "stream.pipeline rejects closed streams",
+      "description": "Passing a stream that is already closed or destroyed is an error.",
+      "category": "behavior",
+      "effectiveIn": [
+        "23.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "stream.pipeline with streams that are created earlier"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Create the pipeline before its streams can close."
+      },
+      "validation": [
+        "Test error and retry paths that reuse streams."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/53241"
+      ]
+    },
+    {
+      "id": "openssl-security-level-2",
+      "title": "OpenSSL 3.5 rejects keys shorter than 2048 bits",
+      "description": "The default TLS security level is 2. RSA, DSA and DH keys shorter than 2048 bits, and elliptic curve keys shorter than 224 bits, are refused. The bundled OpenSSL moved to version 3.5 in these releases.",
+      "category": "crypto",
+      "effectiveIn": [
+        "22.20.0",
+        "24.5.0",
+        "25.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "high",
+      "detection": {
+        "kind": "source-code",
+        "target": "TLS connections that use old certificates or keys, including to internal services"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Replace short keys and certificates. Adding @SECLEVEL=1 to the cipher list is a temporary workaround and lowers security."
+      },
+      "validation": [
+        "Connect to every internal and legacy TLS endpoint."
+      ],
+      "references": [
+        "https://github.com/openssl/openssl/blob/openssl-3.2/CHANGES.md",
+        "https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V24.md",
+        "https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V22.md"
+      ]
+    },
+    {
+      "id": "async-context-frame",
+      "title": "AsyncLocalStorage has a new implementation",
+      "description": "AsyncLocalStorage uses AsyncContextFrame. Context can propagate differently in code that also uses async_hooks or custom thenables.",
+      "category": "behavior",
+      "effectiveIn": [
+        "24.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "AsyncLocalStorage, tracing and monitoring agents"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Upgrade monitoring agents. --no-async-context-frame restores the old implementation while you investigate."
+      },
+      "validation": [
+        "Check that request context and traces are complete."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/55552"
+      ]
+    },
+    {
+      "id": "test-runner-promises",
+      "title": "The test runner no longer returns promises",
+      "description": "test() and t.test() do not return a promise, and the runner waits for subtests itself.",
+      "category": "behavior",
+      "effectiveIn": [
+        "24.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "tool",
+        "name": "Node.js test runner"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Remove code that uses the return value of test()."
+      },
+      "validation": [
+        "Run the test suite and compare the number of tests."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/56664"
+      ]
+    },
+    {
+      "id": "stream-write-error-forwarded",
+      "title": "Errors thrown while piping are sent to the destination",
+      "description": "An exception from the destination's write during pipe is reported as a stream error instead of being thrown.",
+      "category": "behavior",
+      "effectiveIn": [
+        "24.0.0"
+      ],
+      "severity": "info",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "readable.pipe with custom writable streams"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Add an 'error' handler to every destination stream."
+      },
+      "validation": [
+        "Test a failing destination."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/55270"
+      ]
+    },
+    {
+      "id": "native-context-free-callbacks-removed",
+      "title": "Older C++ callback functions were removed",
+      "description": "The node.h functions that make callbacks without an async context no longer exist, so addons that use them do not compile.",
+      "category": "native",
+      "effectiveIn": [
+        "25.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "medium",
+      "detection": {
+        "kind": "native-addon"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Upgrade addons, or pass an async context to node::MakeCallback."
+      },
+      "validation": [
+        "Build every native addon from source on the target version."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/58471"
+      ]
+    },
+    {
+      "id": "web-storage-default",
+      "title": "localStorage is a global",
+      "description": "Libraries that check for localStorage to detect a browser can take the wrong path. Without --localstorage-file the object is unusable, and its exact behavior differs between releases.",
+      "category": "behavior",
+      "effectiveIn": [
+        "25.0.0"
+      ],
+      "severity": "warning",
+      "risk": "medium",
+      "detection": {
+        "kind": "source-code",
+        "target": "Code that checks whether localStorage or window storage exists, such as server-side rendering"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Detect browsers by another feature. --no-experimental-webstorage removes the global."
+      },
+      "validation": [
+        "Test server-side rendering."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/57666",
+        "https://nodejs.org/api/globals.html#localstorage"
+      ]
+    },
+    {
+      "id": "assert-promise-equality",
+      "title": "Deep equality treats different promises as unequal",
+      "description": "assert.deepStrictEqual and util.isDeepStrictEqual no longer consider two separate promises equal.",
+      "category": "behavior",
+      "effectiveIn": [
+        "25.0.0"
+      ],
+      "severity": "warning",
+      "risk": "low",
+      "detection": {
+        "kind": "source-code",
+        "target": "Deep equality checks on objects that contain promises"
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Await the promises and compare their results."
+      },
+      "validation": [
+        "Run the tests."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/59448"
+      ]
+    },
+    {
+      "id": "flag-removed-no-experimental-fetch",
+      "title": "--no-experimental-fetch is no longer accepted",
+      "description": "Node.js exits with an error when it is started with this flag, because the feature can no longer be disabled.",
+      "category": "cli-flag",
+      "effectiveIn": [
+        "23.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "low",
+      "detection": {
+        "kind": "runtime-flag",
+        "flags": [
+          "--no-experimental-fetch"
+        ]
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Remove the flag and adapt to the built-in global."
+      },
+      "validation": [
+        "Start the application on the target version with its usual command."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/52611"
+      ]
+    },
+    {
+      "id": "flag-removed-no-experimental-global-customevent",
+      "title": "--no-experimental-global-customevent is no longer accepted",
+      "description": "Node.js exits with an error when it is started with this flag, because the feature can no longer be disabled.",
+      "category": "cli-flag",
+      "effectiveIn": [
+        "23.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "low",
+      "detection": {
+        "kind": "runtime-flag",
+        "flags": [
+          "--no-experimental-global-customevent"
+        ]
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Remove the flag and adapt to the built-in global."
+      },
+      "validation": [
+        "Start the application on the target version with its usual command."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/52723"
+      ]
+    },
+    {
+      "id": "flag-removed-no-experimental-global-webcrypto",
+      "title": "--no-experimental-global-webcrypto is no longer accepted",
+      "description": "Node.js exits with an error when it is started with this flag, because the feature can no longer be disabled.",
+      "category": "cli-flag",
+      "effectiveIn": [
+        "23.0.0"
+      ],
+      "severity": "breaking",
+      "risk": "low",
+      "detection": {
+        "kind": "runtime-flag",
+        "flags": [
+          "--no-experimental-global-webcrypto"
+        ]
+      },
+      "transformation": {
+        "kind": "manual",
+        "guidance": "Remove the flag and adapt to the built-in global."
+      },
+      "validation": [
+        "Start the application on the target version with its usual command."
+      ],
+      "references": [
+        "https://github.com/nodejs/node/pull/52564"
+      ]
+    }
+  ]
+}

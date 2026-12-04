@@ -31,9 +31,15 @@ for (const [key, entry] of Object.entries(schedule)) {
   line.end = entry.end;
   if (entry.codename) line.codename = entry.codename;
 }
-for (const { version } of index) {
+for (const { version, v8, openssl, modules, npm } of index) { // newest first
   const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(version); // stable releases only
-  if (match) ensure(lineOf(Number(match[1]), Number(match[2]))).releases.push(match.slice(1).map(Number));
+  if (!match) continue;
+  const line = ensure(lineOf(Number(match[1]), Number(match[2])));
+  line.releases.push(match.slice(1).map(Number));
+  if (v8 && openssl && modules && npm) {
+    const short = (text) => text.split(".").slice(0, 2).join(".");
+    line.components ??= { abi: modules, v8: short(v8), openssl: openssl.replace(/\+.*$/, ""), npm };
+  }
 }
 
 const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];

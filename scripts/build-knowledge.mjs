@@ -27,6 +27,7 @@ const releases = JSON.parse(readFileSync(path.join(input, "index.json"), "utf8")
 const majorOf = (version) => Number(/^v?(\d+)/.exec(version)[1]);
 const newestMajor = Math.max(...releases.map(({ version }) => majorOf(version)));
 
+const flagsWithDeprecationCode = new Set();
 writeDeprecations();
 writeRemovedFlags();
 writeNativeAbi();
@@ -44,17 +45,7 @@ function writeDeprecations() {
     const title = rawTitle.replaceAll("\\", "");
     const { changes = [] } = parse(/<!-- YAML\n([\s\S]*?)-->/.exec(section)[1]);
     const type = /^Type: (.*)$/m.exec(section)?.[1] ?? "";
-    const body = section
-      .slice(section.indexOf("Type: "))
-      .split(/\n\n+/)
-      .slice(1)
-      .filter((paragraph) => !/^(?:```|\*|\[|<|#|>)/.test(paragraph))
-      .slice(0, 2)
-      .join(" ")
-      .replace(/\[([^\]]+)\](?:\[[^\]]*\]|\([^)]*\))/g, "$1")
-      .replace(/[`\\]/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const body = describe(section) || title.replaceAll("`", "");
 
     const history = changes
       .map((change) => ({
@@ -136,6 +127,28 @@ function writeDeprecations() {
   });
 }
 
+/** The opening paragraphs and lists, as plain text of a readable length. */
+function describe(section) {
+  let text = "";
+  for (const paragraph of section.replace(/```[\s\S]*?```/g, "").slice(section.indexOf("Type: ")).split(/\n\n+/).slice(1)) {
+    if (/^(?:<|#|>|\[[^\]]+\]:)/.test(paragraph)) {
+      continue;
+    }
+    const plain = paragraph
+      .replace(/\[([^\]]+)\](?:\[[^\]]*\]|\([^)]*\))/g, "$1")
+      .replace(/^\* /, "- ")
+      .replace(/\n\s*\* /g, "; ")
+      .replace(/[`\\]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text !== "" && text.length + plain.length > 600) {
+      break;
+    }
+    text = `${text} ${plain}`.trim();
+  }
+  return text;
+}
+
 function classify(description, code) {
   const text = description.replace(/\s+/g, " ");
   const states = [
@@ -156,7 +169,11 @@ function classify(description, code) {
 
 function detectionFor(title, type) {
   const flag = /^`(--[a-z][\w-]*)/.exec(title)?.[1];
+  if (flag?.startsWith("--with-")) {
+    return { kind: "manual", target: "How your Node.js binary is compiled" }; // A build option of Node.js itself.
+  }
   if (flag) {
+    flagsWithDeprecationCode.add(flag);
     return { kind: "runtime-flag", flags: [flag] };
   }
   if (/Compile-time/.test(type) || /`(?:node::|v8::|napi_)/.test(title)) {
@@ -195,8 +212,8 @@ function writeRemovedFlags() {
       const goneForGood = !Array.from({ length: newestMajor - major + 1 }, (_, i) => load(line(major + i).at(-1))).some(
         (flags) => flags.has(flag),
       );
-      // V8's own --harmony flags are passed through, and --no- forms became automatic.
-      if (!goneForGood || /^--(?:no-|harmony)/.test(flag)) {
+      // V8's own flags are passed through, --no- forms became automatic, and some have a DEP rule.
+      if (!goneForGood || /^--(?:no-|harmony|huge-max-old)/.test(flag) || flagsWithDeprecationCode.has(flag)) {
         continue;
       }
       const firstWithout = versions.find((version) => !load(version).has(flag));
