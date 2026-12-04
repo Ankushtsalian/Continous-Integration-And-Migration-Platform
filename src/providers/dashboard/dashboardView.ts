@@ -359,7 +359,7 @@ function renderFindingActions(
   }
   if (proposed.length === 0) {
     const place = evidence.find((item) => item.file !== undefined);
-    return html`${status !== "not-found" && html`<span class="muted">By hand</span>`}${
+    return html`${status !== "not-found" && html`<span class="muted">${rule.detection.kind === "manual" ? "Nothing to update in files" : "By hand"}</span>`}${
       place && button("Open file", "openFile", { path: place.file, line: place.line }, { title: `Open ${place.file}: ${title}` })
     }`;
   }

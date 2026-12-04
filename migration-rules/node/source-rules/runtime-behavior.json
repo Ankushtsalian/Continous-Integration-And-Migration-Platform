@@ -412,6 +412,21 @@
                 "array"
               ]
             }
+          },
+          "fix": {
+            "action": {
+              "kind": "arguments",
+              "wrap": {
+                "argument": 1,
+                "template": "String($1)"
+              }
+            },
+            "risk": "low",
+            "confidence": "high",
+            "availableSince": [
+              "4.0.0"
+            ],
+            "note": "Writes the same text as before."
           }
         }
       ]
@@ -753,7 +768,18 @@
             ],
             "use": "any"
           },
-          "certainty": "possible"
+          "certainty": "possible",
+          "fix": {
+            "action": {
+              "kind": "url-parse"
+            },
+            "risk": "high",
+            "confidence": "medium",
+            "availableSince": [
+              "12.0.0"
+            ],
+            "note": "Check that the query has no repeated names, and that the code does not compare missing parts with null. new URL() throws on an address that is not complete."
+          }
         }
       ]
     },
@@ -772,7 +798,11 @@
             "names": [
               "promisify"
             ],
-            "use": "any"
+            "use": "call",
+            "when": {
+              "argument": 0,
+              "notNodeCallback": true
+            }
           },
           "certainty": "possible"
         }

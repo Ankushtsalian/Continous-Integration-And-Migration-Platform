@@ -12,8 +12,13 @@ new Buffer(prefix + name);
 new Buffer(`${name}`);
 new Buffer([1, 2, 3]);
 new NodeBuffer(size).toString();
-new Buffer(input); // manual
-new Buffer(length); // manual
+new Buffer(input);
+new Buffer(length);
+new Buffer(input, encoding);
+send(new Buffer(req.body));
+const b = ok && new Buffer(input);
+new Buffer(input).toString('hex');
+new Buffer(read()); // manual
 new Buffer(...parts); // manual
 new Buffer(/* size */ 10);
 new /* size */ Buffer(10); // manual

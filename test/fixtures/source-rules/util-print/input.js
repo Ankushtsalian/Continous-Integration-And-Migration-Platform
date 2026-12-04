@@ -1,2 +1,3 @@
 const api = require('util');
-api.print('text'); // manual
+api.print('text');
+api.print('a', 'b'); // manual

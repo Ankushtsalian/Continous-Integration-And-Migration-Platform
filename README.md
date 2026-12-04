@@ -2,7 +2,7 @@
 
 CIMP (Continuous Intelligence & Modernization Platform) is a VS Code extension that helps you move a Node.js application from its current Node.js version to any version you choose. It works entirely offline.
 
-**Version 0.7.0 covers all five planned phases.** It detects your Node.js version, lets you select a target, creates a migration plan, proposes code and configuration changes, applies the ones you approve, validates the result with your own tools, and can roll everything back. A dashboard shows the whole migration on one page.
+**Version 0.8.0 covers all five planned phases.** It detects your Node.js version, lets you select a target, creates a migration plan, proposes code and configuration changes, applies the ones you approve, validates the result with your own tools, and can roll everything back. A dashboard shows the whole migration on one page.
 
 New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 
@@ -18,7 +18,8 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
   - Installed packages whose own `engines` range excludes the target.
   - What CIMP does not know, stated in every plan.
 - **Finds affected code** with a JavaScript and TypeScript parser, not text search. 136 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
-- **Proposes code changes** for 34 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
+- **Proposes code changes** for 65 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
+- **Works in the editor.** Outdated code is underlined while you type, and the light bulb (`Ctrl+.`) updates one place or the whole file. `source.fixAll.cimp` does it on save.
 - **Proposes configuration changes** for version files, `package.json`, Dockerfiles, Compose, CI and deployment files. It replaces only the version number, and only where that changes exactly the intended declaration.
 - **Applies approved changes safely.** It asks for confirmation, saves the original files outside the project, and changes all files or none.
 - **Rolls back** a whole migration or single files. A file that you edited afterwards is reported and never overwritten. An interrupted migration is detected and can be undone.
@@ -83,7 +84,7 @@ To preview, approve, reject or reset a single change, use the **Code changes** a
 ## Safety
 
 - CIMP makes no network requests and sends no telemetry.
-- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. It changes only existing files in the open folder, and refuses if a file differs from what you reviewed.
+- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. A Quick Fix changes the open editor, and you save it. It changes only existing files in the open folder, and refuses if a file differs from what you reviewed.
 - Original files and the history are kept in VS Code's storage folder for CIMP on your computer, outside the project. They are copies of your source code. They stay there until you delete the migration from the history.
 - It never opens files that may hold secrets, such as `.env`, `.npmrc` and private keys. This includes source files named like `secrets.js` or `credentials.ts`, and everything in folders named `secrets` or `credentials`. It lists them by name only.
 - It opens the JavaScript and TypeScript files of the analyzed packages, except type declarations, minified files, build output and `node_modules`. Code is parsed, never run. Reports and logs name files, lines and APIs, but never quote your code.
@@ -125,7 +126,7 @@ You need Node.js 22 or later and VS Code 1.90 or later.
 npm install           # once; the only step that uses the network
 npm test              # build, then unit, fixture and offline tests
 npm run test:vscode   # smoke test in your installed VS Code
-npm run package       # creates cimp-0.7.0.vsix
+npm run package       # creates cimp-0.8.0.vsix
 ```
 
 Press `F5` to open an Extension Development Host with CIMP loaded.

@@ -1,3 +1,4 @@
+import { builtinModules } from "node:module";
 import ts from "typescript";
 import type { ArgumentKind, CallCondition } from "../../models/sourceRule";
 import { outermost, unwrap, type NodeApiResolver } from "../parser/nodeApiResolver";
@@ -42,7 +43,21 @@ export function meetsCondition(
   if (condition.values && !(ts.isStringLiteralLike(value) && condition.values.includes(value.text))) {
     return false;
   }
+  if (condition.notNodeCallback && takesNodeCallback(value, resolver)) {
+    return false;
+  }
   return condition.property === undefined || hasProperty(value, condition.property, condition);
+}
+
+/** Functions of built-in modules take a callback, except those in a group that returns promises. */
+function takesNodeCallback(value: ts.Expression, resolver: NodeApiResolver): boolean {
+  const api = resolver.resolve(value);
+  return (
+    api?.path.length === 1 &&
+    builtinModules.includes(api.module) &&
+    !api.module.endsWith("/promises") &&
+    !(api.module === "events" && api.path[0] === "once")
+  );
 }
 
 function hasProperty(value: ts.Expression, name: string, condition: CallCondition): boolean {

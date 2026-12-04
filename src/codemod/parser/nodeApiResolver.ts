@@ -83,7 +83,8 @@ export class NodeApiResolver {
       return true;
     }
     const declared = this.resolveSymbol(local);
-    return name === "Buffer" && declared?.module === "buffer" && declared.path.join(".") === "Buffer";
+    const origin = name === "Buffer" ? "buffer" : name === "URL" ? "url" : undefined;
+    return origin !== undefined && declared?.module === origin && declared.path.join(".") === name;
   }
 
   public declarationOf(identifier: ts.Identifier): ts.Declaration | undefined {

@@ -47,7 +47,7 @@
       "appliesTo": ["DEP0048"],
       "guidance": "Use value instanceof Error, or also check Object.prototype.toString if errors can come from another context.",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["isError"],"use":"any"}}
+        {"match":{"kind":"member","module":"util","names":["isError"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 instanceof Error"},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"Errors from another context, such as vm, are no longer recognized."}}
       ]
     },
     {
@@ -146,7 +146,7 @@
       "appliesTo": ["DEP0059"],
       "guidance": "Use console.log() and add the timestamp yourself if you need it.",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["log"],"use":"any"}}
+        {"match":{"kind":"member","module":"util","names":["log"],"use":"any"},"fix":{"action":{"kind":"call","to":"console.log","minArguments":0,"maxArguments":99,"asValue":true},"risk":"low","confidence":"high","availableSince":["4.0.0"],"note":"The time is no longer printed in front of the text."}}
       ]
     },
     {
@@ -164,7 +164,7 @@
       "appliesTo": ["DEP0026"],
       "guidance": "Use process.stdout.write().",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["print"],"use":"any"}}
+        {"match":{"kind":"member","module":"util","names":["print"],"use":"any"},"fix":{"action":{"kind":"expression","template":"process.stdout.write(String($1))"},"risk":"low","confidence":"high","availableSince":["4.0.0"]}}
       ]
     },
     {
@@ -173,7 +173,7 @@
       "appliesTo": ["DEP0027"],
       "guidance": "Use console.log().",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["puts"],"use":"any"}}
+        {"match":{"kind":"member","module":"util","names":["puts"],"use":"any"},"fix":{"action":{"kind":"call","to":"console.log","minArguments":0,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.0.0"]}}
       ]
     },
     {
@@ -182,7 +182,7 @@
       "appliesTo": ["DEP0028"],
       "guidance": "Use console.error().",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["debug"],"use":"any"}}
+        {"match":{"kind":"member","module":"util","names":["debug"],"use":"any"},"fix":{"action":{"kind":"call","to":"console.error","minArguments":0,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.0.0"],"note":"DEBUG: is no longer printed in front of the text."}}
       ]
     },
     {
@@ -191,7 +191,7 @@
       "appliesTo": ["DEP0029"],
       "guidance": "Use console.error().",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["error"],"use":"any"}}
+        {"match":{"kind":"member","module":"util","names":["error"],"use":"any"},"fix":{"action":{"kind":"call","to":"console.error","minArguments":0,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.0.0"]}}
       ]
     },
     {
@@ -200,7 +200,7 @@
       "appliesTo": ["DEP0175"],
       "guidance": "Use String.prototype.toWellFormed().",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["toUSVString"],"use":"any"}}
+        {"match":{"kind":"member","module":"util","names":["toUSVString"],"use":"any"},"fix":{"action":{"kind":"expression","template":"String($1).toWellFormed()"},"risk":"low","confidence":"high","availableSince":["20.0.0"]}}
       ]
     },
     {
@@ -221,6 +221,8 @@
         {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":1,"maxArguments":1,"argument":0,"kinds":["number"]}},"fix":{"action":{"kind":"call","to":"Buffer.alloc","minArguments":1,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"],"note":"Buffer.from() and Buffer.alloc() replace the constructor without changing the content."}},
         {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":1,"maxArguments":2,"argument":0,"kinds":["string"]}},"fix":{"action":{"kind":"call","to":"Buffer.from","minArguments":1,"maxArguments":2,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"],"note":"Buffer.from() and Buffer.alloc() replace the constructor without changing the content."}},
         {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":1,"maxArguments":1,"argument":0,"kinds":["array"]}},"fix":{"action":{"kind":"call","to":"Buffer.from","minArguments":1,"maxArguments":1,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"],"note":"Buffer.from() and Buffer.alloc() replace the constructor without changing the content."}},
+        {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":2,"maxArguments":3}},"fix":{"action":{"kind":"call","to":"Buffer.from","minArguments":2,"maxArguments":3,"asValue":false},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"]}},
+        {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke","when":{"minArguments":1,"maxArguments":1}},"fix":{"action":{"kind":"expression","template":"typeof $1 === 'number' ? Buffer.alloc($1) : Buffer.from($1)","repeatProperties":true},"risk":"medium","confidence":"medium","availableSince":["4.5.0","5.10.0"],"note":"Decides between a size and a value at run time, as the old constructor did. Check that a user cannot send a number here."}},
         {"match":{"kind":"member","module":"buffer","names":["Buffer"],"use":"invoke"}}
       ]
     },
@@ -315,7 +317,7 @@
       "guidance": "Use global or globalThis.",
       "patterns": [
         {"match":{"kind":"member","module":"global","names":["GLOBAL"],"use":"any"},"fix":{"action":{"kind":"rename","to":"global"},"risk":"low","confidence":"high","availableSince":["0.10.0"]}},
-        {"match":{"kind":"member","module":"global","names":["root"],"use":"any"},"certainty":"possible"}
+        {"match":{"kind":"member","module":"global","names":["root"],"use":"any"},"certainty":"possible","fix":{"action":{"kind":"rename","to":"globalThis"},"risk":"high","confidence":"medium","availableSince":["12.0.0"],"note":"Check that root is the Node.js global and not a variable of another script."}}
       ]
     },
     {
@@ -336,6 +338,7 @@
       "appliesTo": ["DEP0034"],
       "guidance": "Use fs.access() or fs.stat(). The callback of fs.exists() has no error argument, so it must change too.",
       "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["exists"],"use":"call","when":{"minArguments":2,"maxArguments":2}},"fix":{"action":{"kind":"arguments","rename":"access","wrap":{"argument":1,"template":"(accessError) => $1(!accessError)"}},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"The callback gets true or false as before. An invalid path now throws an error."}},
         {"match":{"kind":"member","module":"fs","names":["exists"],"use":"any"}}
       ]
     },
@@ -417,8 +420,8 @@
       "appliesTo": ["DEP0009"],
       "guidance": "Pass the digest. The old default was 'sha1', so keep it for existing hashes.",
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["pbkdf2"],"use":"call","when":{"maxArguments":5}}},
-        {"match":{"kind":"member","module":"crypto","names":["pbkdf2Sync"],"use":"call","when":{"maxArguments":4}}}
+        {"match":{"kind":"member","module":"crypto","names":["pbkdf2"],"use":"call","when":{"minArguments":5,"maxArguments":5}},"fix":{"action":{"kind":"arguments","insert":{"argument":4,"value":"'sha1'"}},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"Keeps the old default, so that existing hashes stay valid. Plan a stronger digest for new ones."}},
+        {"match":{"kind":"member","module":"crypto","names":["pbkdf2Sync"],"use":"call","when":{"minArguments":4,"maxArguments":4}},"fix":{"action":{"kind":"arguments","insert":{"argument":4,"value":"'sha1'"}},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"Keeps the old default, so that existing hashes stay valid. Plan a stronger digest for new ones."}}
       ]
     },
     {
@@ -427,7 +430,7 @@
       "appliesTo": ["DEP0179"],
       "guidance": "Use crypto.createHash().",
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["Hash"],"use":"invoke"}}
+        {"match":{"kind":"member","module":"crypto","names":["Hash"],"use":"invoke"},"fix":{"action":{"kind":"rename","to":"createHash","dropNew":true},"risk":"low","confidence":"high","availableSince":["4.0.0"]}}
       ]
     },
     {
@@ -436,7 +439,7 @@
       "appliesTo": ["DEP0181"],
       "guidance": "Use crypto.createHmac().",
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["Hmac"],"use":"invoke"}}
+        {"match":{"kind":"member","module":"crypto","names":["Hmac"],"use":"invoke"},"fix":{"action":{"kind":"rename","to":"createHmac","dropNew":true},"risk":"low","confidence":"high","availableSince":["4.0.0"]}}
       ]
     },
     {
@@ -455,7 +458,8 @@
       "guidance": "Pass { outputLength } as the second argument. The old defaults were 16 bytes for shake128 and 32 for shake256.",
       "complete": false,
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["createHash"],"use":"call","when":{"maxArguments":1,"argument":0,"values":["shake128","shake256","SHAKE128","SHAKE256"]}}}
+        {"match":{"kind":"member","module":"crypto","names":["createHash"],"use":"call","when":{"maxArguments":1,"argument":0,"values":["shake128","SHAKE128"]}},"fix":{"action":{"kind":"arguments","insert":{"argument":1,"value":"{ outputLength: 16 }"}},"risk":"low","confidence":"high","availableSince":["12.8.0"],"note":"Keeps the old default length."}},
+        {"match":{"kind":"member","module":"crypto","names":["createHash"],"use":"call","when":{"maxArguments":1,"argument":0,"values":["shake256","SHAKE256"]}},"fix":{"action":{"kind":"arguments","insert":{"argument":1,"value":"{ outputLength: 32 }"}},"risk":"low","confidence":"high","availableSince":["12.8.0"],"note":"Keeps the old default length."}}
       ]
     },
     {
@@ -501,6 +505,7 @@
       "appliesTo": ["DEP0121"],
       "guidance": "Remove the call. It has no replacement.",
       "patterns": [
+        {"match":{"kind":"member","module":"net","names":["_setSimultaneousAccepts"],"use":"call"},"fix":{"action":{"kind":"remove-call"},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"The function has no effect."}},
         {"match":{"kind":"member","module":"net","names":["_setSimultaneousAccepts"],"use":"any"}}
       ]
     },
@@ -556,7 +561,7 @@
       "guidance": "Use repl.REPL_MODE_SLOPPY.",
       "complete": false,
       "patterns": [
-        {"match":{"kind":"member","module":"repl","names":["REPL_MODE_MAGIC"],"use":"any"}}
+        {"match":{"kind":"member","module":"repl","names":["REPL_MODE_MAGIC"],"use":"any"},"fix":{"action":{"kind":"rename","to":"REPL_MODE_SLOPPY"},"risk":"low","confidence":"high","availableSince":["4.0.0"]}}
       ]
     },
     {
@@ -592,7 +597,7 @@
       "appliesTo": ["DEP0169","DEP0116"],
       "guidance": "Use new URL(). It throws on invalid input, needs a base for relative addresses, and names some properties differently.",
       "patterns": [
-        {"match":{"kind":"member","module":"url","names":["parse"],"use":"any"}}
+        {"match":{"kind":"member","module":"url","names":["parse"],"use":"any"},"fix":{"action":{"kind":"url-parse"},"risk":"high","confidence":"medium","availableSince":["12.0.0"],"note":"Check that the query has no repeated names, and that the code does not compare missing parts with null. new URL() throws on an address that is not complete."}}
       ]
     },
     {
@@ -612,8 +617,10 @@
       "guidance": "Remove the option, or set it to false.",
       "complete": false,
       "patterns": [
-        {"match":{"kind":"member","module":"child_process","names":["spawn","spawnSync","exec","execSync","execFile","execFileSync"],"use":"call","when":{"argument":1,"property":"shell","propertyValues":[""]}}},
-        {"match":{"kind":"member","module":"child_process","names":["spawn","spawnSync","exec","execSync","execFile","execFileSync"],"use":"call","when":{"argument":2,"property":"shell","propertyValues":[""]}}}
+        {"match":{"kind":"member","module":"child_process","names":["spawn","spawnSync"],"use":"call","when":{"argument":1,"property":"shell","propertyValues":[""]}},"fix":{"action":{"kind":"arguments","set":{"argument":1,"property":"shell","value":"false"}},"risk":"low","confidence":"high","availableSince":["4.0.0"],"note":"An empty text meant the same as false."}},
+        {"match":{"kind":"member","module":"child_process","names":["spawn","spawnSync"],"use":"call","when":{"argument":2,"property":"shell","propertyValues":[""]}},"fix":{"action":{"kind":"arguments","set":{"argument":2,"property":"shell","value":"false"}},"risk":"low","confidence":"high","availableSince":["4.0.0"],"note":"An empty text meant the same as false."}},
+        {"match":{"kind":"member","module":"child_process","names":["exec","execSync","execFile","execFileSync"],"use":"call","when":{"argument":1,"property":"shell","propertyValues":[""]}}},
+        {"match":{"kind":"member","module":"child_process","names":["exec","execSync","execFile","execFileSync"],"use":"call","when":{"argument":2,"property":"shell","propertyValues":[""]}}}
       ]
     },
     {
@@ -622,7 +629,8 @@
       "appliesTo": ["DEP0210","DEP0211"],
       "guidance": "Use Database and Statement.",
       "patterns": [
-        {"match":{"kind":"member","module":"sqlite","names":["DatabaseSync","StatementSync"],"use":"any"}}
+        {"match":{"kind":"member","module":"sqlite","names":["DatabaseSync"],"use":"any"},"fix":{"action":{"kind":"rename","to":"Database"},"risk":"low","confidence":"high","availableSince":["26.11.0"]}},
+        {"match":{"kind":"member","module":"sqlite","names":["StatementSync"],"use":"any"},"fix":{"action":{"kind":"rename","to":"Statement"},"risk":"low","confidence":"high","availableSince":["26.11.0"]}}
       ]
     },
     {
@@ -694,7 +702,7 @@
       "appliesTo": ["DEP0138"],
       "guidance": "Use require.main.",
       "patterns": [
-        {"match":{"kind":"member","module":"process","names":["mainModule"],"use":"any"}}
+        {"match":{"kind":"member","module":"process","names":["mainModule"],"use":"any"},"fix":{"action":{"kind":"value","to":"require.main"},"risk":"low","confidence":"high","availableSince":["4.0.0"],"note":"Both are the module that was started."}}
       ]
     },
     {
@@ -712,7 +720,7 @@
       "appliesTo": ["DEP0160"],
       "guidance": "Remove the listener. The event has no replacement.",
       "patterns": [
-        {"match":{"kind":"member","module":"process","names":["on","once","addListener","prependListener"],"use":"call","when":{"argument":0,"values":["multipleResolves"]}}}
+        {"match":{"kind":"member","module":"process","names":["on","once","addListener","prependListener"],"use":"call","when":{"argument":0,"values":["multipleResolves"]}},"fix":{"action":{"kind":"remove-call"},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"The event is never emitted any more, so the listener never runs."}}
       ]
     },
     {
@@ -721,7 +729,8 @@
       "appliesTo": ["DEP0188","DEP0189"],
       "guidance": "These values are always true in supported releases, so remove the check.",
       "patterns": [
-        {"match":{"kind":"member","module":"process","names":["features.ipv6","features.uv","features.tls_alpn","features.tls_ocsp","features.tls_sni"],"use":"any"}}
+        {"match":{"kind":"member","module":"process","names":["features.ipv6","features.uv"],"use":"any"},"fix":{"action":{"kind":"value","to":"true"},"risk":"low","confidence":"high","availableSince":["4.0.0"],"note":"The value is always true."}},
+        {"match":{"kind":"member","module":"process","names":["features.tls_alpn","features.tls_ocsp","features.tls_sni"],"use":"any"},"fix":{"action":{"kind":"value","to":"process.features.tls"},"risk":"low","confidence":"high","availableSince":["4.0.0"],"note":"Both values are always the same."}}
       ]
     },
     {
@@ -730,7 +739,7 @@
       "appliesTo": ["DEP0144"],
       "guidance": "Use require.main === module to detect the entry file, or require.cache to find other modules.",
       "patterns": [
-        {"match":{"kind":"member","module":"global","names":["module.parent"],"use":"any"}}
+        {"match":{"kind":"member","module":"global","names":["module.parent"],"use":"any"},"fix":{"action":{"kind":"absence","to":"require.main === module"},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"Tells whether this file was started directly. Check this if the file is also loaded with --require or import."}}
       ]
     },
     {
@@ -789,7 +798,7 @@
       "appliesTo": ["DEP0192"],
       "guidance": "Use the tls module.",
       "patterns": [
-        {"match":{"kind":"module","names":["_tls_common","_tls_wrap"]}}
+        {"match":{"kind":"module","names":["_tls_common","_tls_wrap"]},"fix":{"action":{"kind":"module","to":"tls"},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"Check that the code uses only public names, such as TLSSocket or createSecureContext."}}
       ]
     },
     {
@@ -798,7 +807,8 @@
       "appliesTo": ["DEP0199"],
       "guidance": "Use the http module.",
       "patterns": [
-        {"match":{"kind":"module","names":["_http_agent","_http_client","_http_common","_http_incoming","_http_outgoing","_http_server"]}}
+        {"match":{"kind":"module","names":["_http_agent","_http_client","_http_incoming","_http_outgoing","_http_server"]},"fix":{"action":{"kind":"module","to":"http"},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"Check that the code uses only public names, such as Agent, ClientRequest or IncomingMessage."}},
+        {"match":{"kind":"module","names":["_http_common"]}}
       ]
     },
     {
@@ -807,7 +817,7 @@
       "appliesTo": ["DEP0040"],
       "guidance": "Install the punycode package and load it as 'punycode/', or use url.domainToASCII() and domainToUnicode().",
       "patterns": [
-        {"match":{"kind":"module","names":["punycode"]}}
+        {"match":{"kind":"module","names":["punycode"]},"fix":{"action":{"kind":"module","to":"punycode/"},"risk":"high","confidence":"medium","availableSince":["4.0.0"],"note":"Run npm install punycode, because this loads the package instead of the built-in module."}}
       ]
     },
     {
@@ -861,7 +871,8 @@
       "appliesTo": ["DEP0066"],
       "guidance": "Use getHeaders(), getHeader() and getHeaderNames().",
       "patterns": [
-        {"match":{"kind":"property","names":["_headers","_headerNames"]}}
+        {"match":{"kind":"property","names":["_headers"]},"fix":{"action":{"kind":"getter","to":"getHeaders"},"risk":"high","confidence":"medium","availableSince":["8.0.0"],"note":"Only the name of the property is known. Check that the object is an HTTP request or response."}},
+        {"match":{"kind":"property","names":["_headerNames"]}}
       ]
     },
     {
@@ -879,7 +890,7 @@
       "appliesTo": ["DEP0063"],
       "guidance": "Use response.writeHead().",
       "patterns": [
-        {"match":{"kind":"property","names":["writeHeader"]}}
+        {"match":{"kind":"property","names":["writeHeader"]},"fix":{"action":{"kind":"rename","to":"writeHead"},"risk":"high","confidence":"medium","availableSince":["4.0.0"],"note":"Only the name of the property is known. Check that the object is an HTTP response."}}
       ]
     },
     {
@@ -888,7 +899,7 @@
       "appliesTo": ["DEP0007"],
       "guidance": "Use worker.exitedAfterDisconnect.",
       "patterns": [
-        {"match":{"kind":"property","names":["suicide"]}}
+        {"match":{"kind":"property","names":["suicide"]},"fix":{"action":{"kind":"rename","to":"exitedAfterDisconnect"},"risk":"high","confidence":"medium","availableSince":["6.0.0"],"note":"Only the name of the property is known. Check that the object is a cluster worker."}}
       ]
     },
     {
@@ -897,7 +908,7 @@
       "appliesTo": ["DEP0105"],
       "guidance": "Use decipher.final().",
       "patterns": [
-        {"match":{"kind":"property","names":["finaltol"]}}
+        {"match":{"kind":"property","names":["finaltol"]},"fix":{"action":{"kind":"rename","to":"final"},"risk":"high","confidence":"medium","availableSince":["4.0.0"],"note":"Only the name of the property is known. Check that the object is a decipher object."}}
       ]
     },
     {
@@ -951,7 +962,7 @@
       "appliesTo": ["DEP0159"],
       "guidance": "Check for ERR_INVALID_ARG_TYPE instead.",
       "patterns": [
-        {"match":{"kind":"string","values":["ERR_INVALID_CALLBACK"]}}
+        {"match":{"kind":"string","values":["ERR_INVALID_CALLBACK"]},"fix":{"action":{"kind":"rename","to":"ERR_INVALID_ARG_TYPE"},"risk":"high","confidence":"medium","availableSince":["18.0.0"],"note":"The new code is also used for other arguments of a wrong type."}}
       ]
     },
     {

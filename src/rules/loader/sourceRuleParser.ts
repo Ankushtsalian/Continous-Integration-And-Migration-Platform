@@ -13,6 +13,11 @@ import { choice, identifier, releases, RulePackError, text, texts } from "./fiel
 
 const LEVELS = ["high", "medium", "low"] as const;
 const ARGUMENT_KINDS: readonly ArgumentKind[] = ["string", "number", "array", "object", "function", "unknown"];
+/** A literal, or an object with one number. */
+const LITERAL = /^(?:true|false|\d+|'[^'\\]*'|\{ [A-Za-z]+: \d+ \})$/;
+const COMPARISON = /^[A-Za-z][\w.]* === [A-Za-z][\w.]*$/;
+/** `String($1)` or `(name) => $1(!name)`. */
+const WRAPPER = /^(?:[A-Z]\w*\(\$1\)|\(([a-z]\w*)\) => \$1\(!\1\))$/;
 const NAME_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
 
 /** Validates an untrusted JSON document. A pack is accepted completely or not at all. */
@@ -58,8 +63,12 @@ function parsePattern(value: unknown, owner: string): SourcePattern {
     return { match, certainty };
   }
   const fix = parseFix(pattern.fix, owner);
-  if (certainty === "possible" || !fits(match, fix.action)) {
+  if (!fits(match, fix.action)) {
     throw new RulePackError(`${owner} has a fix that does not fit its match.`);
+  }
+  if (certainty === "possible" && fix.risk !== "high") {
+    // The question before an automatic change names the high-risk ones.
+    throw new RulePackError(`${owner} has a fix for a possible match, which must be high risk.`);
   }
   return { match, certainty, fix };
 }
@@ -100,7 +109,17 @@ function parseMatch(value: unknown, owner: string): SourceMatch {
 function parseCondition(value: unknown, owner: string): CallCondition {
   const condition = asRecord(value);
   const where = `${owner} condition`;
-  const known = ["minArguments", "maxArguments", "argument", "kinds", "values", "property", "propertyValues", "propertyExcept"];
+  const known = [
+    "minArguments",
+    "maxArguments",
+    "argument",
+    "kinds",
+    "values",
+    "property",
+    "propertyValues",
+    "propertyExcept",
+    "notNodeCallback",
+  ];
   const unknownKey = Object.keys(condition).find((key) => !known.includes(key));
   if (unknownKey !== undefined) {
     // An ignored condition would make the rule match too much.
@@ -114,7 +133,7 @@ function parseCondition(value: unknown, owner: string): CallCondition {
     }
     return list;
   };
-  if (condition.argument === undefined && ["kinds", "values", "property"].some((key) => condition[key] !== undefined)) {
+  if (condition.argument === undefined && ["kinds", "values", "property", "notNodeCallback"].some((key) => condition[key] !== undefined)) {
     throw new RulePackError(`${where} does not say which argument it is about.`);
   }
   const kinds = texts(condition, "kinds", where).map((kind) => choice({ kinds: kind }, "kinds", ARGUMENT_KINDS, where));
@@ -127,6 +146,7 @@ function parseCondition(value: unknown, owner: string): CallCondition {
     ...optional("property", () => text(condition, "property", where)),
     ...optional("propertyValues", () => literals("propertyValues")),
     ...optional("propertyExcept", () => literals("propertyExcept")),
+    ...(flag(condition, "notNodeCallback", false, where) ? { notNodeCallback: true as const } : {}),
   };
 }
 
@@ -146,21 +166,21 @@ function parseAction(value: unknown, owner: string): SourceFixAction {
   const action = asRecord(value);
   switch (action.kind) {
     case "rename": {
-      const base = { kind: "rename", to: namePath(action, "to", owner) } as const;
+      const base = {
+        kind: "rename",
+        to: namePath(action, "to", owner),
+        ...(flag(action, "dropNew", false, owner) ? { dropNew: true as const } : {}),
+      } as const;
       if (action.addOption === undefined) {
         return base;
       }
       const option = asRecord(action.addOption);
-      const literal = text(option, "value", owner);
-      if (!/^(?:true|false|\d+|'[^'\\]*')$/.test(literal)) {
-        throw new RulePackError(`${owner} has an option that is not a literal.`);
-      }
       return {
         ...base,
         addOption: {
           argument: count(option, "argument", owner),
           property: namePath(option, "property", owner),
-          value: literal,
+          value: literal(option, "value", owner),
         },
       };
     }
@@ -174,11 +194,30 @@ function parseAction(value: unknown, owner: string): SourceFixAction {
       };
     case "expression":
       // The analyzer checks the syntax, so that loading rules does not load the parser.
-      return { kind: "expression", template: text(action, "template", owner) };
+      return {
+        kind: "expression",
+        template: text(action, "template", owner),
+        ...(flag(action, "repeatProperties", false, owner) ? { repeatProperties: true as const } : {}),
+      };
+    case "arguments":
+      return parseArgumentAction(action, owner);
+    case "remove-call":
+    case "url-parse":
+      return { kind: action.kind };
+    case "value":
+    case "getter":
+      return { kind: action.kind, to: namePath(action, "to", owner) };
+    case "absence": {
+      const to = text(action, "to", owner);
+      if (!COMPARISON.test(to)) {
+        throw new RulePackError(`${owner} needs a comparison of two names for "to".`);
+      }
+      return { kind: "absence", to };
+    }
     case "module":
       return {
         kind: "module",
-        to: namePath(action, "to", owner),
+        to: moduleName(action, owner),
         ...(action.property === undefined ? {} : { property: namePath(action, "property", owner) }),
       };
     case "add-new":
@@ -190,6 +229,38 @@ function parseAction(value: unknown, owner: string): SourceFixAction {
   }
 }
 
+function parseArgumentAction(action: Record<string, unknown>, owner: string): SourceFixAction {
+  const wrap = asRecord(action.wrap);
+  const insert = asRecord(action.insert);
+  const set = asRecord(action.set);
+  if (action.wrap !== undefined && !WRAPPER.test(text(wrap, "template", owner))) {
+    throw new RulePackError(`${owner} has an unsupported template.`);
+  }
+  const result = {
+    kind: "arguments",
+    ...(action.rename === undefined ? {} : { rename: namePath(action, "rename", owner) }),
+    ...(action.wrap === undefined
+      ? {}
+      : { wrap: { argument: count(wrap, "argument", owner), template: text(wrap, "template", owner) } }),
+    ...(action.insert === undefined
+      ? {}
+      : { insert: { argument: count(insert, "argument", owner), value: literal(insert, "value", owner) } }),
+    ...(action.set === undefined
+      ? {}
+      : {
+          set: {
+            argument: count(set, "argument", owner),
+            property: namePath(set, "property", owner),
+            value: literal(set, "value", owner),
+          },
+        }),
+  } as const;
+  if (Object.keys(result).length === 1) {
+    throw new RulePackError(`${owner} changes nothing.`);
+  }
+  return result;
+}
+
 function fits(match: SourceMatch, action: SourceFixAction): boolean {
   switch (action.kind) {
     case "module":
@@ -198,8 +269,14 @@ function fits(match: SourceMatch, action: SourceFixAction): boolean {
       return match.kind === "import-assertion";
     case "add-new":
       return match.kind === "member" && match.use === "call";
-    case "rename":
-      return match.kind === "member" && (action.addOption === undefined || match.use !== "any");
+    case "rename": {
+      const needsCall = action.addOption !== undefined || action.dropNew === true;
+      return match.kind === "member"
+        ? !needsCall || match.use !== "any"
+        : (match.kind === "property" || match.kind === "string") && !needsCall;
+    }
+    case "getter":
+      return match.kind === "property";
     default:
       return match.kind === "member";
   }
@@ -209,6 +286,23 @@ function namePath(record: Record<string, unknown>, key: string, owner: string): 
   const value = text(record, key, owner);
   if (!NAME_PATH.test(value)) {
     throw new RulePackError(`${owner} has an invalid name for "${key}".`);
+  }
+  return value;
+}
+
+/** A slash at the end selects a package from npm that has the name of a built-in module. */
+function moduleName(record: Record<string, unknown>, owner: string): string {
+  const value = text(record, "to", owner);
+  if (!NAME_PATH.test(value.replace(/\/$/, ""))) {
+    throw new RulePackError(`${owner} has an invalid module name.`);
+  }
+  return value;
+}
+
+function literal(record: Record<string, unknown>, key: string, owner: string): string {
+  const value = text(record, key, owner);
+  if (!LITERAL.test(value)) {
+    throw new RulePackError(`${owner} has a value that is not a literal.`);
   }
   return value;
 }

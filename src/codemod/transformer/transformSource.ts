@@ -12,7 +12,9 @@ import {
 import { lineOf, parseSource, type ParsedSource } from "../parser/sourceParser";
 import { invocationOf, meetsCondition } from "./callConditions";
 import type { RuleIndex } from "./ruleIndex";
-import { fixBinding, fixModule, fixReference, isInType, type FixContext, type FixResult } from "./createFix";
+import { fixProperty } from "./callFixes";
+import { fixBinding, fixModule, fixReference, isInType } from "./createFix";
+import type { FixContext, FixResult } from "./fixSupport";
 
 export interface SourceInput {
   readonly file: string;
@@ -42,18 +44,25 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
   const context: FixContext = {
     resolver,
     sourceFile,
+    fileName: input.file,
     rewrittenCalls: new Set(hits.flatMap((hit) => hit.nodes.flatMap((node) => [node, invocationOf(node) ?? node]))),
   };
 
   const accepted: CodeChange[] = [];
   const outcomes = hits.map((hit) => {
     const { fix } = hit.pattern;
-    if (!fix || hit.pattern.certainty === "possible") {
+    if (!fix) {
       return { hit, reason: hit.rule.guidance };
     }
     const result = hit.fix(context);
     if ("reason" in result) {
       return { hit, reason: `${result.reason} ${hit.rule.guidance}` };
+    }
+    // Two rules can ask for the same change, for example two deprecations of one function.
+    const key = JSON.stringify([result.edits, result.removals ?? []]);
+    const same = accepted.find((item) => JSON.stringify([item.edits, item.removals]) === key);
+    if (same) {
+      return { hit, change: same };
     }
     const start = Math.min(...[...result.edits, ...(result.removals ?? []).map(({ whenEmpty }) => whenEmpty)].map((edit) => edit.start));
     const change: CodeChange = {
@@ -205,7 +214,10 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: R
           (match) => match.kind === "property" && match.names.includes(node.name.text),
           `.${node.name.text}`,
           [node.name],
-          () => ({ reason: "" }),
+          ({ fix }) =>
+            fix?.action.kind === "rename" || fix?.action.kind === "getter"
+              ? fixProperty(node.name, fix.action)
+              : { reason: "" },
         );
       }
     } else if (ts.isIdentifier(node) && isExpressionIdentifier(node)) {
@@ -226,7 +238,10 @@ function findHits(sourceFile: ts.SourceFile, resolver: NodeApiResolver, rules: R
         (match) => match.kind === "string" && match.values.includes(node.text),
         node.text,
         [node],
-        () => ({ reason: "" }),
+        ({ fix }) =>
+          fix?.action.kind === "rename"
+            ? { edits: [{ start: node.getStart() + 1, end: node.getEnd() - 1, text: fix.action.to }] }
+            : { reason: "" },
       );
     } else if (ts.isImportAttributes(node) && node.token === ts.SyntaxKind.AssertKeyword) {
       visitAssertion(node, node);

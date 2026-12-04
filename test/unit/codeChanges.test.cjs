@@ -62,9 +62,10 @@ test("findings separate used, unused, possible and unknown", async (context) => 
   assert.equal(statusOf(session, "DEP0045-removed"), "not-found");
   assert.equal(statusOf(session, "openssl-3"), "not-checked");
   const [stage] = session.state.planning.plans.direct.stages;
+  // Only possible, so it can be changed automatically but has a high risk.
+  assert.deepEqual(session.state.codeChanges.map(({ change }) => [change.line, change.risk]), [[3, "high"]]);
   assert.deepEqual(stage.manualCodeTasks.map(({ file, line, api }) => [file, line, api]), [
     ["src/a.js", 2, "crypto.createCipher"],
-    ["src/a.js", 3, "._headers"],
   ]);
 });
 
@@ -141,10 +142,10 @@ test("an unchanged file is not analyzed again, and a changed or restored one is"
   const files = { root: "/", readText: async (file) => texts[file] };
   const analyzer = new SourceCodeAnalyzer(sourceRules);
   const analyzed = [];
-  const { analyzeText } = SourceCodeAnalyzer.prototype;
-  analyzer.analyzeText = function (file, ...rest) {
+  const { transform } = SourceCodeAnalyzer.prototype;
+  analyzer.transform = function (file, ...rest) {
     analyzed.push(file);
-    return analyzeText.call(this, file, ...rest);
+    return transform.call(this, file, ...rest);
   };
   const first = await analyzer.analyze(files, Object.keys(texts));
   assert.deepEqual(analyzed.splice(0), ["a.js", "b.js"], "a file without any known name is not parsed");
@@ -258,7 +259,12 @@ test("invalid source rules are rejected with the rule that is wrong", () => {
   reject({ match: member, fix: fixOf({ kind: "eval", code: "x" }) }, /unsupported kind/);
   reject({ match: member, fix: fixOf({ kind: "call", to: "x();y", minArguments: 1, maxArguments: 1 }) }, /invalid name/);
   reject({ match: member, fix: fixOf({ kind: "module", to: "x" }) }, /does not fit/);
-  reject({ match: { kind: "property", names: ["x"] }, fix: fixOf({ kind: "rename", to: "y" }) }, /does not fit/);
+  reject({ match: { kind: "property", names: ["x"] }, fix: fixOf({ kind: "rename", to: "y" }) }, /must be high risk/);
+  reject({ match: member, fix: fixOf({ kind: "getter", to: "y" }) }, /does not fit/);
+  reject({ match: member, fix: fixOf({ kind: "arguments" }) }, /changes nothing/);
+  reject({ match: member, fix: fixOf({ kind: "arguments", insert: { argument: 1, value: "run()" } }) }, /not a literal/);
+  reject({ match: member, fix: fixOf({ kind: "arguments", wrap: { argument: 1, template: "eval($1); $1" } }) }, /unsupported template/);
+  reject({ match: member, fix: fixOf({ kind: "absence", to: "a === b || run()" }) }, /comparison/);
   const create = (rules) => () => new RuleRegistry([parseRulePack(createPack("a", [{ id: "x" }]))], [parseSourceRulePack(sourcePack(rules))]);
   assert.throws(create([{ patterns: [{ match: member }], appliesTo: ["y"] }]), /refers to y/);
   assert.throws(create([{ patterns: [{ match: member }] }, { patterns: [{ match: member }] }]), /defined twice/);
@@ -273,7 +279,7 @@ test("analysis can be cancelled", async () => {
 
 test("reports, sidebar and log name places and APIs but never quote source code", async (context) => {
   const { session, logs } = await open(context, {
-    "src/a.js": "const util = require('util');\nutil.isArray('do-not-leak');\nnew Buffer(doNotLeak, 'do-not-leak');\nnew Buffer('do-not-leak');\n",
+    "src/a.js": "const util = require('util');\nutil.isArray('do-not-leak');\nnew Buffer(doNotLeak(), 'do-not-leak', ...doNotLeak);\nnew Buffer('do-not-leak');\n",
   });
   session.setSourceOverride("4.0.0");
   session.setTarget("24");

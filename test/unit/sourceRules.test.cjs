@@ -75,7 +75,10 @@ test("applying the changes leaves nothing to change", () => {
 test("all rules together give the same output as each rule alone", () => {
   for (const rule of rules) {
     const { file, text } = readFixture(rule.id, "input");
-    const own = transform(file, text, rules).changes.filter((change) => change.sourceRuleId === rule.id);
+    // Two rules can share one change, so the uses of the rule decide which changes are its own.
+    const { usages, changes } = transform(file, text, rules);
+    const ids = usages.filter((usage) => usage.sourceRuleId === rule.id).map((usage) => usage.changeId);
+    const own = changes.filter((change) => ids.includes(change.id));
     assert.equal(applyChanges(text, own), readFixture(rule.id, "expected")?.text ?? text, rule.id);
   }
 });
@@ -131,4 +134,27 @@ test("a replacement exists in every release that first needs it", async () => {
       }
     }
   }
+});
+
+test("replacements behave like the original on this Node.js version", async () => {
+  const run = async (file, code, names, values) => {
+    const transformed = applyChanges(code, transform(file, code, rules).changes);
+    assert.notEqual(transformed, code);
+    const evaluate = (body) => new Function("require", ...names, `return (async () => { ${body} })()`)(require, ...values);
+    assert.deepEqual(await evaluate(transformed), await evaluate(code), transformed);
+  };
+  const request = "const url = require('url'); const p = url.parse(req.url, true); return [p.pathname, p.query.id, p.path, { ...p.query }];";
+  for (const url of ["/", "/a/b?id=1&x=%20y", "/a?id=", "//host/path?id=2", "/%E4?id=a+b", "/a;b=c?id=x%26y"]) {
+    await run("a.js", request, ["req"], [{ url }]);
+  }
+  const address = "const url = require('url'); const p = url.parse(address); return [p.protocol, p.hostname, p.pathname, p.href, p.host];";
+  for (const value of ["https://example.com/a?b=1#c", "http://localhost:3000/", "redis://cache:6379/0"]) {
+    await run("a.js", address, ["address"], [value]);
+  }
+  for (const input of [4, "text", [1, 2], Buffer.from("x")]) {
+    await run("a.js", "return new Buffer(input).length;", ["input"], [input]);
+  }
+  const exists = "const fs = require('fs'); return new Promise((resolve) => fs.exists(file, (found) => resolve(found)));";
+  await run("a.js", exists, ["file"], [__filename]);
+  await run("a.js", exists, ["file"], [path.join(__dirname, "missing")]);
 });

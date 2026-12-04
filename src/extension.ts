@@ -38,6 +38,7 @@ import { OutputChannelLogger } from "./providers/OutputChannelLogger";
 import { ChangePreviewProvider } from "./providers/preview/ChangePreviewProvider";
 import { SnapshotProvider } from "./providers/preview/SnapshotProvider";
 import { ReportDocumentProvider } from "./providers/report/ReportDocumentProvider";
+import { MigrationAssistant } from "./providers/editor/MigrationAssistant";
 import { MigrationTreeProvider } from "./providers/sidebar/MigrationTreeProvider";
 import { ImportedPackStore } from "./rules/imported/ImportedPackStore";
 import { KnowledgeBase } from "./rules/imported/KnowledgeBase";
@@ -88,13 +89,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
       return new ParserSyntaxChecker().findError(...request);
     },
   };
+  let sourceAnalyzer = createSourceAnalyzer(knowledge.registry);
   const session = new MigrationSession({
     discoverer: new ProjectDiscovery(),
     detector: new EvidenceBasedVersionDetector(catalog),
     runtimeProbe: new SystemRuntimeProbe(),
     assessor,
     planner: new RuleBasedMigrationPlanner(knowledge.registry, assessor),
-    sourceAnalyzer: createSourceAnalyzer(knowledge.registry),
+    sourceAnalyzer,
     executor: new MigrationExecutor(runStore, syntax, logger),
     runStore,
     validator: new ProjectValidator(syntax),
@@ -106,14 +108,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
   const previews = new ChangePreviewProvider(session);
   const analyze = (): Promise<void> => analyzeWorkspace(session, logger);
   const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge);
+  const assistant = new MigrationAssistant(
+    session,
+    () => ({ analyzer: sourceAnalyzer, sourceRulesFor: (ruleId) => knowledge.registry.sourceRulesFor(ruleId) }),
+    logger,
+  );
   const ruleUser: RuleUser = {
     requireIdle: () => session.requireIdle(),
     useChangedRules: async () => {
       const repeat = session.state !== undefined;
-      session.changeRules(
-        new RuleBasedMigrationPlanner(knowledge.registry, assessor),
-        createSourceAnalyzer(knowledge.registry),
-      );
+      sourceAnalyzer = createSourceAnalyzer(knowledge.registry);
+      session.changeRules(new RuleBasedMigrationPlanner(knowledge.registry, assessor), sourceAnalyzer);
       if (repeat) {
         await analyze();
       }
@@ -126,6 +131,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     tree,
     reports,
     dashboard,
+    assistant,
     vscode.window.createTreeView("cimp.projectAnalysis", { treeDataProvider: tree, showCollapseAll: true }),
     vscode.workspace.registerTextDocumentContentProvider(ReportDocumentProvider.scheme, reports),
     vscode.workspace.registerTextDocumentContentProvider(ChangePreviewProvider.scheme, previews),
@@ -210,12 +216,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
 /** One analyzer per set of rules, because it remembers its results for unchanged files. */
 function createSourceAnalyzer({ sourceRules }: RuleRegistry): SourceAnalyzer {
   let analyzer: SourceAnalyzer | undefined;
+  const load = async (): Promise<SourceAnalyzer> => {
+    const { SourceCodeAnalyzer } = await import("./codemod/SourceCodeAnalyzer");
+    return (analyzer ??= new SourceCodeAnalyzer(sourceRules));
+  };
   return {
-    analyze: async (...request) => {
-      const { SourceCodeAnalyzer } = await import("./codemod/SourceCodeAnalyzer");
-      analyzer ??= new SourceCodeAnalyzer(sourceRules);
-      return analyzer.analyze(...request);
-    },
+    analyze: async (...request) => (await load()).analyze(...request),
+    analyzeText: async (...request) => (await load()).analyzeText(...request),
   };
 }
 

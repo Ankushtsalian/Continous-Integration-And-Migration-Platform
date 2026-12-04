@@ -15,7 +15,7 @@ export interface ExpressionTemplate {
   readonly argumentCount: number;
   /** Global names that the expression relies on. */
   readonly globals: readonly string[];
-  readonly form: "primary" | "comparison" | "logical";
+  readonly form: "primary" | "comparison" | "logical" | "conditional";
 }
 
 /** Reads `typeof $1 === 'string'`. Returns undefined when the text is not a usable expression. */
@@ -66,6 +66,9 @@ function formOf(node: ts.Expression): ExpressionTemplate["form"] | undefined {
   if (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node)) {
     return "primary";
   }
+  if (ts.isConditionalExpression(node)) {
+    return "conditional";
+  }
   if (!ts.isBinaryExpression(node)) {
     return undefined;
   }
@@ -97,15 +100,15 @@ export function fitsWithoutParentheses(form: ExpressionTemplate["form"], node: t
     const isAssignment = operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
     return (
       (isAssignment && parent.right === node) ||
-      operator === ts.SyntaxKind.AmpersandAmpersandToken ||
-      operator === ts.SyntaxKind.BarBarToken ||
+      (form !== "conditional" &&
+        (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken)) ||
       (operator === ts.SyntaxKind.QuestionQuestionToken && form === "comparison")
     );
   }
   return (
     ts.isArrayLiteralExpression(parent) ||
     ts.isArrowFunction(parent) ||
-    ts.isConditionalExpression(parent) ||
+    (ts.isConditionalExpression(parent) && !(form === "conditional" && parent.condition === node)) ||
     ts.isDoStatement(parent) ||
     ts.isExpressionStatement(parent) ||
     ts.isIfStatement(parent) ||

@@ -1,2 +1,3 @@
 const api = require('util');
-api.isError(value); // manual
+if (api.isError(value)) stop();
+if (!api.isError(value)) go();

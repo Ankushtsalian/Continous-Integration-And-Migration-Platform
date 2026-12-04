@@ -1,1 +1,2 @@
-decipher.finaltol(); // possible
+value.finaltol();
+this.finaltol(); // possible

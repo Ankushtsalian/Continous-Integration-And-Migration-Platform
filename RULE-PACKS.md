@@ -116,4 +116,17 @@ export default {
 
 Set `complete: false` on a source rule if finding nothing does not mean that the project is not affected. Set `certainty: "possible"` on a pattern if a person has to look at each place.
 
-The built-in packs in `migration-rules/node/source-rules` show how a pattern describes a replacement with `fix`.
+A pattern can describe an automatic replacement with `fix`: an `action`, `risk`, `confidence`, `availableSince` (the first releases that have the replacement) and an optional `note`. A fix for a possible match must be high risk.
+
+| Action | Does |
+| --- | --- |
+| `{ kind: "rename", to }` | Uses another name. `dropNew` removes `new`, `addOption` adds an option |
+| `{ kind: "call", to, minArguments, maxArguments }` | Calls a global function with the same arguments |
+| `{ kind: "expression", template }` | Replaces the call. `$1` is the first argument |
+| `{ kind: "arguments", wrap, insert, set, rename }` | Changes the arguments of the call |
+| `{ kind: "value", to }`, `{ kind: "getter", to }` | Reads another value, or calls a method instead of reading a property |
+| `{ kind: "absence", to }` | Replaces a check such as `!value` |
+| `{ kind: "module", to }` | Loads another module |
+| `{ kind: "add-new" }`, `{ kind: "remove-call" }` | Adds `new`, or removes a call without effect |
+
+The built-in packs in `migration-rules/node/source-rules` have an example of each.

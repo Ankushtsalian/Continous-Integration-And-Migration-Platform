@@ -65,7 +65,9 @@ test("only approved modules can start processes or write files", () => {
       const writes = ["rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts"].includes(name) ? text.replaceAll("mkdir", "") : text;
       assert.doesNotMatch(writes, /\b(?:writeFile|appendFile|createWriteStream|unlink|rm|rmdir|mkdir|rename|copyFile|truncate)\b/, name);
     }
-    assert.doesNotMatch(text, /\bWorkspaceEdit\b|\bapplyEdit\b|\bworkspace\.fs\b|\bts\.sys\b/, name);
+    // Quick Fixes edit the open editor, and only the developer starts them.
+    const edits = name === "providers/editor/MigrationAssistant.ts" ? text.replaceAll("WorkspaceEdit", "") : text;
+    assert.doesNotMatch(edits, /\bWorkspaceEdit\b|\bapplyEdit\b|\bworkspace\.fs\b|\bts\.sys\b/, name);
     if (imports.includes("typescript")) {
       assert.match(name, /^codemod\//, "only the codemod engine uses the parser");
     }

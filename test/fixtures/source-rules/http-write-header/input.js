@@ -1,1 +1,2 @@
-response.writeHeader(200); // possible
+value.writeHeader(200);
+this.writeHeader(200); // possible

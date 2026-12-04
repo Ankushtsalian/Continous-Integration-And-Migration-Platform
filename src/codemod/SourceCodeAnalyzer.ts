@@ -1,4 +1,4 @@
-import type { SourceAnalyzer, WorkspaceFiles } from "../core/contracts";
+import type { FileAnalysis, SourceAnalyzer, WorkspaceFiles } from "../core/contracts";
 import { WorkspaceAccessError } from "../core/workspace/WorkspaceReader";
 import type { CodeChange, SourceAnalysis, SourceUsage } from "../models/sourceAnalysis";
 import type { SourceRule } from "../models/sourceRule";
@@ -97,12 +97,17 @@ export class SourceCodeAnalyzer implements SourceAnalyzer {
     }
     await new Promise((resolve) => setImmediate(resolve));
     signal?.throwIfAborted();
-    const result = this.analyzeText(file, text, hash);
+    const result = this.transform(file, text, hash);
     cache.set(file, { hash, result });
     return result;
   }
 
-  private analyzeText(file: string, text: string, hash: string): FileResult {
+  public async analyzeText(file: string, text: string): Promise<FileAnalysis | undefined> {
+    const result = this.isRelevant(text) ? this.transform(file, text, hashText(text)) : NO_USE;
+    return "skipped" in result ? undefined : result;
+  }
+
+  private transform(file: string, text: string, hash: string): FileResult {
     try {
       const parsed = parseSource(file, text);
       return parsed.syntaxError

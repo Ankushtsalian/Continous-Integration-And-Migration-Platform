@@ -1,3 +1,4 @@
 const api = require('child_process');
-api.exec('git', { shell: '' }); // manual
-api.spawn('git', [], { shell: '' }); // manual
+api.spawn('a', { shell: '' });
+api.spawnSync('a', [], { cwd, shell: '' });
+api.exec('a', { shell: '' }); // manual

@@ -152,19 +152,23 @@ test("API and syntax checks follow the code", async (context) => {
   const { root, session } = await open(context, {
     "package.json": "{}",
     "src/a.js": "require('util').isBoolean(x);\n",
+    "src/page.js": "module.exports = () => <p>text</p>;\n",
   });
   assert.equal(statuses(await session.validate([]))["Deprecated and removed APIs"], "failed");
-  assert.equal(statuses(session.state)["Syntax of changed files"], "not-available");
+  assert.equal(statuses(session.state)["Syntax of source files"], "warning", "Node.js cannot run JSX, but the file is not wrong");
+  assert.match(byTitle(session.state)["Syntax of source files"].detail, /normal for files with JSX.*src\/page\.js/);
+  await fs.rm(path.join(root, "src/page.js"));
+  await session.analyze(root);
   const [id] = session.state.codeChanges.map(({ change }) => change.id);
   session.decide([id], "approved");
   await session.applyApproved([id]);
   assert.equal(session.state.validation, undefined, "an old report does not describe changed files");
   const state = await session.validate([]);
   assert.equal(statuses(state)["Deprecated and removed APIs"], "passed");
-  assert.equal(statuses(state)["Syntax of changed files"], "passed");
-  assert.match(byTitle(state)["Syntax of changed files"].detail, new RegExp(`1 of them also by Node\\.js ${CURRENT.replaceAll(".", "\\.")}`));
+  assert.equal(statuses(state)["Syntax of source files"], "passed");
+  assert.match(byTitle(state)["Syntax of source files"].detail, new RegExp(`1 of them also by Node\\.js ${CURRENT.replaceAll(".", "\\.")}`));
   await fs.writeFile(path.join(root, "src/a.js"), "const = 1;\n");
-  assert.equal(statuses(await session.validate([]))["Syntax of changed files"], "failed");
+  assert.equal(statuses(await session.validate([]))["Syntax of source files"], "failed");
 });
 
 test("a validation can be cancelled, and blocks changes while it runs", async (context) => {

@@ -1,2 +1,3 @@
 const api = require('util');
-api.puts('text'); // manual
+api.puts('text');
+api.puts('a', 'b'); // manual

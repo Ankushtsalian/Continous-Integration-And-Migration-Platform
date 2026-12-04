@@ -1,2 +1,4 @@
 const api = require('node:sqlite');
-new api.DatabaseSync(file); // manual
+const { DatabaseSync } = require('node:sqlite');
+new api.DatabaseSync(file);
+new DatabaseSync(file);

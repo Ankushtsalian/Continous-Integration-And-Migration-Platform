@@ -9,10 +9,11 @@ import type {
 } from "../core/contracts";
 import { owningPackage } from "../core/project-discovery/packageOwnership";
 import { parseNodeVersion } from "../core/version-management/nodeVersionParser";
+import { WorkspaceAccessError } from "../core/workspace/WorkspaceReader";
 import type { ValidationProblem, ValidationReport, ValidationResult, ValidationStatus } from "../models/execution";
 import type { LocalRuntime } from "../models/localRuntime";
 import type { MigrationStage } from "../models/migrationPlan";
-import { asRecord } from "../utils/guards";
+import { asRecord, unique } from "../utils/guards";
 import { findInstalled, findNpm } from "./localTools";
 import { dependencyProblems, lintProblems, typeProblems } from "./problems";
 import { runProcess, type ProcessResult, type ProcessRunner } from "./processRunner";
@@ -95,7 +96,6 @@ export class ProjectValidator implements ProjectValidation {
   private async createChecks(request: ValidationRequest): Promise<Check[]> {
     const { metadata, target, targetRuntimes, stage } = request;
     const [targetRuntime] = targetRuntimes;
-    const changed = request.changedFiles;
     const packages = await Promise.all(
       metadata.analyzedPackages.map(async (directory) => ({ directory, checks: await this.packageChecks(request, directory) })),
     );
@@ -112,13 +112,13 @@ export class ProjectValidator implements ProjectValidation {
       },
       {
         id: "syntax",
-        title: "Syntax of changed files",
+        title: "Syntax of source files",
         startsProjectCode: false,
         selectable: false,
         recommended: true,
-        ...(changed.length > 0
+        ...(metadata.files.sourceFiles.length > 0
           ? { run: (hooks) => this.checkSyntax(request, hooks) }
-          : { outcome: { status: "not-available", detail: "CIMP has not changed any source file." } }),
+          : { outcome: { status: "not-available", detail: "The project has no JavaScript or TypeScript files." } }),
       },
       {
         id: "apis",
@@ -295,17 +295,35 @@ export class ProjectValidator implements ProjectValidation {
   }
 
   private async checkSyntax(request: ValidationRequest, hooks: ValidationHooks): Promise<Outcome> {
-    const { files, changedFiles, targetRuntimes } = request;
+    const { files, metadata, changedFiles, targetRuntimes } = request;
     const [runtime] = targetRuntimes;
     const invalid: string[] = [];
-    for (const file of changedFiles) {
-      const error = await this.syntax.findError(file, await files.readText(file));
+    const unreadable: string[] = [];
+    const rejected: string[] = [];
+    // Changed files come first, so that the limit below never leaves them out.
+    const sources = unique([...changedFiles, ...metadata.files.sourceFiles]);
+    for (const file of sources) {
+      hooks.signal?.throwIfAborted();
+      let text: string;
+      try {
+        text = await files.readText(file);
+      } catch (error) {
+        if (!(error instanceof WorkspaceAccessError)) {
+          throw error;
+        }
+        unreadable.push(file);
+        continue;
+      }
+      const error = await this.syntax.findError(file, text);
       if (error) {
         invalid.push(`${file}:${error.line}`);
       }
+      await new Promise((resolve) => setImmediate(resolve));
     }
     // `node --check` reads JavaScript only, and does not run it.
-    const scripts = changedFiles.filter((file) => /\.[cm]?js$/i.test(file)).slice(0, MAX_SYNTAX_FILES);
+    const scripts = sources
+      .filter((file) => /\.[cm]?js$/i.test(file) && !unreadable.includes(file))
+      .slice(0, MAX_SYNTAX_FILES);
     if (runtime) {
       for (const file of scripts) {
         const { exitCode } = await this.run({
@@ -317,17 +335,29 @@ export class ProjectValidator implements ProjectValidation {
           onOutput: hooks.onOutput,
         });
         if (exitCode !== 0 && !invalid.some((item) => item.startsWith(`${file}:`))) {
-          invalid.push(file);
+          (changedFiles.includes(file) ? invalid : rejected).push(file);
         }
       }
     }
     if (invalid.length > 0) {
-      return { status: "failed", detail: `Not valid: ${invalid.join(", ")}.` };
+      return { status: "failed", detail: `Not valid: ${list(invalid)}.` };
     }
-    return {
-      status: "passed",
-      detail: `${changedFiles.length} files parsed${runtime && scripts.length > 0 ? `, ${scripts.length} of them also by Node.js ${runtime.version.text}` : ""}.`,
-    };
+    const parsed = `${sources.length - unreadable.length} files parsed${runtime && scripts.length > 0 ? `, ${scripts.length} of them also by Node.js ${runtime.version.text}` : ""}.`;
+    if (rejected.length > 0 || unreadable.length > 0) {
+      return {
+        status: "warning",
+        detail: [
+          parsed,
+          rejected.length > 0
+            ? `Node.js cannot run these files as they are, which is normal for files with JSX that a build tool converts: ${list(rejected)}.`
+            : "",
+          unreadable.length > 0 ? `Could not be read: ${list(unreadable)}.` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      };
+    }
+    return { status: "passed", detail: parsed };
   }
 
   private async dependencyTree(
@@ -380,6 +410,11 @@ export class ProjectValidator implements ProjectValidation {
       },
     };
   }
+}
+
+/** A long list would hide the rest of the result. */
+function list(files: readonly string[]): string {
+  return files.slice(0, 20).join(", ") + (files.length > 20 ? ` and ${files.length - 20} more` : "");
 }
 
 function missingRuntime(target: string): Outcome {

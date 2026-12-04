@@ -1,3 +1,5 @@
 const api = require('crypto');
-api.pbkdf2(password, salt, 1000, 64, done); // manual
-api.pbkdf2Sync(password, salt, 1000, 64); // manual
+const { pbkdf2Sync } = api;
+api.pbkdf2(password, salt, 1000, 64, done);
+api.pbkdf2Sync(password, salt, 1000, 64);
+pbkdf2Sync(password, salt, 1000, 64);

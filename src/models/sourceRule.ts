@@ -15,6 +15,8 @@ export interface CallCondition {
   readonly property?: string;
   readonly propertyValues?: readonly (string | boolean)[];
   readonly propertyExcept?: readonly (string | boolean)[];
+  /** The argument is not a function of a Node.js module that takes a callback. */
+  readonly notNodeCallback?: true;
 }
 
 export type SourceMatch =
@@ -44,6 +46,8 @@ export type SourceFixAction =
   | {
       readonly kind: "rename";
       readonly to: string;
+      /** Remove `new` in front of the call. */
+      readonly dropNew?: true;
       readonly addOption?: { readonly argument: number; readonly property: string; readonly value: string };
     }
   /** Call a global function with the same arguments. Drops `new`. */
@@ -56,7 +60,31 @@ export type SourceFixAction =
       readonly asValue: boolean;
     }
   /** Replace the call by an expression in which `$1` is the first argument. */
-  | { readonly kind: "expression"; readonly template: string }
+  | {
+      readonly kind: "expression";
+      readonly template: string;
+      /** The template repeats the argument, which can be a property such as `a.b`. */
+      readonly repeatProperties?: true;
+    }
+  /** Change the arguments of the call. Positions count from 0 in the original call. */
+  | {
+      readonly kind: "arguments";
+      readonly rename?: string;
+      /** `$1` stands for the argument: `String($1)` or `(name) => $1(!name)`. */
+      readonly wrap?: { readonly argument: number; readonly template: string };
+      readonly insert?: { readonly argument: number; readonly value: string };
+      readonly set?: { readonly argument: number; readonly property: string; readonly value: string };
+    }
+  /** Remove a call that stands alone. */
+  | { readonly kind: "remove-call" }
+  /** Read another value instead. */
+  | { readonly kind: "value"; readonly to: string }
+  /** Replace a check whether the value is missing, such as `!value`. */
+  | { readonly kind: "absence"; readonly to: string }
+  /** Call a method instead of reading a property. */
+  | { readonly kind: "getter"; readonly to: string }
+  /** Use `new URL()` and the matching properties of its result. */
+  | { readonly kind: "url-parse" }
   /** Load another module, or a property of it. */
   | { readonly kind: "module"; readonly to: string; readonly property?: string }
   | { readonly kind: "add-new" }
@@ -74,7 +102,7 @@ export interface SourceFix {
 export interface SourcePattern {
   readonly match: SourceMatch;
   readonly certainty: "certain" | "possible";
-  /** Absent when a person has to make the change. */
+  /** Absent when a person has to make the change. Always high risk for a possible match. */
   readonly fix?: SourceFix;
 }
 

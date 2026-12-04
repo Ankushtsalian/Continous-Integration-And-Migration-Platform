@@ -66,6 +66,12 @@ function createVscodeStub(workspace) {
   }
   const log = () => {};
   const stub = {
+    CodeActionKind: { QuickFix: {}, SourceFixAll: { append: () => ({}) } },
+    DiagnosticSeverity: {},
+    languages: {
+      createDiagnosticCollection: () => ({ set() {}, delete() {}, dispose() {} }),
+      registerCodeActionsProvider: () => disposable,
+    },
     EventEmitter,
     ProgressLocation: {},
     ViewColumn: {},
@@ -100,6 +106,9 @@ function createVscodeStub(workspace) {
     workspace: {
       isTrusted: true,
       textDocuments: [],
+      onDidOpenTextDocument: () => disposable,
+      onDidChangeTextDocument: () => disposable,
+      onDidCloseTextDocument: () => disposable,
       workspaceFolders: [{ name: "fixture", uri: { scheme: "file", fsPath: workspace } }],
       registerTextDocumentContentProvider: () => disposable,
     },
@@ -190,7 +199,7 @@ test("the shipped bundle migrates, validates and rolls back a project with the n
   await commands.get("cimp.applyApprovedChanges")();
   assert.match(fs.readFileSync(path.join(workspace, "src/legacy.js"), "utf8"), /typeof value === 'boolean'/);
   await commands.get("cimp.validateProject")([]);
-  assert.ok(api.getState().validation.results.some((item) => item.title === "Syntax of changed files" && item.status === "passed"));
+  assert.ok(api.getState().validation.results.some((item) => item.title === "Syntax of source files" && item.status === "passed"));
   answers.push("Roll Back");
   await commands.get("cimp.rollbackMigration")({ runId: api.getState().runs[0].id });
   answers.push(undefined);
@@ -212,7 +221,7 @@ test("the bundle is self-contained and loads no network module", () => {
   assert.equal(packageJson.dependencies, undefined, "runtime libraries must be bundled");
   const bundle = fs.readFileSync(bundlePath, "utf8");
   const required = new Set([...bundle.matchAll(/\brequire\("([^"]+)"\)/g)].map((match) => match[1].replace(/^node:/, "")));
-  const allowed = ["vscode", "child_process", "crypto", "fs", "fs/promises", "os", "path", "perf_hooks", "util", "buffer", "process"];
+  const allowed = ["vscode", "child_process", "crypto", "fs", "fs/promises", "module", "os", "path", "perf_hooks", "util", "buffer", "process"];
   assert.deepEqual([...required].filter((name) => !allowed.includes(name)), []);
   assert.doesNotMatch(bundle, /\bfetch\s*\(|\bXMLHttpRequest\b|\bnew WebSocket\b/);
 });

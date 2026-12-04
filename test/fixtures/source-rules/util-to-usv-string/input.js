@@ -1,2 +1,2 @@
 const api = require('util');
-api.toUSVString(text); // manual
+api.toUSVString(text);

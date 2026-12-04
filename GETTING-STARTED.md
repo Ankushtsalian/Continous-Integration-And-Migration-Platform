@@ -13,11 +13,11 @@ CIMP moves a Node.js project from its current Node.js version to the version you
 
 ## Part 1: Install
 
-You need VS Code 1.90 or later and the file `cimp-0.7.0.vsix`.
+You need VS Code 1.90 or later and the file `cimp-0.8.0.vsix`.
 
 1. In VS Code, open the **Extensions** view (`Ctrl+Shift+X`).
 2. Select the **...** menu at the top of that view, then **Install from VSIX...**.
-3. Choose `cimp-0.7.0.vsix`.
+3. Choose `cimp-0.8.0.vsix`.
 4. If VS Code asks you to reload, do it.
 
 You now see a **CIMP** icon in the bar on the far left.
@@ -126,7 +126,21 @@ Go through the **Changes** list from top to bottom. Select an entry to see the a
 | Not checked | CIMP has no check for this. These entries are in a closed group at the end of the list | Usually nothing. If a name looks familiar, search your project for it (`Ctrl+Shift+F`) |
 | No use found | CIMP looked and found nothing | Usually nothing. Installed packages are not covered |
 
-Entries with an **Auto-fix** button can be fixed with one click. **Auto-fix all** above the list fixes everything at once, whatever the risk. Entries marked **npm** have a button that types the right npm command into a terminal. You press Enter to start it. Entries marked **By hand** are work for you, because no safe automatic change exists.
+Entries with an **Auto-fix** button can be fixed with one click. **Auto-fix all** above the list fixes everything at once, whatever the risk. Entries marked **npm** have a button that types the right npm command into a terminal. You press Enter to start it. Entries marked **By hand** are work for you, because no safe automatic change exists. **Nothing to update in files** is about your servers or computers, not your code.
+
+You can also update code while you look at it, as with IntelliSense:
+
+1. Open a JavaScript or TypeScript file. CIMP underlines outdated Node.js code, also while you type. Hover over it to see why.
+2. Click the light bulb, or press `Ctrl+.`.
+3. Choose **CIMP: Replace ...** for one place, or **CIMP: Update all ... in this file**.
+4. Check the result and save the file. `Ctrl+Z` takes it back.
+5. Select **Refresh analysis** in the dashboard.
+
+To update code on every save, add this to your VS Code settings. It leaves out high-risk changes:
+
+```json
+"editor.codeActionsOnSave": { "source.fixAll.cimp": "explicit" }
+```
 
 Then select **Open the full plan**. Two lists there are work for you: **Code to change by hand**, and the **Configuration changes** that CIMP does not propose itself.
 

@@ -170,6 +170,12 @@ All packages are analyzed together, except those in folders for tests, fixtures,
 
 An npm 5 or 6 lockfile holds only names and versions. The installed manifests in `node_modules` supply the rest, and the inventory counts as complete only if every required package is installed in the locked version.
 
+### Hints in the editor
+
+`MigrationAssistant` analyzes the text of open files with the same rules as the project analysis. `createHints` keeps the uses that matter for the selected plan and offers a change only if its result works at the current stage. A Quick Fix is an edit of the open editor: the developer starts it, can undo it, and saves it. It is the only place that creates a `WorkspaceEdit`. Only files that the project analysis reads are checked, so secret files and other folders stay out. `source.fixAll.cimp` leaves out high-risk changes, because it can run on every save.
+
+A match that is only possible can have an automatic change if the change is high risk. Auto-fix then names it in its question.
+
 ### Package manager work
 
 CIMP never installs packages. For findings that only npm can resolve, `cimp.preparePackageTask` types one of two fixed commands, `npm install` or `npm rebuild`, into a terminal without starting it.

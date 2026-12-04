@@ -72,6 +72,30 @@ exports.run = async () => {
   assert.deepEqual(decisions(), ["pending", "rejected"]);
   assert.equal(await readFile(), before);
 
+  // Like IntelliSense: outdated code is marked while typing, and a Quick Fix changes the open editor.
+  const opened = await vscode.workspace.openTextDocument(file);
+  const typing = await vscode.window.showTextDocument(opened);
+  await typing.edit((edit) => edit.insert(new vscode.Position(opened.lineCount, 0), "\nrequire('util').isString(value);\n"));
+  const marks = () => vscode.languages.getDiagnostics(file).filter((item) => item.source === "CIMP");
+  for (let attempt = 0; attempt < 100 && marks().length < 3; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(marks().length, 3, "the two saved places and the one that was just typed");
+  const typed = marks().at(-1);
+  assert.equal(opened.getText(typed.range), "require");
+  const actionsAt = (range, kind) => vscode.commands.executeCommand("vscode.executeCodeActionProvider", file, range, kind);
+  const fixes = (await actionsAt(typed.range)).filter((item) => item.title.startsWith("CIMP"));
+  assert.deepEqual(fixes.map((item) => item.title), ["CIMP: Replace util.isString()", "CIMP: Update all 3 outdated places in this file"]);
+  await vscode.workspace.applyEdit(fixes[0].edit);
+  assert.match(opened.getText(), /typeof value === 'string'/);
+  const everything = new vscode.Range(0, 0, opened.lineCount, 0);
+  const onSave = await actionsAt(everything, "source.fixAll.cimp");
+  assert.equal(onSave.length, 1);
+  await vscode.workspace.applyEdit(onSave[0].edit);
+  assert.doesNotMatch(opened.getText(), /util\.is/);
+  assert.equal(await readFile(), before, "the file changes only when the developer saves it");
+  await vscode.commands.executeCommand("workbench.action.files.revert");
+
   // Apply, validate, compare and roll back. The test answers the dialogs.
   const { showInformationMessage, showWarningMessage } = vscode.window;
   const questions = [];
@@ -99,7 +123,7 @@ exports.run = async () => {
     assert.equal(run.status, "applied");
 
     await vscode.commands.executeCommand("cimp.validateProject", []);
-    const syntax = api.getState().validation.results.find((item) => item.title === "Syntax of changed files");
+    const syntax = api.getState().validation.results.find((item) => item.title === "Syntax of source files");
     assert.equal(syntax.status, "passed");
     await vscode.commands.executeCommand("cimp.showValidationReport");
 

@@ -8,7 +8,7 @@ import type { LifecyclePhase } from "../models/migration";
 import type { MigrationStage, MigrationStrategy, PlanArea, PlanningState } from "../models/migrationPlan";
 import type { NodeVersion } from "../models/nodeVersion";
 import type { ProjectMetadata } from "../models/projectMetadata";
-import type { SourceAnalysis } from "../models/sourceAnalysis";
+import type { CodeChange, SourceAnalysis, SourceUsage } from "../models/sourceAnalysis";
 import type { SourceRule } from "../models/sourceRule";
 import type { SourceVersionDetection, VersionEvidence } from "../models/versionEvidence";
 
@@ -37,8 +37,15 @@ export interface SourceVersionDetector {
   ): Promise<SourceVersionDetection>;
 }
 
+export interface FileAnalysis {
+  readonly usages: readonly SourceUsage[];
+  readonly changes: readonly CodeChange[];
+}
+
 export interface SourceAnalyzer {
   analyze(files: WorkspaceFiles, sourceFiles: readonly string[], signal?: AbortSignal): Promise<SourceAnalysis>;
+  /** The unsaved text of one file. Undefined if it cannot be parsed. */
+  analyzeText(file: string, text: string): Promise<FileAnalysis | undefined>;
 }
 
 export interface SyntaxChecker {

@@ -1,2 +1,3 @@
 const api = require('net');
-api._setSimultaneousAccepts(handle); // manual
+api._setSimultaneousAccepts(handle);
+const f = api._setSimultaneousAccepts; // manual

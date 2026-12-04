@@ -1,22 +1,12 @@
 import ts from "typescript";
 import type { BindingRemoval, TextEdit } from "../../models/sourceAnalysis";
 import type { SourceFixAction } from "../../models/sourceRule";
-import { isAssignmentTarget, unwrap, type NamedBinding, type NodeApiResolver } from "../parser/nodeApiResolver";
-import { findProperty, invocationOf, type Invocation } from "./callConditions";
+import { isAssignmentTarget, unwrap, type NamedBinding } from "../parser/nodeApiResolver";
+import { findProperty, invocationOf } from "./callConditions";
+import { changeArguments, removeCall, replaceAbsence, replaceValue } from "./callFixes";
 import { fitsWithoutParentheses, isSimpleOperand, parseTemplate } from "./expressionTemplate";
-
-export interface FixContext {
-  readonly resolver: NodeApiResolver;
-  readonly sourceFile: ts.SourceFile;
-  /** Calls that another change may rewrite. */
-  readonly rewrittenCalls: ReadonlySet<ts.Node>;
-}
-
-export type FixResult =
-  | { readonly edits: readonly TextEdit[]; readonly removals?: readonly BindingRemoval[] }
-  | { readonly reason: string };
-
-type Action<K extends SourceFixAction["kind"]> = Extract<SourceFixAction, { kind: K }>;
+import { hasComment, isOptionalChain, matchQuotes, obstacleIn, type Action, type FixContext, type FixResult } from "./fixSupport";
+import { replaceUrlParse } from "./urlFix";
 
 /** Changes one use of an API that is reached through its module, such as `util.isArray`. */
 export function fixReference(node: ts.Expression, action: SourceFixAction, context: FixContext): FixResult {
@@ -32,6 +22,16 @@ export function fixReference(node: ts.Expression, action: SourceFixAction, conte
       return replaceCall(node, action, context);
     case "add-new":
       return addNew(node);
+    case "arguments":
+      return changeArguments(node, action, context);
+    case "remove-call":
+      return removeCall(node);
+    case "value":
+      return replaceValue(node, action, context);
+    case "absence":
+      return replaceAbsence(node, action, context);
+    case "url-parse":
+      return replaceUrlParse(node, context);
     default:
       return { reason: "This change does not fit the way the API is used." };
   }
@@ -66,7 +66,8 @@ export function fixModule(
   context: FixContext,
 ): FixResult {
   const { parent } = specifier;
-  const name = specifier.text.startsWith("node:") ? `node:${action.to}` : action.to;
+  // A slash at the end selects a package from npm, which has no prefix.
+  const name = specifier.text.startsWith("node:") && !action.to.endsWith("/") ? `node:${action.to}` : action.to;
   const edits: TextEdit[] = [{ start: specifier.getStart() + 1, end: specifier.getEnd() - 1, text: name }];
   if (action.property === undefined) {
     return { edits };
@@ -93,6 +94,15 @@ function renameMember(node: ts.Expression, action: Action<"rename">, { sourceFil
     return { reason: "The API is accessed with brackets." };
   }
   const edits: TextEdit[] = [{ start: node.name.getStart(), end: node.name.getEnd(), text: action.to }];
+  if (action.dropNew) {
+    const call = invocationOf(node);
+    if (!call || obstacleIn(call) !== undefined) {
+      return { reason: "The class is not called directly." };
+    }
+    if (ts.isNewExpression(call)) {
+      edits.unshift({ start: call.getStart(), end: call.expression.getStart(), text: "" });
+    }
+  }
   if (action.addOption) {
     const { argument, property, value } = action.addOption;
     const options = invocationOf(node)?.arguments?.[argument];
@@ -172,7 +182,7 @@ function replaceCall(node: ts.Expression, action: Action<"expression">, context:
     return { reason: obstacle };
   }
   const values = call.arguments ?? [];
-  if (values.length !== template.argumentCount || !ts.isCallExpression(call)) {
+  if (values.length !== template.argumentCount) {
     return { reason: `The call has ${values.length} arguments, which the replacement does not support.` };
   }
 
@@ -180,7 +190,9 @@ function replaceCall(node: ts.Expression, action: Action<"expression">, context:
   const inOrder =
     template.placeholders.length === values.length &&
     template.placeholders.every((placeholder, index) => placeholder.argument === index);
-  const repeatable = values.every((value) => ts.isIdentifier(value) && !context.rewrittenCalls.has(value));
+  const repeatable = values.every(
+    (value) => isRepeatable(value, action.repeatProperties === true) && !context.rewrittenCalls.has(value),
+  );
   if (!inOrder && !repeatable) {
     return { reason: "The argument would be evaluated twice. Store it in a variable first." };
   }
@@ -222,6 +234,14 @@ function replaceCall(node: ts.Expression, action: Action<"expression">, context:
   return edits.some((edit) => hasComment(edit, call))
     ? { reason: "A comment inside the call would be lost." }
     : { edits };
+}
+
+/** Reading a property twice is safe unless a getter has an effect, so a rule has to allow it. */
+function isRepeatable(value: ts.Expression, properties: boolean): boolean {
+  return (
+    ts.isIdentifier(value) ||
+    (properties && ts.isPropertyAccessExpression(value) && !value.questionDotToken && isRepeatable(value.expression, true))
+  );
 }
 
 function addNew(node: ts.Expression): FixResult {
@@ -273,26 +293,6 @@ function emptyListRemoval(list: ts.NamedImports | ts.ObjectBindingPattern): Bind
     : { start: list.getStart() + 1, end: list.getEnd() - 1 };
 }
 
-function obstacleIn(invocation: Invocation): string | undefined {
-  if (isOptionalChain(invocation)) {
-    return "The call uses optional chaining.";
-  }
-  if (invocation.typeArguments?.length) {
-    return "The call has type arguments.";
-  }
-  return invocation.arguments?.some(ts.isSpreadElement) ? "The call uses spread arguments." : undefined;
-}
-
-function isOptionalChain(node: ts.Node): boolean {
-  return (node.flags & ts.NodeFlags.OptionalChain) !== 0;
-}
-
-/** These spans hold a callee and punctuation, in which `//` can only be a comment. */
-function hasComment(span: { start: number; end: number }, node: ts.Node): boolean {
-  const text = node.getSourceFile().text.slice(span.start, span.end);
-  return /\/[/*]/.test(text);
-}
-
 export function isInType(node: ts.Node): boolean {
   for (let current = node.parent; !ts.isSourceFile(current); current = current.parent) {
     if (ts.isTypeNode(current) && !ts.isExpressionWithTypeArguments(current)) {
@@ -312,11 +312,4 @@ function isMultiline(node: ts.Node, sourceFile: ts.SourceFile): boolean {
 /** The line break and indentation in front of a property, or a space if it shares its line. */
 function lineIndent(node: ts.Node, sourceFile: ts.SourceFile): string {
   return /\r?\n[ \t]*$/.exec(sourceFile.text.slice(0, node.getStart()))?.[0] ?? " ";
-}
-
-/** Templates are written with single quotes. Follow the file's own style. */
-function matchQuotes(template: string, sourceFile: ts.SourceFile): string {
-  const doubles = sourceFile.text.split('"').length;
-  const singles = sourceFile.text.split("'").length;
-  return doubles > singles ? template.replaceAll("'", '"') : template;
 }
