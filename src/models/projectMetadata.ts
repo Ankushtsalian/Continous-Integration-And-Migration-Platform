@@ -48,6 +48,8 @@ export interface RuntimeFlagUsage {
   /** Flag name only. Values are dropped because they can hold secrets. */
   readonly flag: string;
   readonly locations: readonly string[];
+  /** The file of each location, in the same order. */
+  readonly files: readonly string[];
 }
 
 export interface NativeDependency {
@@ -56,6 +58,24 @@ export interface NativeDependency {
   /** `likely`: uses a native build helper. `possible`: only has an install script. */
   readonly certainty: "confirmed" | "likely" | "possible";
   readonly evidence: string;
+}
+
+export interface ResolvedPackage {
+  readonly name: string;
+  readonly version: string;
+  /** Declared in the analyzed package.json. */
+  readonly direct: boolean;
+  /** The package's own `engines.node` range. */
+  readonly engines?: string;
+  readonly native?: Pick<NativeDependency, "evidence"> & { readonly certainty: "likely" | "possible" };
+}
+
+export interface DependencyInventory {
+  readonly source: "lockfile" | "installed-packages" | "none";
+  readonly file?: string;
+  /** False when some installed packages could not be listed. */
+  readonly complete: boolean;
+  readonly packages: readonly ResolvedPackage[];
 }
 
 export interface ProjectMetadata {
@@ -72,5 +92,6 @@ export interface ProjectMetadata {
   readonly tools: readonly ToolUsage[];
   readonly runtimeFlags: readonly RuntimeFlagUsage[];
   readonly nativeDependencies: readonly NativeDependency[];
+  readonly dependencies: DependencyInventory;
   readonly warnings: readonly string[];
 }

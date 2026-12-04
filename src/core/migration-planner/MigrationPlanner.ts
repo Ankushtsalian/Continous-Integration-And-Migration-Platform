@@ -1,0 +1,329 @@
+import semver from "semver";
+import { planConfigurationChanges } from "../../configuration/configurationChanges";
+import { assessDependencies } from "../../dependency/compatibility/assessDependencies";
+import {
+  PLAN_AREAS,
+  type ComponentChange,
+  type Finding,
+  type FindingStatus,
+  type MigrationPlan,
+  type MigrationStage,
+  type MigrationStrategy,
+  type PlanArea,
+  type PlanningState,
+  type PlanSummary,
+} from "../../models/migrationPlan";
+import type { MigrationRule, RuleLevel } from "../../models/migrationRule";
+import type { NodeVersion } from "../../models/nodeVersion";
+import { detectInProject } from "../../rules/matcher/projectDetectors";
+import type { RuleRegistry } from "../../rules/registry/RuleRegistry";
+import { byText, unique } from "../../utils/guards";
+import type {
+  MigrationPlanner,
+  PlanRequest,
+  ReleaseCatalog,
+  ReleaseComponents,
+  ReleaseLine,
+} from "../contracts";
+import { parseNodeVersion, releaseLineId } from "../version-management/nodeVersionParser";
+import type { TargetAssessor } from "../version-management/TargetAssessor";
+import { comparePlans } from "./comparePlans";
+import { planValidation } from "./validationRequirements";
+
+const STATUS_ORDER: Readonly<Record<FindingStatus, number>> = {
+  affected: 0,
+  review: 1,
+  "not-checked": 2,
+  "not-found": 3,
+};
+
+interface Stop {
+  readonly version: NodeVersion;
+  readonly release: string;
+}
+
+/** Builds direct and sequential plans from the release catalog and the rule registry. */
+export class RuleBasedMigrationPlanner implements MigrationPlanner {
+  private readonly catalog: ReleaseCatalog;
+
+  public constructor(
+    private readonly registry: RuleRegistry,
+    private readonly assessor: TargetAssessor,
+  ) {
+    this.catalog = assessor.catalog;
+  }
+
+  public plan(request: PlanRequest): PlanningState {
+    const { source, target } = request;
+    if (!target) {
+      return { status: "unavailable", reason: "Select a target version to create a plan." };
+    }
+    if (!source) {
+      return { status: "unavailable", reason: "Set the source version to create a plan." };
+    }
+    if (source.text === target.text) {
+      return { status: "unavailable", reason: "The source and target versions are the same." };
+    }
+    // An imprecise version can mean many releases. Comparing the earliest source with
+    // the latest target prefers listing a change too many over missing one.
+    const start = { version: source, release: this.resolve(source, "earliest") };
+    const end = { version: target, release: this.resolve(target, "latest") };
+    if (semver.gte(start.release, end.release)) {
+      return {
+        status: "unavailable",
+        reason: "The target is older than the source. CIMP plans upgrades only, because its rules describe changes in that direction.",
+      };
+    }
+
+    const direct = this.build("direct", [start, end], request);
+    const sequential = this.build("sequential", [start, ...this.intermediateStops(start, end), end], request);
+    return {
+      status: "ready",
+      selected: request.strategy,
+      plans: { direct, sequential },
+      comparison: comparePlans(direct, sequential),
+    };
+  }
+
+  /** Every LTS line between source and target, at its latest known release. */
+  private intermediateStops(start: Stop, end: Stop): Stop[] {
+    const targetLine = releaseLineId(end.version);
+    return this.catalog.linesBetween(start.version, end.version).flatMap((line) => {
+      const release = line.releases.at(-1);
+      const version = parseNodeVersion(line.id);
+      return line.id !== targetLine && line.lts !== undefined && release !== undefined && version
+        ? [{ version, release }]
+        : [];
+    });
+  }
+
+  private build(strategy: MigrationStrategy, stops: readonly Stop[], request: PlanRequest): MigrationPlan {
+    const scope = PLAN_AREAS.filter((area) => request.scope.includes(area));
+    const stages = stops.slice(1).map((to, index) => this.buildStage(stops[index] as Stop, to, scope, request));
+    const [first] = stops;
+    const last = stops.at(-1);
+    if (!first || !last) {
+      throw new Error("A plan needs a source and a target.");
+    }
+    const findings = stages.flatMap((stage) => stage.findings);
+    const gaps = this.knowledgeGaps(first, last, scope);
+    const summary = summarize(stages);
+    return {
+      strategy,
+      source: first.version,
+      target: last.version,
+      scope,
+      stages,
+      summary,
+      affectedFiles: unique([
+        ...findings.flatMap((finding) => finding.evidence.flatMap((item) => item.file ?? [])),
+        ...stages.flatMap((stage) => stage.configurationChanges.map((change) => change.file)),
+      ]).sort(byText),
+      risk: overallRisk(findings, summary),
+      risks: describeRisks(stages, summary),
+      assumptions: describeAssumptions(first, last),
+      knowledgeGaps: gaps,
+    };
+  }
+
+  private buildStage(from: Stop, to: Stop, scope: readonly PlanArea[], request: PlanRequest): MigrationStage {
+    const { metadata, evidence, localRuntimes } = request;
+    const match = this.registry.match(from.release, to.release);
+    const order = new Map(match.rules.map((rule, index) => [rule.id, index]));
+    const findings = match.rules
+      .map((rule): Finding => ({ rule, area: areaOf(rule), ...detectInProject(rule.detection, metadata) }))
+      .filter((finding) => scope.includes(finding.area))
+      // Registry order already puts requirements first, so it decides within a status.
+      .sort(
+        (left, right) =>
+          STATUS_ORDER[left.status] - STATUS_ORDER[right.status] ||
+          (order.get(left.rule.id) ?? 0) - (order.get(right.rule.id) ?? 0),
+      );
+    const crossed = this.catalog.linesBetween(from.version, to.version).map((line) => line.id);
+    const assessment = this.assessor.assess(to.version, from.version, localRuntimes);
+
+    return {
+      from: from.version,
+      to: to.version,
+      comparedFrom: from.release,
+      comparedTo: to.release,
+      releaseLines: crossed.length > 0 ? crossed : [releaseLineId(to.version) ?? to.version.text],
+      lifecycle: assessment.lifecycleDetail,
+      components: componentChanges(
+        componentsOf(this.catalog.lineOf(from.version), from.release),
+        componentsOf(this.catalog.lineOf(to.version), to.release),
+      ),
+      findings,
+      configurationChanges: scope.includes("configuration")
+        ? planConfigurationChanges(evidence, to.version, to.release)
+        : [],
+      ...(scope.includes("dependencies")
+        ? { dependencies: assessDependencies(metadata.dependencies, from.release, to.release) }
+        : {}),
+      validation: planValidation(metadata, to.version, assessment.localRuntimes, findings),
+      ruleConflicts: match.conflicts.map(
+        ([left, right]) => `"${left.title}" conflicts with "${right.title}". Decide which one to follow.`,
+      ),
+      localRuntimes: assessment.localRuntimes,
+    };
+  }
+
+  private resolve(version: NodeVersion, bound: "earliest" | "latest"): string {
+    if (version.precision === "patch") {
+      return version.text;
+    }
+    const releases = (this.catalog.lineOf(version)?.releases ?? []).filter((release) =>
+      semver.satisfies(release, version.range),
+    );
+    return (
+      (bound === "earliest" ? releases[0] : releases.at(-1)) ?? `${version.major}.${version.minor ?? 0}.0`
+    );
+  }
+
+  /** States what is unknown for the crossed releases, per knowledge area. */
+  private knowledgeGaps(start: Stop, end: Stop, scope: readonly PlanArea[]): string[] {
+    const gaps: string[] = [];
+    const lines = this.catalog.linesBetween(start.version, end.version);
+    const newest = this.catalog.lines.at(-1);
+    if (newest && end.version.major > Number(newest.id)) {
+      gaps.push(`Release lines after ${newest.id} are not in the bundled catalog, so nothing is known about them.`);
+    }
+    const unreleased = lines.filter((line) => line.releases.length === 0).map((line) => line.id);
+    if (unreleased.length > 0) {
+      gaps.push(`Node.js ${unreleased.join(", ")} had no stable release when the knowledge was collected.`);
+    }
+    const published = this.catalog.lineOf(end.version)?.releases ?? [];
+    const newestKnown = published.at(-1);
+    if (newestKnown !== undefined && semver.gt(end.release, newestKnown)) {
+      gaps.push(`Node.js ${end.release} is newer than the last release CIMP knows (${newestKnown}).`);
+    }
+
+    const checked = lines.length > 0 ? lines : [this.catalog.lineOf(end.version)].flatMap((line) => line ?? []);
+    for (const { coverage } of this.registry.packs) {
+      const covered = new Set(
+        this.linesInRange(coverage.fromLine, coverage.toLine).map((line) => line.id),
+      );
+      const missing = checked.filter((line) => line.releases.length > 0 && !covered.has(line.id)).map((line) => line.id);
+      if (missing.length > 0) {
+        gaps.push(`There is no ${coverage.area} knowledge for Node.js ${missing.join(", ")}.`);
+      }
+      if (coverage.completeness === "curated" && missing.length < checked.length) {
+        gaps.push(`Knowledge of ${coverage.area} is partial. ${coverage.note}`);
+      }
+    }
+    if (scope.length < PLAN_AREAS.length) {
+      gaps.push(`Left out by your scope selection: ${PLAN_AREAS.filter((area) => !scope.includes(area)).join(", ")}.`);
+    }
+    return unique(gaps);
+  }
+
+  private linesInRange(from: string, to: string): readonly ReleaseLine[] {
+    const ids = this.catalog.lines.map((line) => line.id);
+    const start = ids.indexOf(from);
+    const end = ids.indexOf(to);
+    // A pack can be newer or older than the catalog; unknown bounds cover nothing.
+    return start === -1 || end === -1 ? [] : this.catalog.lines.slice(start, end + 1);
+  }
+}
+
+export function areaOf(rule: MigrationRule): PlanArea {
+  switch (rule.detection.kind) {
+    case "runtime-flag":
+      return "configuration";
+    case "dependency":
+    case "native-addon":
+      return "dependencies";
+    default:
+      return rule.category === "toolchain" ? "dependencies" : "runtime";
+  }
+}
+
+function componentsOf(line: ReleaseLine | undefined, release: string): ReleaseComponents | undefined {
+  return line?.components.filter((entry) => semver.lte(entry.since, release)).at(-1);
+}
+
+function componentChanges(
+  before: ReleaseComponents | undefined,
+  after: ReleaseComponents | undefined,
+): ComponentChange[] {
+  if (!before || !after) {
+    return [];
+  }
+  return (
+    [
+      ["V8", before.v8, after.v8],
+      ["OpenSSL", before.openssl, after.openssl],
+      ["Native addon ABI", before.abi, after.abi],
+      ["Bundled npm", before.npm, after.npm],
+    ] as const
+  )
+    .filter(([, previous, next]) => previous !== next)
+    .map(([name, previous, next]) => ({ name, from: previous, to: next }));
+}
+
+function summarize(stages: readonly MigrationStage[]): PlanSummary {
+  // A rule or file can matter at several stops, so count each one once.
+  const findings = new Map(stages.flatMap((stage) => stage.findings).map((finding) => [finding.rule.id, finding]));
+  const all = [...findings.values()];
+  const count = (status: FindingStatus): number => all.filter((finding) => finding.status === status).length;
+  return {
+    affected: count("affected"),
+    review: count("review"),
+    notChecked: count("not-checked"),
+    notFound: count("not-found"),
+    openBreaking: all.filter((finding) => finding.status !== "not-found" && finding.rule.severity === "breaking").length,
+    configurationChanges: new Set(
+      stages.flatMap((stage) => stage.configurationChanges.map((change) => `${change.file}#${change.location}`)),
+    ).size,
+    excludedDependencies: new Set(
+      stages.flatMap((stage) =>
+        (stage.dependencies?.excluded ?? []).map((dependency) => `${dependency.name}@${dependency.version}`),
+      ),
+    ).size,
+  };
+}
+
+function overallRisk(findings: readonly Finding[], summary: PlanSummary): RuleLevel {
+  const open = findings.filter((finding) => finding.status !== "not-found" && finding.rule.severity === "breaking");
+  if (open.some((finding) => finding.status === "affected" && finding.rule.risk === "high")) {
+    return "high";
+  }
+  return open.some((finding) => finding.rule.risk !== "low") || summary.excludedDependencies > 0 ? "medium" : "low";
+}
+
+function describeRisks(stages: readonly MigrationStage[], summary: PlanSummary): string[] {
+  const risks: string[] = [];
+  if (summary.notChecked > 0) {
+    risks.push(
+      `Changes that depend on your source code, which this version of CIMP does not analyze: ${summary.notChecked}. Treat them as open until you have searched for them.`,
+    );
+  }
+  if (summary.excludedDependencies > 0) {
+    risks.push(`Installed packages whose declared range excludes a version on this path: ${summary.excludedDependencies}.`);
+  }
+  if (stages.some((stage) => stage.dependencies && (stage.dependencies.counts.unknown > 0 || !stage.dependencies.complete))) {
+    risks.push("Some dependencies have no local evidence about the Node.js versions they support.");
+  }
+  const withoutRuntime = stages.filter((stage) => stage.localRuntimes.length === 0).map((stage) => stage.to.text);
+  if (withoutRuntime.length > 0) {
+    risks.push(`Node.js ${withoutRuntime.join(", ")} was not found on this machine, so it cannot be tested here.`);
+  }
+  const conflicts = stages.reduce((total, stage) => total + stage.ruleConflicts.length, 0);
+  if (conflicts > 0) {
+    risks.push(`Pairs of rules that give conflicting advice: ${conflicts}.`);
+  }
+  return risks;
+}
+
+function describeAssumptions(start: Stop, end: Stop): string[] {
+  const assumptions: string[] = [];
+  if (start.version.precision !== "patch") {
+    assumptions.push(
+      `The source ${start.version.text} is not exact, so its earliest release, ${start.release}, was compared. Set the exact version to shorten the plan.`,
+    );
+  }
+  if (end.version.precision !== "patch") {
+    assumptions.push(`The target ${end.version.text} is not exact, so ${end.release} was compared.`);
+  }
+  return assumptions;
+}

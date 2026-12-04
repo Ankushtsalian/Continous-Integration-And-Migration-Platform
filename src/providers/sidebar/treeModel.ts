@@ -1,20 +1,8 @@
 import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
 import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
 import type { MigrationSessionState, TargetAssessment } from "../../models/migration";
-
-/** Plain description of the sidebar, so its content can be tested without VS Code. */
-export interface TreeNode {
-  readonly label: string;
-  readonly description?: string;
-  readonly tooltip?: string;
-  readonly icon?: string;
-  readonly contextValue?: string;
-  readonly command?: string;
-  /** Workspace-relative file to open on click. */
-  readonly file?: { readonly path: string; readonly line?: number };
-  readonly expanded?: boolean;
-  readonly children?: readonly TreeNode[];
-}
+import { planNode } from "./planTree";
+import type { TreeNode } from "./treeNode";
 
 const DIRECTION_TEXT: Readonly<Record<TargetAssessment["direction"], string>> = {
   upgrade: "Upgrade",
@@ -31,6 +19,7 @@ export function buildTree(state: MigrationSessionState): TreeNode[] {
   return [
     sourceNode(state),
     targetNode(state.target),
+    planNode(state.planning),
     ...group(
       "Conflicts",
       detection.conflicts.map((conflict) => ({

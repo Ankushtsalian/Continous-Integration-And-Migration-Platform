@@ -1,0 +1,92 @@
+import type { MigrationRule, RulePack } from "../../models/migrationRule";
+import { RulePackError } from "../loader/rulePackParser";
+import { appliesBetween } from "../matcher/versionWindow";
+
+export interface RuleMatch {
+  /** Required rules come before the rules that need them. */
+  readonly rules: readonly MigrationRule[];
+  /** Pairs that both apply although they declare that they conflict. */
+  readonly conflicts: readonly (readonly [MigrationRule, MigrationRule])[];
+}
+
+/** Holds all rules and answers which apply to a version pair. Knows no specific version. */
+export class RuleRegistry {
+  private readonly byId: ReadonlyMap<string, MigrationRule>;
+
+  public constructor(public readonly packs: readonly RulePack[]) {
+    const byId = new Map<string, MigrationRule>();
+    const packIds = new Set<string>();
+    for (const pack of packs) {
+      if (packIds.has(pack.id)) {
+        throw new RulePackError(`Rule pack ${pack.id} is loaded twice.`);
+      }
+      packIds.add(pack.id);
+      for (const rule of pack.rules) {
+        const existing = byId.get(rule.id);
+        if (existing) {
+          throw new RulePackError(`Rule ${rule.id} is defined in both ${existing.packId} and ${pack.id}.`);
+        }
+        byId.set(rule.id, rule);
+      }
+    }
+    this.byId = byId;
+    for (const rule of byId.values()) {
+      for (const reference of [...rule.requires, ...rule.supersedes, ...rule.conflictsWith]) {
+        if (!byId.has(reference) || reference === rule.id) {
+          throw new RulePackError(`Rule ${rule.id} refers to ${reference}, which is not another loaded rule.`);
+        }
+      }
+    }
+    // Also rejects circular requirements.
+    this.order([...byId.values()]);
+  }
+
+  public get rules(): readonly MigrationRule[] {
+    return [...this.byId.values()];
+  }
+
+  public match(sourceRelease: string, targetRelease: string): RuleMatch {
+    const applicable = this.rules.filter((rule) => appliesBetween(rule, sourceRelease, targetRelease));
+    const superseded = new Set(applicable.flatMap((rule) => rule.supersedes));
+    const rules = this.order(applicable.filter((rule) => !superseded.has(rule.id)));
+    const present = new Map(rules.map((rule) => [rule.id, rule]));
+    const conflicts = rules.flatMap((rule) =>
+      rule.conflictsWith.flatMap((id) => {
+        const other = present.get(id);
+        // Report a mutual declaration once.
+        return other && !(other.conflictsWith.includes(rule.id) && other.id < rule.id) ? [[rule, other] as const] : [];
+      }),
+    );
+    return { rules, conflicts };
+  }
+
+  /** Stable order by severity and id, with requirements moved ahead of their dependents. */
+  public order(rules: readonly MigrationRule[]): MigrationRule[] {
+    const severity = { breaking: 0, warning: 1, info: 2 } as const;
+    const included = new Map(rules.map((rule) => [rule.id, rule]));
+    const result: MigrationRule[] = [];
+    const state = new Map<string, "visiting" | "done">();
+    const visit = (rule: MigrationRule): void => {
+      const current = state.get(rule.id);
+      if (current === "done") {
+        return;
+      }
+      if (current === "visiting") {
+        throw new RulePackError(`Rule ${rule.id} is part of a circular requirement.`);
+      }
+      state.set(rule.id, "visiting");
+      for (const id of rule.requires) {
+        const required = included.get(id);
+        if (required) {
+          visit(required);
+        }
+      }
+      state.set(rule.id, "done");
+      result.push(rule);
+    };
+    [...rules]
+      .sort((left, right) => severity[left.severity] - severity[right.severity] || (left.id < right.id ? -1 : 1))
+      .forEach(visit);
+    return result;
+  }
+}

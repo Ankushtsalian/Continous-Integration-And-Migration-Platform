@@ -2,15 +2,15 @@
 
 This guide assumes no experience with VS Code extensions.
 
-**What to expect:** this version finds out which Node.js version your project uses and lets you choose the version you want to move to. It does not yet plan the migration or change your code.
+**What to expect:** this version finds out which Node.js version your project uses and lets you choose the version you want to move to. It then creates a migration plan. It does not change your code: you make the changes yourself.
 
 ## 1. Install
 
-You need VS Code 1.90 or later and the file `cimp-0.2.0.vsix`.
+You need VS Code 1.90 or later and the file `cimp-0.3.0.vsix`.
 
 1. Open the **Extensions** view (`Ctrl+Shift+X`).
 2. Open the **...** menu at the top and choose **Install from VSIX...**.
-3. Select `cimp-0.2.0.vsix`, and reload VS Code if it asks.
+3. Select `cimp-0.3.0.vsix`, and reload VS Code if it asks.
 
 ## 2. Analyze your project
 
@@ -39,13 +39,25 @@ To set the version yourself, select the pencil icon on the **Source** line. Sele
 
 CIMP then shows whether that version is still supported, whether it is installed on your machine, and how many release lines you would cross. You can change the target at any time without another scan.
 
-## 5. Read the full report
+## 5. Read the migration plan
 
-Run **CIMP: Show Discovery Report**. The report is not saved to your project.
+Once the source and target are set, a **Plan** line appears. Select **Open the full plan** below it.
+
+1. Start with **Found in this project**. These changes apply to you.
+2. Answer **Needs your review**.
+3. Work through **Depends on your source code**, breaking changes first. CIMP has not checked your code for these, so search for each name in your project (`Ctrl+Shift+F`).
+4. Make the **Configuration changes**, then run the checks under **Validation** with the new Node.js version.
+
+**Direct or sequential?** Direct upgrades in one step. Sequential stops at each long-term support release, which means more testing but makes failures easier to trace. Run **CIMP: Compare Direct and Sequential Plans** to see both, and **CIMP: Select Migration Strategy** to switch.
+
+## 6. Read the discovery report
+
+Run **CIMP: Show Discovery Report** for everything CIMP found in the project. Reports are not saved to your project.
 
 ## If something goes wrong
 
 - **The CIMP icon is missing:** check that the extension is enabled, then run **Developer: Reload Window**.
-- **A command is missing:** the version and report commands appear only after an analysis.
+- **A command is missing:** the version and report commands appear only after an analysis, and the plan commands only when there is a plan.
+- **The plan is not available:** the **Plan** line says why, for example because the source version is not set.
 - **The version looks wrong:** open **Version evidence**. Hover over an item to see whether it was used, and why not.
 - **Anything else:** run **CIMP: Show Output** to see the log.

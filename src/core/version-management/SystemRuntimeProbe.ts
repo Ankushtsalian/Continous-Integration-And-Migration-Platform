@@ -3,7 +3,7 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { LocalRuntime, LocalRuntimeReport } from "../../models/migration";
+import type { LocalRuntime, LocalRuntimeReport } from "../../models/localRuntime";
 import { errorCode } from "../../utils/guards";
 import type { LocalRuntimeProbe } from "../contracts";
 import { isWithin } from "../workspace/WorkspaceReader";

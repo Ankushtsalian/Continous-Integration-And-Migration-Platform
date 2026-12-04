@@ -39,11 +39,11 @@ test("describes the project structure, tools, flags and native dependencies", as
     ],
   );
   assert.deepEqual(metadata.runtimeFlags, [
-    { flag: "--max-old-space-size", locations: ["package.json (scripts.start)"] },
-    { flag: "--openssl-legacy-provider", locations: ["package.json (scripts.build)"] },
-    { flag: "--test", locations: ["package.json (scripts.test)"] },
-    { flag: "--trace-warnings", locations: ["Dockerfile:7"] },
-    { flag: "-r", locations: ["package.json (scripts.start)"] },
+    { flag: "--max-old-space-size", locations: ["package.json (scripts.start)"], files: ["package.json"] },
+    { flag: "--openssl-legacy-provider", locations: ["package.json (scripts.build)"], files: ["package.json"] },
+    { flag: "--test", locations: ["package.json (scripts.test)"], files: ["package.json"] },
+    { flag: "--trace-warnings", locations: ["Dockerfile:7"], files: ["Dockerfile"] },
+    { flag: "-r", locations: ["package.json (scripts.start)"], files: ["package.json"] },
   ]);
   assert.deepEqual(
     metadata.nativeDependencies.map((item) => [item.name, item.version, item.certainty]),
@@ -132,16 +132,6 @@ test("uses the only package when it is in a subfolder, and warns when there are 
   assert.equal(metadata.projectRoot, "");
   assert.equal(metadata.packageManifest.found, false);
   assert.match(metadata.warnings.join(), /2 were found in subfolders/);
-});
-
-test("says when native dependencies could not be checked", async (context) => {
-  const yarn = await temporaryWorkspace(context, { "package.json": "{}", "yarn.lock": "" });
-  assert.match((await discover(yarn)).warnings.join(), /only npm lockfiles/);
-  const version1 = await temporaryWorkspace(context, {
-    "package.json": "{}",
-    "package-lock.json": '{"lockfileVersion":1,"dependencies":{}}',
-  });
-  assert.match((await discover(version1)).warnings.join(), /version 1 format/);
 });
 
 test("can be cancelled", async () => {

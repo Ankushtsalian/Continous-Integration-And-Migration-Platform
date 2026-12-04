@@ -1,6 +1,13 @@
 import type { MigrationSessionState, SourceSelection } from "../../models/migration";
+import { PLAN_AREAS, type MigrationStrategy, type PlanArea } from "../../models/migrationPlan";
 import type { NodeVersion } from "../../models/nodeVersion";
-import type { LocalRuntimeProbe, Logger, ProjectDiscoverer, SourceVersionDetector } from "../contracts";
+import type {
+  LocalRuntimeProbe,
+  Logger,
+  MigrationPlanner,
+  ProjectDiscoverer,
+  SourceVersionDetector,
+} from "../contracts";
 import type { TargetAssessor, VersionInputResult } from "../version-management/TargetAssessor";
 import { WorkspaceReader } from "../workspace/WorkspaceReader";
 
@@ -9,6 +16,7 @@ export interface MigrationSessionDependencies {
   readonly detector: SourceVersionDetector;
   readonly runtimeProbe: LocalRuntimeProbe;
   readonly assessor: TargetAssessor;
+  readonly planner: MigrationPlanner;
   readonly logger: Logger;
 }
 
@@ -17,13 +25,15 @@ type Listener = (state: MigrationSessionState | undefined) => void;
 
 /**
  * The facade that user interfaces talk to. It keeps the last analysis, so
- * changing the target or overriding the source never scans the project again.
+ * changing versions, strategy or scope never scans the project again.
  */
 export class MigrationSession {
   private readonly listeners = new Set<Listener>();
   private analysis: Analysis | undefined;
   private sourceOverride: NodeVersion | undefined;
   private target: NodeVersion | undefined;
+  private strategy: MigrationStrategy = "direct";
+  private scope: readonly PlanArea[] = PLAN_AREAS;
   private current: MigrationSessionState | undefined;
   private running: AbortController | undefined;
 
@@ -60,6 +70,8 @@ export class MigrationSession {
       if (this.analysis?.workspaceRoot !== files.root) {
         this.sourceOverride = undefined;
         this.target = undefined;
+        this.strategy = "direct";
+        this.scope = PLAN_AREAS;
       }
       this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes };
       for (const warning of [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings]) {
@@ -109,6 +121,22 @@ export class MigrationSession {
     }
   }
 
+  public setStrategy(strategy: MigrationStrategy): void {
+    const analysis = this.requireAnalysis();
+    this.strategy = strategy;
+    this.publish(analysis);
+  }
+
+  /** Limits what the plans cover. Plans state what was left out. */
+  public setScope(scope: readonly PlanArea[]): void {
+    const analysis = this.requireAnalysis();
+    if (scope.length === 0) {
+      throw new Error("Select at least one area.");
+    }
+    this.scope = scope;
+    this.publish(analysis);
+  }
+
   /** Cancels running work and drops listeners. */
   public dispose(): void {
     this.running?.abort();
@@ -130,6 +158,15 @@ export class MigrationSession {
       ...(this.target
         ? { target: this.dependencies.assessor.assess(this.target, source.version, analysis.localRuntimes) }
         : {}),
+      planning: this.dependencies.planner.plan({
+        source: source.version,
+        target: this.target,
+        strategy: this.strategy,
+        scope: this.scope,
+        metadata: analysis.metadata,
+        evidence: analysis.detection.evidence,
+        localRuntimes: analysis.localRuntimes,
+      }),
     };
     this.current = state;
     for (const listener of this.listeners) {

@@ -1,8 +1,8 @@
 {
   "name": "cimp",
   "displayName": "CIMP - Node.js Runtime Modernization",
-  "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection and migration target assessment.",
-  "version": "0.2.0",
+  "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, compatibility analysis and migration planning.",
+  "version": "0.3.0",
   "private": true,
   "publisher": "cimp",
   "engines": {
@@ -60,6 +60,30 @@
         "title": "Clear Source Version Override",
         "category": "CIMP",
         "icon": "$(discard)"
+      },
+      {
+        "command": "cimp.selectMigrationStrategy",
+        "title": "Select Migration Strategy",
+        "category": "CIMP",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "cimp.selectMigrationScope",
+        "title": "Select Migration Scope",
+        "category": "CIMP",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "cimp.showMigrationPlan",
+        "title": "Show Migration Plan",
+        "category": "CIMP",
+        "icon": "$(book)"
+      },
+      {
+        "command": "cimp.comparePlans",
+        "title": "Compare Direct and Sequential Plans",
+        "category": "CIMP",
+        "icon": "$(diff)"
       },
       {
         "command": "cimp.showDiscoveryReport",
@@ -124,6 +148,22 @@
         {
           "command": "cimp.showDiscoveryReport",
           "when": "cimp.hasAnalysis"
+        },
+        {
+          "command": "cimp.selectMigrationStrategy",
+          "when": "cimp.hasPlan"
+        },
+        {
+          "command": "cimp.selectMigrationScope",
+          "when": "cimp.hasPlan"
+        },
+        {
+          "command": "cimp.showMigrationPlan",
+          "when": "cimp.hasPlan"
+        },
+        {
+          "command": "cimp.comparePlans",
+          "when": "cimp.hasPlan"
         }
       ],
       "view/title": [
@@ -133,9 +173,14 @@
           "group": "navigation@1"
         },
         {
+          "command": "cimp.showMigrationPlan",
+          "when": "view == cimp.projectAnalysis && cimp.hasPlan",
+          "group": "navigation@2"
+        },
+        {
           "command": "cimp.showDiscoveryReport",
           "when": "view == cimp.projectAnalysis && cimp.hasAnalysis",
-          "group": "navigation@2"
+          "group": "1_reports@2"
         },
         {
           "command": "cimp.refreshAnalysis",
@@ -158,6 +203,21 @@
           "command": "cimp.selectTargetVersion",
           "when": "view == cimp.projectAnalysis && viewItem == cimp.target",
           "group": "inline@1"
+        },
+        {
+          "command": "cimp.selectMigrationStrategy",
+          "when": "view == cimp.projectAnalysis && viewItem == cimp.plan",
+          "group": "inline@1"
+        },
+        {
+          "command": "cimp.selectMigrationScope",
+          "when": "view == cimp.projectAnalysis && viewItem == cimp.plan",
+          "group": "inline@2"
+        },
+        {
+          "command": "cimp.comparePlans",
+          "when": "view == cimp.projectAnalysis && viewItem == cimp.plan",
+          "group": "inline@3"
         }
       ]
     }

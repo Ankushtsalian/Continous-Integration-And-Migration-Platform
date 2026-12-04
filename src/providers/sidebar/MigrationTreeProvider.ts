@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import type { MigrationSession } from "../../core/migration-orchestrator/MigrationSession";
-import { buildTree, type TreeNode } from "./treeModel";
+import { buildTree } from "./treeModel";
+import type { TreeNode } from "./treeNode";
 
 /** Maps the plain tree model onto VS Code tree items. */
 export class MigrationTreeProvider implements vscode.TreeDataProvider<TreeNode>, vscode.Disposable {

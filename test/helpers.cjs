@@ -8,10 +8,14 @@ const { TargetAssessor } = require("../out/core/version-management/TargetAssesso
 const { parseNodeVersion } = require("../out/core/version-management/nodeVersionParser.js");
 const { ProjectDiscovery } = require("../out/core/project-discovery/ProjectDiscovery.js");
 const { MigrationSession } = require("../out/core/migration-orchestrator/MigrationSession.js");
+const { RuleBasedMigrationPlanner } = require("../out/core/migration-planner/MigrationPlanner.js");
+const { loadRulePacks } = require("../out/rules/loader/rulePackLoader.js");
+const { RuleRegistry } = require("../out/rules/registry/RuleRegistry.js");
 const { WorkspaceReader } = require("../out/core/workspace/WorkspaceReader.js");
 
 const repositoryRoot = path.join(__dirname, "..");
 const catalogPath = path.join(repositoryRoot, "migration-rules/node/releases/release-lines.json");
+const rulesPath = path.join(repositoryRoot, "migration-rules/node");
 const fixture = (name) => path.join(__dirname, "fixtures", name);
 /** Fixed so lifecycle assertions do not change as releases age. */
 const NOW = new Date("2026-12-04T12:00:00Z");
@@ -46,18 +50,67 @@ async function detect(root, localRuntimes = runtimes()) {
   return new EvidenceBasedVersionDetector(catalog).detect(files, metadata, localRuntimes);
 }
 
+/** A valid rule pack in which tests override single rule fields. */
+function createPack(id, rules) {
+  return {
+    schemaVersion: 1,
+    kind: "rule-pack",
+    technology: "nodejs",
+    id,
+    title: id,
+    retrievedOn: "2026-01-01",
+    sources: ["test"],
+    coverage: { area: "test", fromLine: "4", toLine: "26", completeness: "complete", note: "test" },
+    defaults: {
+      title: "Title",
+      description: "Description",
+      category: "behavior",
+      effectiveIn: ["17.0.0"],
+      severity: "warning",
+      confidence: "high",
+      risk: "low",
+      detection: { kind: "manual", target: "x" },
+      transformation: { kind: "manual", guidance: "x" },
+      validation: ["x"],
+      rollback: "x",
+      references: ["x"],
+    },
+    rules,
+  };
+}
+
+async function createPlanner(packs) {
+  const assessor = new TargetAssessor(await LocalReleaseCatalog.load(catalogPath), () => NOW);
+  const registry = new RuleRegistry(packs ?? (await loadRulePacks(rulesPath)));
+  return { assessor, registry, planner: new RuleBasedMigrationPlanner(registry, assessor) };
+}
+
 async function createSession(overrides = {}) {
   const catalog = await LocalReleaseCatalog.load(catalogPath);
+  const { assessor, planner } = await createPlanner();
   const logs = [];
   const session = new MigrationSession({
     discoverer: new ProjectDiscovery(),
     detector: new EvidenceBasedVersionDetector(catalog),
     runtimeProbe: { probe: async () => runtimes("22.15.0") },
-    assessor: new TargetAssessor(catalog, () => NOW),
+    assessor,
+    planner,
     logger: { log: (level, message, fields) => logs.push({ level, message, fields }) },
     ...overrides,
   });
   return { session, logs };
 }
 
-module.exports = { catalogPath, createSession, detect, fixture, NOW, repositoryRoot, runtimes, temporaryWorkspace };
+module.exports = {
+  catalogPath,
+  createPack,
+  createPlanner,
+  createSession,
+  detect,
+  fixture,
+  NOW,
+  repositoryRoot,
+  rulesPath,
+  runtimes,
+  temporaryWorkspace,
+};

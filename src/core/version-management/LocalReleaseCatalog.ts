@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { LifecyclePhase } from "../../models/migration";
 import type { NodeVersion } from "../../models/nodeVersion";
 import { errorCode, isRecord } from "../../utils/guards";
-import type { ReleaseCatalog, ReleaseLine } from "../contracts";
+import type { ReleaseCatalog, ReleaseComponents, ReleaseLine } from "../contracts";
 import { parseNodeVersion, releaseLineId } from "./nodeVersionParser";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -105,9 +105,29 @@ function parseLine(value: unknown): ReleaseLine {
   return {
     id,
     releases: value.releases,
+    components: parseComponents(value.components ?? [], id),
     ...dates,
     ...(typeof value.codename === "string" && value.codename !== "" ? { codename: value.codename } : {}),
   };
+}
+
+function parseComponents(value: unknown, id: string): ReleaseComponents[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`Release line ${id} has invalid component versions.`);
+  }
+  return value.map((entry: unknown) => {
+    const { since, abi, v8, openssl, npm } = isRecord(entry) ? entry : {};
+    if (
+      typeof since !== "string" ||
+      typeof abi !== "string" ||
+      typeof v8 !== "string" ||
+      typeof openssl !== "string" ||
+      typeof npm !== "string"
+    ) {
+      throw new Error(`Release line ${id} has invalid component versions.`);
+    }
+    return { since, abi, v8, openssl, npm };
+  });
 }
 
 function compareIds(left: string, right: string): number {

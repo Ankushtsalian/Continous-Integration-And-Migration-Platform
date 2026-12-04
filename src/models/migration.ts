@@ -1,3 +1,5 @@
+import type { LocalRuntime, LocalRuntimeReport } from "./localRuntime";
+import type { PlanningState } from "./migrationPlan";
 import type { NodeVersion } from "./nodeVersion";
 import type { ProjectMetadata } from "./projectMetadata";
 import type { SourceVersionDetection } from "./versionEvidence";
@@ -10,17 +12,6 @@ export type LifecyclePhase =
   | "not-yet-released"
   /** The bundled catalog has no schedule for this line. */
   | "unknown";
-
-export interface LocalRuntime {
-  readonly version: NodeVersion;
-  readonly origin: string;
-  readonly executable: string;
-}
-
-export interface LocalRuntimeReport {
-  readonly runtimes: readonly LocalRuntime[];
-  readonly warnings: readonly string[];
-}
 
 export type MigrationDirection =
   | "upgrade"
@@ -56,4 +47,5 @@ export interface MigrationSessionState {
   readonly localRuntimes: LocalRuntimeReport;
   readonly source: SourceSelection;
   readonly target?: TargetAssessment;
+  readonly planning: PlanningState;
 }

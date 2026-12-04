@@ -1,32 +1,33 @@
 import type { MigrationSessionState } from "../../models/migration";
 import type { VersionEvidence } from "../../models/versionEvidence";
+import { escapeMarkdown, inline, section } from "./markdown";
 
 /** Renders the current analysis as Markdown. Contains no file content or secret values. */
 export function renderDiscoveryReport(state: MigrationSessionState): string {
   const { metadata, detection, source, target, localRuntimes } = state;
   const { files } = metadata;
   const lines: string[] = [
-    `# CIMP discovery report: ${escape(metadata.projectName)}`,
+    `# CIMP discovery report: ${escapeMarkdown(metadata.projectName)}`,
     "",
     "This report describes what was found. It is not a compatibility assessment or a migration plan.",
     "",
     "## Node.js version",
     "",
     `- **Source:** ${source.version ? `${source.version.text} (${source.origin === "override" ? "set manually" : `detected, ${detection.confidence} confidence`})` : "not determined"}`,
-    `- **Detection:** ${escape(detection.explanation)}`,
+    `- **Detection:** ${escapeMarkdown(detection.explanation)}`,
   ];
   if (target) {
     lines.push(
-      `- **Target:** ${target.version.text} (${escape(target.lifecycleDetail)})`,
+      `- **Target:** ${target.version.text} (${escapeMarkdown(target.lifecycleDetail)})`,
       `- **Direction:** ${target.direction.replace("-", " ")}`,
       `- **Release lines crossed:** ${source.version ? target.releaseLinesCrossed.join(", ") || "none" : "unknown until the source version is set"}`,
     );
-    lines.push(...target.notices.map((notice) => `- ${escape(notice)}`));
+    lines.push(...target.notices.map((notice) => `- ${escapeMarkdown(notice)}`));
   } else {
     lines.push("- **Target:** not selected");
   }
 
-  section(lines, "Conflicts", detection.conflicts.map((conflict) => escape(conflict.message)));
+  section(lines, "Conflicts", detection.conflicts.map((conflict) => escapeMarkdown(conflict.message)));
   lines.push("", "## Version evidence", "");
   if (detection.evidence.length === 0) {
     lines.push("None found.");
@@ -35,7 +36,7 @@ export function renderDiscoveryReport(state: MigrationSessionState): string {
     lines.push(
       ...detection.evidence.map(
         (item) =>
-          `| ${escape(`${item.file ?? ""}${item.line === undefined ? "" : `:${item.line}`} ${item.location}`.trim())} | ${escape(item.spec.text || "(not set)")} | ${escape(describeEvidenceUse(item))} |`,
+          `| ${escapeMarkdown(`${item.file ?? ""}${item.line === undefined ? "" : `:${item.line}`} ${item.location}`.trim())} | ${escapeMarkdown(item.spec.text || "(not set)")} | ${escapeMarkdown(describeEvidenceUse(item))} |`,
       ),
     );
   }
@@ -49,7 +50,7 @@ export function renderDiscoveryReport(state: MigrationSessionState): string {
     "",
     "## Project",
     "",
-    `- **Analyzed package:** ${escape(metadata.projectRoot || "workspace root")}`,
+    `- **Analyzed package:** ${escapeMarkdown(metadata.projectRoot || "workspace root")}`,
     `- **Files seen:** ${metadata.scannedFileCount}${metadata.truncated ? " (incomplete)" : ""}`,
     `- **Languages:** ${Object.entries(metadata.languages).map(([name, count]) => `${name} (${count})`).join(", ") || "no JavaScript or TypeScript files"}`,
     `- **Declared dependencies:** ${metadata.packageManifest.dependencyCount}`,
@@ -65,27 +66,27 @@ export function renderDiscoveryReport(state: MigrationSessionState): string {
     "Development tools",
     metadata.tools.map(
       (tool) =>
-        `${tool.name}${tool.declaredRange === undefined ? "" : ` ${escape(tool.declaredRange)}`}: ${inline(tool.evidence)}`,
+        `${tool.name}${tool.declaredRange === undefined ? "" : ` ${escapeMarkdown(tool.declaredRange)}`}: ${inline(tool.evidence)}`,
     ),
   );
   section(
     lines,
     "Node.js runtime flags",
-    metadata.runtimeFlags.map((usage) => `${escape(usage.flag)}: ${inline(usage.locations)}`),
+    metadata.runtimeFlags.map((usage) => `${escapeMarkdown(usage.flag)}: ${inline(usage.locations)}`),
   );
   section(
     lines,
     "Native dependencies",
     metadata.nativeDependencies.map(
       (item) =>
-        `${escape(item.name)}${item.version === undefined ? "" : ` ${escape(item.version)}`} (${item.certainty}): ${escape(item.evidence)}`,
+        `${escapeMarkdown(item.name)}${item.version === undefined ? "" : ` ${escapeMarkdown(item.version)}`} (${item.certainty}): ${escapeMarkdown(item.evidence)}`,
     ),
   );
-  section(lines, "Files excluded because they may hold secrets", files.excludedSecretFiles.map(escape));
+  section(lines, "Files excluded because they may hold secrets", files.excludedSecretFiles.map(escapeMarkdown));
   section(
     lines,
     "Warnings",
-    [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings].map(escape),
+    [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings].map(escapeMarkdown),
   );
   return `${lines.join("\n")}\n`;
 }
@@ -98,17 +99,4 @@ export function describeEvidenceUse(item: VersionEvidence): string {
     return `Not used: ${item.spec.reason}`;
   }
   return item.role === "hint" ? "Hint only" : "Used";
-}
-
-function section(lines: string[], title: string, items: readonly string[]): void {
-  lines.push("", `## ${title}`, "", ...(items.length > 0 ? items.map((item) => `- ${item}`) : ["None found."]));
-}
-
-function inline(values: readonly string[]): string {
-  return values.length > 0 ? values.map(escape).join(", ") : "none";
-}
-
-/** Project-controlled text must not become links, images, HTML or table cells. */
-function escape(text: string): string {
-  return text.replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|!#&]/g, "\\$&");
 }

@@ -50,10 +50,14 @@ function writeDeprecations() {
     const history = changes
       .map((change) => ({
         state: classify(change.description, code),
-        versions: [change.version].flat().map((version) => version.slice(1)),
+        // Leaves out prereleases and REPLACEME, which marks a change that is not in any release yet.
+        versions: [change.version]
+          .flat()
+          .filter((version) => /^v[0-9]+[.][0-9]+[.][0-9]+$/.test(version))
+          .map((version) => version.slice(1)),
         reference: change["pr-url"],
       }))
-      .filter(({ state }) => state !== undefined)
+      .filter(({ state, versions }) => state !== undefined && versions.length > 0)
       .reverse(); // oldest first
 
     const rules = [];
@@ -70,10 +74,10 @@ function writeDeprecations() {
       rules.push({
         id: duplicates ? `${base}-${duplicates + 1}` : base,
         title: {
-          documented: `${title} is deprecated in the documentation`,
-          application: `${title} prints a deprecation warning when application code uses it`,
-          runtime: `${title} prints a deprecation warning when used`,
-          removed: `${title} has reached end of life`,
+          documented: `${title}: deprecated in the documentation`,
+          application: `${title}: deprecated, with a warning for application code`,
+          runtime: `${title}: deprecated, with a warning`,
+          removed: `${title}: end of life`,
         }[entry.state],
         description: body,
         category: entry.state === "removed" ? "removed-api" : "deprecated-api",
@@ -82,7 +86,7 @@ function writeDeprecations() {
         severity: { documented: "info", application: "warning", runtime: "warning", removed: "breaking" }[entry.state],
         risk: { documented: "low", application: "low", runtime: "low", removed: "medium" }[entry.state],
         detection: detectionFor(title, type),
-        references: [entry.reference, "https://nodejs.org/api/deprecations.html"].filter(Boolean),
+        references: [entry.reference, "https://nodejs.org/api/deprecations.html"].flat().filter(Boolean),
         ...(rules.length ? { supersedes: rules.map((rule) => rule.id) } : {}),
       });
     });
@@ -141,12 +145,18 @@ function describe(section) {
       .replace(/[`\\]/g, "")
       .replace(/\s+/g, " ")
       .trim();
-    if (text !== "" && text.length + plain.length > 600) {
+    if (text !== "" && text.length + plain.length > 900) {
       break;
     }
     text = `${text} ${plain}`.trim();
   }
-  return text;
+  return (
+    text
+      // Introduces an online codemod command, which CIMP neither contains nor runs.
+      .replace(/\s*An automated migration is available[^:.]*[:.]/g, "")
+      // Introduced a code sample that is left out.
+      .replace(/:$/, ".")
+  );
 }
 
 function classify(description, code) {
@@ -213,7 +223,7 @@ function writeRemovedFlags() {
         (flags) => flags.has(flag),
       );
       // V8's own flags are passed through, --no- forms became automatic, and some have a DEP rule.
-      if (!goneForGood || /^--(?:no-|harmony|huge-max-old)/.test(flag) || flagsWithDeprecationCode.has(flag)) {
+      if (!goneForGood || /^--(?:no-|harmony)/.test(flag) || flagsWithDeprecationCode.has(flag)) {
         continue;
       }
       const firstWithout = versions.find((version) => !load(version).has(flag));
@@ -299,6 +309,9 @@ function writeNativeAbi() {
 }
 
 function writePack(relativePath, { rules, ...header }) {
+  if (rules.length === 0) {
+    throw new Error(`No rules were found for ${relativePath}`);
+  }
   const seen = new Set();
   for (const { id } of rules) {
     if (seen.has(id)) {

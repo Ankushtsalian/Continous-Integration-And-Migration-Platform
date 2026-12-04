@@ -38,7 +38,11 @@ for (const { version, v8, openssl, modules, npm } of index) { // newest first
   line.releases.push(match.slice(1).map(Number));
   if (v8 && openssl && modules && npm) {
     const short = (text) => text.split(".").slice(0, 2).join(".");
-    line.components ??= { abi: modules, v8: short(v8), openssl: openssl.replace(/\+.*$/, ""), npm };
+    const next = { since: match.slice(1).join("."), abi: modules, v8: short(v8), openssl: short(openssl), npm: npm.split(".")[0] };
+    const [later] = (line.components ??= []);
+    // Keep only the releases in which something changed, oldest first.
+    if (later && ["abi", "v8", "openssl", "npm"].every((key) => later[key] === next[key])) line.components.shift();
+    line.components.unshift(next);
   }
 }
 

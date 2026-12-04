@@ -20,8 +20,22 @@ exports.run = async () => {
 
   await vscode.commands.executeCommand("cimp.selectTargetVersion", "22.15.0");
   assert.equal(api.getState().target.direction, "upgrade");
+  assert.equal(api.getState().planning.selected, "direct");
+  await vscode.commands.executeCommand("cimp.selectMigrationStrategy", "sequential");
+  assert.equal(api.getState().planning.selected, "sequential");
+  assert.equal(api.getState().planning.plans.sequential.stages.length, 4);
+  await vscode.commands.executeCommand("cimp.selectMigrationScope", ["runtime", "dependencies"]);
+  assert.deepEqual(api.getState().planning.plans.sequential.scope, ["runtime", "dependencies"]);
+
+  const open = (name) => vscode.workspace.openTextDocument(vscode.Uri.parse(`cimp-report:/${name}.md`));
+  assert.match((await open("CIMP-Migration-Plan")).getText(), /Stage 4: Node\.js 20 to 22\.15\.0/);
+  assert.match((await open("CIMP-Plan-Comparison")).getText(), /14\.21\.3 → 16 → 18 → 20 → 22\.15\.0/);
+  await vscode.commands.executeCommand("cimp.showMigrationPlan");
+  await vscode.commands.executeCommand("cimp.comparePlans");
+
   await vscode.commands.executeCommand("cimp.overrideSourceVersion", "24");
   assert.equal(api.getState().target.direction, "downgrade");
+  assert.equal(api.getState().planning.status, "unavailable");
   await vscode.commands.executeCommand("cimp.clearSourceOverride");
   assert.equal(api.getState().source.origin, "detected");
 

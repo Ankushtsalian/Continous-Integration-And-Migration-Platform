@@ -1,7 +1,7 @@
 import semver from "semver";
 import { ConfigParseError } from "../../configuration/parsedConfig";
 import { parseRuntimeConfig } from "../../configuration/parseRuntimeConfig";
-import type { LocalRuntimeReport } from "../../models/migration";
+import type { LocalRuntimeReport } from "../../models/localRuntime";
 import type { NodeVersion, NodeVersionRange, NodeVersionSpec } from "../../models/nodeVersion";
 import type { ProjectMetadata } from "../../models/projectMetadata";
 import type {

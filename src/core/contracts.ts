@@ -2,10 +2,12 @@
  * Ports of the migration core. Nothing under core/, configuration/, models/ or
  * utils/ may import `vscode`; a CLI can supply its own adapters for these.
  */
-import type { LifecyclePhase, LocalRuntimeReport } from "../models/migration";
+import type { LocalRuntimeReport } from "../models/localRuntime";
+import type { LifecyclePhase } from "../models/migration";
+import type { MigrationStrategy, PlanArea, PlanningState } from "../models/migrationPlan";
 import type { NodeVersion } from "../models/nodeVersion";
 import type { ProjectMetadata } from "../models/projectMetadata";
-import type { SourceVersionDetection } from "../models/versionEvidence";
+import type { SourceVersionDetection, VersionEvidence } from "../models/versionEvidence";
 
 export type LogLevel = "info" | "warn" | "error";
 
@@ -37,6 +39,30 @@ export interface LocalRuntimeProbe {
   probe(workspaceRoot: string, signal?: AbortSignal): Promise<LocalRuntimeReport>;
 }
 
+export interface PlanRequest {
+  readonly source: NodeVersion | undefined;
+  readonly target: NodeVersion | undefined;
+  readonly strategy: MigrationStrategy;
+  readonly scope: readonly PlanArea[];
+  readonly metadata: ProjectMetadata;
+  readonly evidence: readonly VersionEvidence[];
+  readonly localRuntimes: LocalRuntimeReport;
+}
+
+/** Pure computation over an existing analysis: reads no files and changes nothing. */
+export interface MigrationPlanner {
+  plan(request: PlanRequest): PlanningState;
+}
+
+/** Component versions from one release of a line until the next entry. */
+export interface ReleaseComponents {
+  readonly since: string;
+  readonly abi: string;
+  readonly v8: string;
+  readonly openssl: string;
+  readonly npm: string;
+}
+
 export interface ReleaseLine {
   /** `22`, or `0.12` for the pre-4.0 scheme. */
   readonly id: string;
@@ -46,6 +72,8 @@ export interface ReleaseLine {
   readonly maintenance?: string;
   readonly end?: string;
   readonly releases: readonly string[];
+  /** Oldest first; one entry per release in which a component changed. */
+  readonly components: readonly ReleaseComponents[];
 }
 
 /** Local release facts. Annotates versions; never limits which pairs are allowed. */

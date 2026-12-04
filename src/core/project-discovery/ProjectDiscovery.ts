@@ -3,7 +3,9 @@ import { dockerInstructions } from "../../configuration/docker/dockerfile";
 import { ConfigParseError } from "../../configuration/parsedConfig";
 import { parseManifest } from "../../configuration/runtime-config/packageJson";
 import { findRuntimeFlags } from "../../configuration/runtime-config/runtimeFlags";
+import { readDependencyInventory } from "../../dependency/dependencyInventory";
 import type {
+  DependencyInventory,
   NativeDependency,
   PackageManifestSummary,
   ProjectMetadata,
@@ -14,11 +16,9 @@ import { asRecord, byText } from "../../utils/guards";
 import type { ProjectDiscoverer, WorkspaceFiles } from "../contracts";
 import { WorkspaceAccessError } from "../workspace/WorkspaceReader";
 import { TOOLS } from "./fileClassifier";
-import { nativeDependenciesFromLockfile } from "./nativeDependencies";
 import { isInScope, joinPath } from "./packageOwnership";
 import { DEFAULT_SCAN_LIMITS, scanWorkspace, type ScanLimits, type ScanResult } from "./workspaceScanner";
 
-const MAX_LOCKFILE_BYTES = 20_000_000;
 const DEPENDENCY_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 
 /** Builds project metadata from file names and a small set of configuration files. */
@@ -35,15 +35,22 @@ export class ProjectDiscovery implements ProjectDiscoverer {
     const manifest = found ? await readManifest(files, manifestPath, warnings) : {};
     signal?.throwIfAborted();
 
-    const dependencies = new Map<string, unknown>(
+    const declared = new Map<string, unknown>(
       DEPENDENCY_SECTIONS.flatMap((section) => Object.entries(asRecord(manifest[section]))),
     );
     const packageManifest: PackageManifestSummary = {
       found,
       ...(typeof manifest.name === "string" && manifest.name !== "" ? { name: manifest.name } : {}),
       scripts: Object.keys(asRecord(manifest.scripts)),
-      dependencyCount: dependencies.size,
+      dependencyCount: declared.size,
     };
+
+    const dependencies = await readDependencyInventory(
+      files,
+      { projectRoot, lockfiles: scan.files.lockfiles, directDependencies: new Set(declared.keys()) },
+      warnings,
+      signal,
+    );
 
     return {
       projectName: packageManifest.name ?? (path.basename(files.root) || "Workspace"),
@@ -54,9 +61,10 @@ export class ProjectDiscovery implements ProjectDiscoverer {
       languages: scan.languages,
       files: scan.files,
       packageManifest,
-      tools: findTools(manifest, manifestPath, dependencies, scan, projectRoot),
+      tools: findTools(manifest, manifestPath, declared, scan, projectRoot),
       runtimeFlags: await findFlags(files, manifest, manifestPath, scan, projectRoot, warnings),
-      nativeDependencies: await findNativeDependencies(files, scan, projectRoot, warnings),
+      nativeDependencies: findNativeDependencies(scan, projectRoot, dependencies),
+      dependencies,
       warnings,
     };
   }
@@ -133,15 +141,18 @@ async function findFlags(
   projectRoot: string,
   warnings: string[],
 ): Promise<RuntimeFlagUsage[]> {
-  const locationsByFlag = new Map<string, string[]>();
-  const record = (command: string, location: string): void => {
+  const usages = new Map<string, { locations: string[]; files: string[] }>();
+  const record = (command: string, file: string, location: string): void => {
     for (const flag of findRuntimeFlags(command)) {
-      locationsByFlag.set(flag, [...(locationsByFlag.get(flag) ?? []), location]);
+      const usage = usages.get(flag) ?? { locations: [], files: [] };
+      usage.locations.push(location);
+      usage.files.push(file);
+      usages.set(flag, usage);
     }
   };
 
   for (const [name, command] of scriptEntries(manifest)) {
-    record(command, `${manifestPath} (scripts.${name})`);
+    record(command, manifestPath, `${manifestPath} (scripts.${name})`);
   }
   for (const file of scan.files.runtimeConfigFiles) {
     if (file.kind !== "dockerfile" || !isInScope(file.path, projectRoot, scan.packageDirectories)) {
@@ -150,59 +161,33 @@ async function findFlags(
     try {
       for (const { keyword, args, line } of dockerInstructions(await files.readText(file.path))) {
         if (["CMD", "ENTRYPOINT", "ENV", "RUN"].includes(keyword)) {
-          record(args, `${file.path}:${line}`);
+          record(args, file.path, `${file.path}:${line}`);
         }
       }
     } catch (error) {
       warnings.push(`Runtime flags in ${file.path} were not checked: ${explain(error)}.`);
     }
   }
-  return [...locationsByFlag]
-    .map(([flag, locations]) => ({ flag, locations }))
+  return [...usages]
+    .map(([flag, usage]) => ({ flag, ...usage }))
     .sort((left, right) => byText(left.flag, right.flag));
 }
 
-async function findNativeDependencies(
-  files: WorkspaceFiles,
+function findNativeDependencies(
   scan: ScanResult,
   projectRoot: string,
-  warnings: string[],
-): Promise<NativeDependency[]> {
-  const result: NativeDependency[] = [];
-  if (scan.gypFiles.includes(joinPath(projectRoot, "binding.gyp"))) {
-    result.push({
-      name: "(this project)",
-      certainty: "confirmed",
-      evidence: `${joinPath(projectRoot, "binding.gyp")}: builds a native addon`,
-    });
-  }
-
-  // npm-shrinkwrap.json takes precedence over package-lock.json, as it does in npm.
-  const candidates = [projectRoot, ""].flatMap((directory) => [
-    joinPath(directory, "npm-shrinkwrap.json"),
-    joinPath(directory, "package-lock.json"),
-  ]);
-  const lockfile = candidates.find((candidate) => scan.files.lockfiles.includes(candidate));
-  if (lockfile === undefined) {
-    if (scan.files.lockfiles.length > 0) {
-      warnings.push("Native dependencies were not checked: only npm lockfiles can be read for this in Phase 1.");
-    }
-    return result;
-  }
-  try {
-    const dependencies = nativeDependenciesFromLockfile(
-      parseManifest(await files.readText(lockfile, MAX_LOCKFILE_BYTES)),
-      lockfile,
-    );
-    if (dependencies) {
-      result.push(...dependencies);
-    } else {
-      warnings.push(`Native dependencies were not checked: ${lockfile} uses the older version 1 format.`);
-    }
-  } catch (error) {
-    warnings.push(`Native dependencies were not checked: ${lockfile} was skipped (${explain(error)}).`);
-  }
-  return result;
+  dependencies: DependencyInventory,
+): NativeDependency[] {
+  const gypFile = joinPath(projectRoot, "binding.gyp");
+  const own: NativeDependency[] = scan.gypFiles.includes(gypFile)
+    ? [{ name: "(this project)", certainty: "confirmed", evidence: `${gypFile}: builds a native addon` }]
+    : [];
+  const installed = new Map(
+    dependencies.packages.flatMap(({ name, version, native }) =>
+      native ? [[`${name}@${version}`, { name, version, ...native }] as const] : [],
+    ),
+  );
+  return [...own, ...[...installed.values()].sort((left, right) => byText(left.name, right.name))];
 }
 
 function scriptEntries(manifest: Record<string, unknown>): [string, string][] {

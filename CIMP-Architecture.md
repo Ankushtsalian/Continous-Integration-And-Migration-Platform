@@ -120,19 +120,44 @@ flowchart LR
     VD --> RC["ReleaseCatalog"]
     TA --> RC
     RC --> DATA["release-lines.json"]
+    MS --> PL["MigrationPlanner"]
+    PL --> TA
+    PL --> RR["RuleRegistry"]
+    PL --> DE["Project detectors"]
+    PL --> CC["Configuration and dependency analysis"]
+    RR --> PACKS["Rule packs"]
 ```
 
-- **`MigrationSession`** publishes immutable state. It caches the analysis, so changing the target or the source override never rescans the project.
+- **`MigrationSession`** publishes immutable state. It caches the analysis, so changing versions, strategy or scope never rescans the project.
 - **`WorkspaceFiles`** is the only way the core reads file content. It enforces the workspace boundary, secret-file exclusion and size limits.
 - **Configuration parsers** are pure functions from text to version declarations. They know file formats, not version rules.
 - **`SourceVersionDetector`** compares declarations as semver ranges. Two that cannot both be true are a conflict, and then no version is chosen. Hints (`@types/node`, the local runtime) never decide.
 - **`ReleaseCatalog`** annotates versions with release facts. It does not limit which source and target can be combined.
 
-Interfaces for planning, codemods, validation and rollback will be added with their implementations, so that each one is shaped by working code.
+- **`MigrationPlanner`** is a pure function from an analysis and a version pair to both plans and their comparison.
+- **`RuleRegistry`** holds all rules. It rejects duplicate ids, unknown references and circular requirements when it loads. It returns the applicable rules in order, without superseded ones, and reports conflicts.
+- **Project detectors** decide whether a rule affects the project, with one detector per detection kind. Rules choose a kind, so a new rule needs no code.
+
+Interfaces for codemods, validation and rollback will be added with their implementations, so that each one is shaped by working code.
 
 ### Intermediate releases
 
-`ReleaseCatalog.linesBetween(source, target)` returns every known release line after the source, up to and including the target, in order. Phase 2 will collect the rules for each of those lines. A direct plan merges them; a sequential plan groups them by stage.
+`ReleaseCatalog.linesBetween(source, target)` returns every known release line after the source, up to and including the target, in order.
+
+A rule names the exact releases in which a change first appeared (`effectiveIn`), one per release line if it was backported, and the releases in which it was taken back (`until`). A release contains the change if its own line lists it and the release is not older, or if its line is newer than every listed line. A rule applies to a migration when the target contains the change and the source does not.
+
+A direct plan compares source and target once. A sequential plan does the same between its stops: the latest release of each LTS line in between, then the target. An imprecise source means its earliest release and an imprecise target its latest, and the plan states this.
+
+### Finding status
+
+| Status | Meaning |
+| --- | --- |
+| `affected` | Project files contain evidence |
+| `not-found` | Project files were checked and contain none |
+| `review` | Only a person can decide, or the evidence is incomplete |
+| `not-checked` | Needs source-code analysis, which Phase 3 adds |
+
+Each rule pack declares which release lines it covers. The planner turns missing coverage into stated gaps, so absent knowledge never looks like a clean result.
 
 ## 5. Migration Workflow
 
@@ -227,15 +252,23 @@ src/
   core/
     contracts.ts             ports
     migration-orchestrator/  MigrationSession
-    project-discovery/       scanner, tools, flags, native dependencies
+    migration-planner/       plans, validation requirements, comparison
+    project-discovery/       scanner, tools, flags
     version-management/      version parsing, detection, catalog, targets, runtime probe
-    reporting/               Markdown report
+    reporting/               Markdown reports
     workspace/               read guard and secret-file rules
-  configuration/             parsers: runtime-config/, docker/, ci-cd/
+  configuration/             parsers: runtime-config/, docker/, ci-cd/; proposed changes
+  dependency/                lockfile-analyzer/, compatibility/
+  rules/                     loader/, registry/, matcher/
   models/                    shared data types
   utils/
-migration-rules/node/releases/  release catalog
-scripts/                     bundling, catalog generation, VS Code smoke test
+migration-rules/node/
+  releases/                  release catalog (generated)
+  deprecated-apis/           rule pack (generated)
+  removed-apis/              rule pack (generated)
+  runtime-config/            removed flags (generated)
+  compatibility/             native ABI (generated), runtime behavior (maintained by hand)
+scripts/                     bundling, data generation, VS Code smoke test
 test/                        unit/, integration/, vscode/, fixtures/
 ```
 
@@ -246,8 +279,8 @@ test/                        unit/, integration/, vscode/, fixtures/
 | Phase | Content | State |
 | --- | --- | --- |
 | 1. Foundation | Activation, sidebar, discovery, source version detection, target selection, tests | Implemented |
-| 2. Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans, comparison | Next |
-| 3. AST codemods | Parser, transformations, preview and approval, first rule packs | Planned |
+| 2. Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans, comparison | Implemented |
+| 3. AST codemods | Parser, transformations, preview and approval, first automated rules | Next |
 | 4. Execution, validation, rollback | Snapshots, applying approved changes, configuration migration, local validation | Planned |
 | 5. Dashboard and expansion | Webview, history, more rule packs, local rule import | Planned |
 

@@ -1,10 +1,6 @@
 import semver from "semver";
-import type {
-  LifecyclePhase,
-  LocalRuntimeReport,
-  MigrationDirection,
-  TargetAssessment,
-} from "../../models/migration";
+import type { LocalRuntimeReport } from "../../models/localRuntime";
+import type { LifecyclePhase, MigrationDirection, TargetAssessment } from "../../models/migration";
 import type { NodeVersion } from "../../models/nodeVersion";
 import type { ReleaseCatalog, ReleaseLine } from "../contracts";
 import { compareVersions, parseNodeVersion, releaseLineId } from "./nodeVersionParser";

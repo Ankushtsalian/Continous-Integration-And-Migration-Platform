@@ -44,6 +44,10 @@
       ],
       "references": [
         "https://github.com/nodejs/node/pull/33021"
+      ],
+      "supersedes": [
+        "DEP0018-runtime",
+        "DEP0018-removed"
       ]
     },
     {
