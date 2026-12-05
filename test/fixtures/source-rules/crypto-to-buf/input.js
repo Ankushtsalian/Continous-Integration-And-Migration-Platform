@@ -1,2 +1,2 @@
 const api = require('crypto');
-api._toBuf(text); // manual
+api._toBuf(text);

@@ -42,11 +42,13 @@ export interface MigrationSessionDependencies {
   readonly runStore: RunStore;
   readonly validator: ProjectValidation;
   readonly logger: Logger;
+  /** The folder of the project in the team folder, if there is a team folder. */
+  readonly handoverFolder?: (workspaceRoot: string) => string | undefined;
 }
 
 type Analysis = Pick<
   MigrationSessionState,
-  "workspaceRoot" | "metadata" | "detection" | "localRuntimes" | "sourceCode" | "runs" | "answers"
+  "workspaceRoot" | "metadata" | "detection" | "localRuntimes" | "sourceCode" | "runs" | "answers" | "handoverFolder"
 > & { readonly experience: Experience };
 
 /** `before` gives the state that later validations are compared with. */
@@ -95,6 +97,15 @@ export class MigrationSession {
     this.sourceAnalyzer = dependencies.sourceAnalyzer;
   }
 
+  private handoverFolderOf(workspaceRoot: string): string | undefined {
+    try {
+      return this.dependencies.handoverFolder?.(workspaceRoot);
+    } catch (error) {
+      this.dependencies.logger.log("warn", "The team folder cannot hold task lists", { reason: error instanceof Error ? error.message : "unknown error" });
+      return undefined;
+    }
+  }
+
   public get state(): MigrationSessionState | undefined {
     return this.current;
   }
@@ -129,7 +140,8 @@ export class MigrationSession {
       }
       const runs = await this.updateHandover(files, metadata);
       const experience = await this.readExperience();
-      const answers = await readAnswers(files, metadata.files.sourceFiles);
+      const handoverFolder = this.handoverFolderOf(files.root);
+      const answers = await readAnswers(handoverFolder, files.root, metadata.files.sourceFiles);
       combined.throwIfAborted();
 
       if (this.selectionRoot !== files.root) {
@@ -142,7 +154,7 @@ export class MigrationSession {
         this.scope = PLAN_AREAS;
         this.decisions.clear();
       }
-      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs, answers, experience };
+      this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs, answers, experience, ...(handoverFolder === undefined ? {} : { handoverFolder }) };
       this.validation = undefined;
       for (const warning of [...metadata.warnings, ...detection.warnings, ...localRuntimes.warnings]) {
         logger.log("warn", warning);

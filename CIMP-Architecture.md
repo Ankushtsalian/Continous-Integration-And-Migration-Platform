@@ -200,7 +200,7 @@ Only learned fixes can lose their high risk, because theirs is a default. For a 
 
 ### Handover to Claude Code
 
-`cimp.fixWithClaude` hands over what CIMP cannot change: known places without an automatic change, and every change without a check. Warnings and notes come last and have shorter texts. CIMP makes no request. It writes the folder `.cimp` and opens Claude Code with a prompt that the developer sends.
+`cimp.fixWithClaude` hands over what CIMP cannot change: known places without an automatic change, and every change without a check. Warnings and notes come last and have shorter texts. CIMP makes no request. It writes the task list into `handoverFolder(teamFolder, workspaceRoot)`, a folder for each project in the team folder, and opens Claude Code with a prompt that the developer sends. Nothing is written into the project, and a handover needs a team folder. The check program receives the project root and the full path of the task list.
 
 - `createTaskList` writes one line for each task, with places and without source code. Only the first stage of the plan is included. The prompt only points to the file, so progress is in the file and survives a shortened conversation.
 - `check.cjs` starts `dist/check.js`, which analyzes the source again with the same rules. It prints the next task, ticked tasks whose certain matches are still in the code, and syntax errors in edited files. It ends with `DONE`. For tasks without a source rule it can only trust the ticked box.
@@ -212,7 +212,7 @@ Only learned fixes can lose their high risk, because theirs is a default. For a 
 
 ### Learned fixes
 
-Claude can write reusable fixes to `.cimp/learned.json`. `lessonGuide.ts` describes the format. `readLessons` turns each one into a source rule pack with an id that starts with `learned/`, and the normal parser checks it.
+Claude can write reusable fixes to `learned.json` next to the task list. After `LessonKeeper` saves them, `TeamRules.publish` writes them into the team folder without a question, unless the folder has another version of the pack, so the team folder is the one source of learned fixes. The local copy only keeps them working while the folder is not synchronized. `lessonGuide.ts` describes the format. `readLessons` turns each one into a source rule pack with an id that starts with `learned/`, and the normal parser checks it.
 
 - `testExample` runs a rule on its `before` code. The result must be exactly `after`, and the rule must not match `after`. The check program reports failures, so Claude can correct them. This tests the edit, and not whether the program still works.
 - The check does not print `DONE` until every finished task with a known place has a lesson or a reason to skip it.
@@ -399,7 +399,7 @@ migration-rules/node/
   removed-apis/              rule pack (generated)
   runtime-config/            removed flags (generated)
   compatibility/             native ABI (generated), runtime behavior (maintained by hand)
-  source-rules/              API use in code and its fixes (maintained by hand)
+  source-rules/              API use in code, its fixes and known solutions (maintained by hand)
 scripts/                     bundling, data generation, VS Code smoke test
 resources/dashboard/         script and style sheet of the dashboard page
 test/                        unit/, integration/, vscode/, fixtures/

@@ -97,7 +97,7 @@ test("nothing is applied if a file that a change relies on was edited since", as
 test("a task for Claude names the files that use the code", async (context) => {
   const root = await temporaryWorkspace(context, {
     "package.json": "{}", ".nvmrc": "14.21.3\n",
-    "src/key.js": "const crypto = require('crypto');\nmodule.exports = (key) => crypto.createCipher('aes192', key);\n",
+    "src/key.js": "const crypto = require('crypto');\nmodule.exports = (key) => crypto.DEFAULT_ENCODING + key;\n",
     "src/user.js": "require('./key')('a');\n",
   });
   const { session } = await createSession();

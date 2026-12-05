@@ -371,20 +371,22 @@
     },
     {
       "id": "crypto-create-cipher",
-      "title": "Uses crypto.createCipher() or createDecipher()",
+      "title": "Replace crypto.createCipher() and createDecipher()",
       "appliesTo": ["DEP0106"],
       "guidance": "Use crypto.createCipheriv() and createDecipheriv() with a key from crypto.scrypt() and a random initialization vector. Existing encrypted data needs a migration.",
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["createCipher","createDecipher"],"use":"any"}}
+        {"match":{"kind":"member","module":"crypto","names":["createCipher"],"use":"any"},"fix":{"action":{"kind":"helper","code":"function legacyCreateCipher(algorithm, password, options) {\n  const crypto = require('crypto');\n  const info = crypto.getCipherInfo(algorithm);\n  if (!info) {\n    throw new Error('Unknown cipher');\n  }\n  const secret = typeof password === 'string' ? Buffer.from(password, 'utf8') : password;\n  const ivLength = info.ivLength || 0;\n  let block = Buffer.alloc(0);\n  let derived = Buffer.alloc(0);\n  while (derived.length < info.keyLength + ivLength) {\n    block = crypto.createHash('md5').update(block).update(secret).digest();\n    derived = Buffer.concat([derived, block]);\n  }\n  const key = derived.subarray(0, info.keyLength);\n  const iv = ivLength > 0 ? derived.subarray(info.keyLength, info.keyLength + ivLength) : null;\n  return crypto.createCipheriv(algorithm, key, iv, options);\n}"},"risk":"high","confidence":"medium","availableSince":["15.0.0"],"note":"Derives the same key as before, so existing data stays readable. That key is weak: plan to encrypt again with crypto.scrypt() and a random initialization vector."}},
+        {"match":{"kind":"member","module":"crypto","names":["createDecipher"],"use":"any"},"fix":{"action":{"kind":"helper","code":"function legacyCreateDecipher(algorithm, password, options) {\n  const crypto = require('crypto');\n  const info = crypto.getCipherInfo(algorithm);\n  if (!info) {\n    throw new Error('Unknown cipher');\n  }\n  const secret = typeof password === 'string' ? Buffer.from(password, 'utf8') : password;\n  const ivLength = info.ivLength || 0;\n  let block = Buffer.alloc(0);\n  let derived = Buffer.alloc(0);\n  while (derived.length < info.keyLength + ivLength) {\n    block = crypto.createHash('md5').update(block).update(secret).digest();\n    derived = Buffer.concat([derived, block]);\n  }\n  const key = derived.subarray(0, info.keyLength);\n  const iv = ivLength > 0 ? derived.subarray(info.keyLength, info.keyLength + ivLength) : null;\n  return crypto.createDecipheriv(algorithm, key, iv, options);\n}"},"risk":"high","confidence":"medium","availableSince":["15.0.0"],"note":"Derives the same key as before, so existing data stays readable. That key is weak: plan to encrypt again with crypto.scrypt() and a random initialization vector."}}
       ]
     },
     {
       "id": "crypto-credentials",
       "title": "Uses crypto credentials",
-      "appliesTo": ["DEP0010","DEP0011"],
+      "appliesTo": ["DEP0010", "DEP0011"],
       "guidance": "Use tls.createSecureContext() and tls.SecureContext.",
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["createCredentials","Credentials"],"use":"any"}}
+        {"match":{"kind":"member","module":"crypto","names":["createCredentials"],"use":"any"},"fix":{"action":{"kind":"helper","code":"function legacyCreateCredentials(options) {\n  return require('tls').createSecureContext(options);\n}"},"risk":"medium","confidence":"high","availableSince":["4.0.0"],"note":"The old function was another name for tls.createSecureContext()."}},
+        {"match":{"kind":"member","module":"crypto","names":["Credentials"],"use":"any"}}
       ]
     },
     {
@@ -411,7 +413,7 @@
       "appliesTo": ["DEP0114"],
       "guidance": "Use Buffer.from().",
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["_toBuf"],"use":"any"}}
+        {"match":{"kind":"member","module":"crypto","names":["_toBuf"],"use":"any"},"fix":{"action":{"kind":"helper","code":"function legacyToBuf(value, encoding) {\n  if (typeof value !== 'string') {\n    return value;\n  }\n  return Buffer.from(value, encoding === 'buffer' ? 'utf8' : encoding);\n}"},"risk":"low","confidence":"high","availableSince":["4.5.0","5.10.0"],"note":"Like the old function, it returns other values as they are."}}
       ]
     },
     {
@@ -475,7 +477,7 @@
     {
       "id": "tls-removed-api",
       "title": "Uses removed TLS classes",
-      "appliesTo": ["DEP0042","DEP0043","DEP0064"],
+      "appliesTo": ["DEP0042", "DEP0043", "DEP0064", "DEP0004"],
       "guidance": "Use tls.TLSSocket.",
       "patterns": [
         {"match":{"kind":"member","module":"tls","names":["CryptoStream","SecurePair","createSecurePair"],"use":"any"}}
@@ -487,7 +489,7 @@
       "appliesTo": ["DEP0076"],
       "guidance": "Use the fields that getPeerCertificate() returns.",
       "patterns": [
-        {"match":{"kind":"member","module":"tls","names":["parseCertString"],"use":"any"}}
+        {"match":{"kind":"member","module":"tls","names":["parseCertString"],"use":"any"},"fix":{"action":{"kind":"helper","code":"function legacyParseCertString(text) {\n  const result = Object.create(null);\n  for (const line of text.split('\\n')) {\n    const index = line.indexOf('=');\n    if (index > 0) {\n      const key = line.slice(0, index);\n      const value = line.slice(index + 1);\n      result[key] = key in result ? [].concat(result[key], value) : value;\n    }\n  }\n  return result;\n}"},"risk":"low","confidence":"high","availableSince":["6.0.0"],"note":"Does the same as the old function. New code reads the fields of getPeerCertificate() instead."}}
       ]
     },
     {
@@ -579,7 +581,7 @@
       "appliesTo": ["DEP0077"],
       "guidance": "Use util.debuglog().",
       "patterns": [
-        {"match":{"kind":"member","module":"module","names":["_debug","Module._debug"],"use":"any"}}
+        {"match":{"kind":"member","module":"module","names":["_debug","Module._debug"],"use":"any"},"fix":{"action":{"kind":"helper","code":"function legacyModuleDebug(...values) {\n  require('util').debuglog('module')(...values);\n}"},"risk":"low","confidence":"high","availableSince":["6.0.0"]}}
       ]
     },
     {
@@ -666,7 +668,7 @@
       "appliesTo": ["DEP0100"],
       "guidance": "Use the assert module.",
       "patterns": [
-        {"match":{"kind":"member","module":"process","names":["assert"],"use":"any"}}
+        {"match":{"kind":"member","module":"process","names":["assert"],"use":"any"},"fix":{"action":{"kind":"helper","code":"function legacyProcessAssert(value, message) {\n  require('assert').ok(value, message || 'assertion error');\n}"},"risk":"low","confidence":"high","availableSince":["4.0.0"]}}
       ]
     },
     {

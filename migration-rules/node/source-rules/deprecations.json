@@ -1,0 +1,450 @@
+{
+  "schemaVersion": 1,
+  "kind": "source-rule-pack",
+  "technology": "nodejs",
+  "id": "node-deprecation-knowledge",
+  "title": "Deprecated Node.js APIs in source code, and how to replace them",
+  "rules": [
+    {
+      "id": "fs-missing-callback",
+      "title": "Add the missing callback",
+      "appliesTo": ["DEP0013"],
+      "complete": false,
+      "guidance": "Pass a callback that handles the error, or use the function of fs.promises.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["access","close","fdatasync","fstat","fsync","lstat","mkdir","mkdtemp","readFile","readdir","readlink","realpath","rmdir","stat","unlink"],"use":"call","when":{"minArguments":1,"maxArguments":1}},"fix":{"action":{"kind":"arguments","insert":{"argument":1,"value":"(error) => { if (error) throw error; }"}},"risk":"medium","confidence":"high","availableSince":["4.0.0"],"note":"An error is thrown, as older releases did when there was no callback."}},
+        {"match":{"kind":"member","module":"fs","names":["mkdir","readFile","readdir"],"use":"call","when":{"minArguments":2,"maxArguments":2,"argument":1,"kinds":["string","number","object"]}},"fix":{"action":{"kind":"arguments","insert":{"argument":2,"value":"(error) => { if (error) throw error; }"}},"risk":"medium","confidence":"high","availableSince":["4.0.0"],"note":"An error is thrown, as older releases did when there was no callback."}},
+        {"match":{"kind":"member","module":"fs","names":["appendFile","chmod","copyFile","fchmod","link","rename","symlink","writeFile"],"use":"call","when":{"minArguments":2,"maxArguments":2}},"fix":{"action":{"kind":"arguments","insert":{"argument":2,"value":"(error) => { if (error) throw error; }"}},"risk":"medium","confidence":"high","availableSince":["4.0.0"],"note":"An error is thrown, as older releases did when there was no callback."}},
+        {"match":{"kind":"member","module":"fs","names":["appendFile","writeFile"],"use":"call","when":{"minArguments":3,"maxArguments":3,"argument":2,"kinds":["string","object"]}},"fix":{"action":{"kind":"arguments","insert":{"argument":3,"value":"(error) => { if (error) throw error; }"}},"risk":"medium","confidence":"high","availableSince":["4.0.0"],"note":"An error is thrown, as older releases did when there was no callback."}},
+        {"match":{"kind":"member","module":"fs","names":["chown","fchown","futimes","utimes"],"use":"call","when":{"minArguments":3,"maxArguments":3}},"fix":{"action":{"kind":"arguments","insert":{"argument":3,"value":"(error) => { if (error) throw error; }"}},"risk":"medium","confidence":"high","availableSince":["4.0.0"],"note":"An error is thrown, as older releases did when there was no callback."}}
+      ]
+    },
+    {
+      "id": "fs-read-string-interface",
+      "title": "Reads a file into a string",
+      "appliesTo": ["DEP0014", "DEP0015"],
+      "complete": false,
+      "guidance": "Pass a Buffer: fs.read(fd, buffer, 0, length, position, callback), then buffer.toString().",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["read","readSync"],"use":"call","when":{"argument":1,"kinds":["number"]}}},
+        {"match":{"kind":"member","module":"fs","names":["read","readSync"],"use":"call","when":{"argument":3,"kinds":["string"]}}}
+      ]
+    },
+    {
+      "id": "child-process-custom-fds",
+      "title": "Uses the customFds option",
+      "appliesTo": ["DEP0006"],
+      "complete": false,
+      "guidance": "Rename the option to stdio. It takes the same list.",
+      "patterns": [
+        {"match":{"kind":"member","module":"child_process","names":["spawn","exec","execFile","fork"],"use":"call","when":{"argument":1,"property":"customFds"}}},
+        {"match":{"kind":"member","module":"child_process","names":["spawn","exec","execFile","fork"],"use":"call","when":{"argument":2,"property":"customFds"}}}
+      ]
+    },
+    {
+      "id": "domain-members",
+      "title": "Loads the domain module",
+      "appliesTo": ["DEP0012", "DEP0097"],
+      "complete": false,
+      "guidance": "Replace domain.dispose() by error listeners on the domain, and do not read the domain property of other objects.",
+      "patterns": [
+        {"match":{"kind":"module","names":["domain"]},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "require-dot",
+      "title": "Loads the folder of the file",
+      "appliesTo": ["DEP0019"],
+      "guidance": "Check that this folder has an index file. If not, write the path of the file that is meant.",
+      "patterns": [
+        {"match":{"kind":"module","names":["."]},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "server-listen-fd",
+      "title": "Calls listenFD()",
+      "appliesTo": ["DEP0021"],
+      "guidance": "Use server.listen({ fd }).",
+      "patterns": [
+        {"match":{"kind":"property","names":["listenFD"]}}
+      ]
+    },
+    {
+      "id": "ecdh-set-public-key",
+      "title": "Calls setPublicKey()",
+      "appliesTo": ["DEP0031"],
+      "guidance": "On an ECDH object, remove the call: setPrivateKey() also sets the public key. On a DiffieHellman object, nothing changes.",
+      "patterns": [
+        {"match":{"kind":"property","names":["setPublicKey"]}}
+      ]
+    },
+    {
+      "id": "repl-history-file",
+      "title": "Use NODE_REPL_HISTORY",
+      "appliesTo": ["DEP0041"],
+      "complete": false,
+      "guidance": "Use the environment variable NODE_REPL_HISTORY. Change it also where it is set.",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["env.NODE_REPL_HISTORY_FILE"],"use":"any"},"fix":{"action":{"kind":"rename","to":"NODE_REPL_HISTORY"},"risk":"medium","confidence":"medium","availableSince":["4.0.0"],"note":"Set the new variable in the environment too."}}
+      ]
+    },
+    {
+      "id": "debug-brk-argument",
+      "title": "Passes --debug-brk",
+      "appliesTo": ["DEP0062"],
+      "complete": false,
+      "guidance": "Use --inspect-brk if this starts Node.js. The same is true for --debug and --inspect.",
+      "patterns": [
+        {"match":{"kind":"string","values":["--debug-brk"]}}
+      ]
+    },
+    {
+      "id": "async-resource-trigger-id",
+      "title": "May call triggerId() of an AsyncResource",
+      "appliesTo": ["DEP0072"],
+      "guidance": "If the object is an AsyncResource, use triggerAsyncId().",
+      "patterns": [
+        {"match":{"kind":"property","names":["triggerId"]}}
+      ]
+    },
+    {
+      "id": "net-server-internals",
+      "title": "Uses internal properties of a server",
+      "appliesTo": ["DEP0073"],
+      "guidance": "Remove it. These properties have no public replacement.",
+      "patterns": [
+        {"match":{"kind":"property","names":["_usingSlaves","_slaves"]}}
+      ]
+    },
+    {
+      "id": "tls-ecdh-curve-false",
+      "title": "Turns ECDH off with ecdhCurve",
+      "appliesTo": ["DEP0083"],
+      "complete": false,
+      "guidance": "Remove ecdhCurve: false. To refuse ECDH, exclude it with the ciphers option, for example '!ECDH'.",
+      "patterns": [
+        {"match":{"kind":"member","module":"tls","names":["createSecureContext","createServer"],"use":"call","when":{"argument":0,"property":"ecdhCurve","propertyValues":[false]}}},
+        {"match":{"kind":"member","module":"https","names":["createServer"],"use":"call","when":{"argument":0,"property":"ecdhCurve","propertyValues":[false]}}},
+        {"match":{"kind":"member","module":"tls","names":["TLSSocket"],"use":"invoke","when":{"argument":1,"property":"ecdhCurve","propertyValues":[false]}}}
+      ]
+    },
+    {
+      "id": "async-hooks-sensitive",
+      "title": "Uses the internal async_hooks functions",
+      "appliesTo": ["DEP0085"],
+      "guidance": "Create an AsyncResource and use its runInAsyncScope() and emitDestroy().",
+      "patterns": [
+        {"match":{"kind":"member","module":"async_hooks","names":["newUid","newAsyncId","initTriggerId","setInitTriggerId","emitInit","emitBefore","emitAfter","emitDestroy"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "vm-produce-cached-data",
+      "title": "Uses the produceCachedData option",
+      "appliesTo": ["DEP0110"],
+      "complete": false,
+      "guidance": "Remove the option and call script.createCachedData().",
+      "patterns": [
+        {"match":{"kind":"member","module":"vm","names":["Script"],"use":"invoke","when":{"argument":1,"property":"produceCachedData"}}}
+      ]
+    },
+    {
+      "id": "dgram-internals",
+      "title": "Uses internals of a UDP socket",
+      "appliesTo": ["DEP0112"],
+      "complete": false,
+      "guidance": "Use the public API of dgram. It has no replacement for internal members.",
+      "patterns": [
+        {"match":{"kind":"member","module":"dgram","names":["_createSocketHandle"],"use":"any"}},
+        {"match":{"kind":"property","names":["_bindState","_healthCheck","_stopReceiving","_reuseAddr"]}}
+      ]
+    },
+    {
+      "id": "internal-handle",
+      "title": "Uses the _handle property",
+      "appliesTo": ["DEP0117", "DEP0112"],
+      "complete": false,
+      "guidance": "If the object is a crypto object or a UDP socket, use only its public methods.",
+      "patterns": [
+        {"match":{"kind":"property","names":["_handle"]}}
+      ]
+    },
+    {
+      "id": "performance-counters",
+      "title": "Remove Windows Performance Counter calls",
+      "appliesTo": ["DEP0120"],
+      "guidance": "Remove it. Use perf_hooks or diagnostics_channel to measure.",
+      "patterns": [
+        {"match":{"kind":"member","module":"global","names":["COUNTER_NET_SERVER_CONNECTION","COUNTER_NET_SERVER_CONNECTION_CLOSE","COUNTER_HTTP_SERVER_REQUEST","COUNTER_HTTP_SERVER_RESPONSE","COUNTER_HTTP_CLIENT_REQUEST","COUNTER_HTTP_CLIENT_RESPONSE"],"use":"any"}}
+      ]
+    },
+    {
+      "id": "child-process-channel",
+      "title": "Replace _channel of a child process",
+      "appliesTo": ["DEP0129"],
+      "guidance": "Use the property channel.",
+      "patterns": [
+        {"match":{"kind":"property","names":["_channel"]},"fix":{"action":{"kind":"rename","to":"channel"},"risk":"high","confidence":"medium","availableSince":["7.1.0"],"note":"Only the name of the property is known. Check that the object is a child process."}}
+      ]
+    },
+    {
+      "id": "file-handle-open",
+      "title": "Opens a FileHandle",
+      "appliesTo": ["DEP0137"],
+      "complete": false,
+      "guidance": "Check that the handle is always closed, for example in a finally block.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["promises.open"],"use":"any"},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "dir-handle-open",
+      "title": "Opens a directory handle",
+      "appliesTo": ["DEP0200"],
+      "complete": false,
+      "guidance": "Check that the directory is closed. A complete for await loop closes it by itself.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["opendir","opendirSync","promises.opendir"],"use":"any"},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "performance-entry-details",
+      "title": "Observes performance entries",
+      "appliesTo": ["DEP0152"],
+      "complete": false,
+      "guidance": "For entries of type 'gc', 'http' and 'http2', read kind, flags and the others from entry.detail.",
+      "patterns": [
+        {"match":{"kind":"member","module":"perf_hooks","names":["PerformanceObserver"],"use":"any"},"certainty":"possible"},
+        {"match":{"kind":"member","module":"global","names":["PerformanceObserver"],"use":"any"},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "stream-thenables",
+      "title": "Implements a stream",
+      "appliesTo": ["DEP0157"],
+      "complete": false,
+      "guidance": "Check that methods such as read, write, final and destroy call their callback and are not async functions.",
+      "patterns": [
+        {"match":{"kind":"member","module":"stream","names":["Readable","Writable","Duplex","Transform"],"use":"invoke"},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "fs-write-object",
+      "title": "Writes an object to a file",
+      "appliesTo": ["DEP0162"],
+      "complete": false,
+      "guidance": "Convert the value yourself, with String(value) or JSON.stringify(value).",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["write","writeFile","writeFileSync","appendFile","appendFileSync"],"use":"call","when":{"argument":1,"kinds":["object"]}}}
+      ]
+    },
+    {
+      "id": "process-exit-value",
+      "title": "Passes another value than a number to process.exit()",
+      "appliesTo": ["DEP0164"],
+      "complete": false,
+      "guidance": "Pass a whole number. Print a message before, with console.error().",
+      "patterns": [
+        {"match":{"kind":"member","module":"process","names":["exit"],"use":"call","when":{"argument":0,"kinds":["array","object","function"]}}},
+        {"match":{"kind":"member","module":"process","names":["exit"],"use":"call","when":{"argument":0,"kinds":["string"]}},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "crypto-engines",
+      "title": "Uses OpenSSL engines",
+      "appliesTo": ["DEP0183"],
+      "complete": false,
+      "guidance": "Node.js has no replacement. Load the key with another tool, or configure an OpenSSL provider.",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["setEngine","constants.ENGINE_METHOD_ALL","constants.ENGINE_METHOD_NONE"],"use":"any"}},
+        {"match":{"kind":"member","module":"https","names":["request","get"],"use":"call","when":{"argument":0,"property":"clientCertEngine"}}},
+        {"match":{"kind":"member","module":"https","names":["request","get"],"use":"call","when":{"argument":1,"property":"clientCertEngine"}}},
+        {"match":{"kind":"member","module":"tls","names":["createSecureContext","createServer"],"use":"call","when":{"argument":0,"property":"clientCertEngine"}}},
+        {"match":{"kind":"member","module":"tls","names":["createSecureContext","createServer"],"use":"call","when":{"argument":0,"property":"privateKeyEngine"}}}
+      ]
+    },
+    {
+      "id": "fs-exists-sync-argument",
+      "title": "Passes a wrong type to fs.existsSync()",
+      "appliesTo": ["DEP0187"],
+      "complete": false,
+      "guidance": "Pass a text, a Buffer or a URL. Other values always gave false.",
+      "patterns": [
+        {"match":{"kind":"member","module":"fs","names":["existsSync"],"use":"call","when":{"argument":0,"kinds":["number","array","object","function"]}}}
+      ]
+    },
+    {
+      "id": "util-is-native-error",
+      "title": "Replace util.types.isNativeError()",
+      "appliesTo": ["DEP0197"],
+      "guidance": "Use Error.isError().",
+      "patterns": [
+        {"match":{"kind":"member","module":"util","names":["types.isNativeError"],"use":"any"},"fix":{"action":{"kind":"call","to":"Error.isError","minArguments":1,"maxArguments":1,"asValue":true},"risk":"low","confidence":"high","availableSince":["24.0.0"]}}
+      ]
+    },
+    {
+      "id": "duplex-to-web-type",
+      "title": "Passes type to Duplex.toWeb()",
+      "appliesTo": ["DEP0201"],
+      "complete": false,
+      "guidance": "Rename the option type to readableType.",
+      "patterns": [
+        {"match":{"kind":"member","module":"stream","names":["Duplex.toWeb"],"use":"call","when":{"argument":1,"property":"type"}}}
+      ]
+    },
+    {
+      "id": "http2-http1-options",
+      "title": "Uses the Http1 options of an HTTP/2 server",
+      "appliesTo": ["DEP0202"],
+      "complete": false,
+      "guidance": "Use http1Options: { IncomingMessage, ServerResponse }.",
+      "patterns": [
+        {"match":{"kind":"member","module":"http2","names":["createServer","createSecureServer"],"use":"call","when":{"argument":0,"property":"Http1IncomingMessage"}}},
+        {"match":{"kind":"member","module":"http2","names":["createServer","createSecureServer"],"use":"call","when":{"argument":0,"property":"Http1ServerResponse"}}}
+      ]
+    },
+    {
+      "id": "key-object-from",
+      "title": "Converts a CryptoKey",
+      "appliesTo": ["DEP0204"],
+      "guidance": "Check that the key was created with extractable set to true.",
+      "patterns": [
+        {"match":{"kind":"member","module":"crypto","names":["KeyObject.from"],"use":"any"},"certainty":"possible"}
+      ]
+    }
+  ],
+  "solutions": [
+    {"appliesTo":"DEP0001","text":"On an HTTP request or response, replace message.flush() by message.flushHeaders(). Leave flush() of zlib streams alone."},
+    {"appliesTo":"DEP0002","text":"Replace the linked list by an array: push() to append, shift() to take the first item. For long queues, use a Map or Set, which remove single items quickly."},
+    {"appliesTo":"DEP0003","text":"Replace stream._writableState.buffer by the public properties. For the amount that waits, use stream.writableLength. To know whether something waits, use stream.writableNeedDrain."},
+    {"appliesTo":"DEP0004","text":"Use tls.TLSSocket, which is an ordinary socket. Read socket.readyState there, or listen to secureConnect and close."},
+    {"appliesTo":"DEP0006","text":"Rename the option and keep its list: spawn(command, args, { stdio: [0, 1, 2] }). If all three streams come from the parent, stdio: \"inherit\" does the same."},
+    {"appliesTo":"DEP0008","text":"Replace require(\"constants\") by the module that the constant belongs to. O_*, S_*, F_OK, R_OK, W_OK and X_OK: require(\"fs\").constants. SIG*: require(\"os\").constants.signals. E* error numbers: require(\"os\").constants.errno. SSL_*, RSA_* and similar: require(\"crypto\").constants. Then use the same names."},
+    {"appliesTo":"DEP0010","text":"Use tls.createSecureContext(options). It takes the same options and returns the same object."},
+    {"appliesTo":"DEP0011","text":"Use tls.createSecureContext(options) instead of creating the class yourself."},
+    {"appliesTo":"DEP0012","text":"Remove domain.dispose(). Add domain.on(\"error\", handler), and in the handler close the resources that failed, for example with socket.destroy(). Call domain.exit() if the domain is still entered."},
+    {"appliesTo":"DEP0013","text":"Add a callback as the last argument: fs.unlink(file, (error) => { if (error) throw error; }). In an async function, use await fs.promises.unlink(file)."},
+    {"appliesTo":"DEP0014","text":"Create the buffer yourself: const buffer = Buffer.alloc(length); fs.read(fd, buffer, 0, length, position, (error, bytesRead) => callback(error, buffer.toString(encoding, 0, bytesRead), bytesRead))."},
+    {"appliesTo":"DEP0015","text":"Create the buffer yourself: const buffer = Buffer.alloc(length); const bytesRead = fs.readSync(fd, buffer, 0, length, position); const text = buffer.toString(encoding, 0, bytesRead). The old call returned [text, bytesRead]."},
+    {"appliesTo":"DEP0017","text":"Use Intl.Segmenter: const parts = [...new Intl.Segmenter(locale, { granularity: \"word\" }).segment(text)]. Each part has segment, index and isWordLike. Granularity can also be \"grapheme\" or \"sentence\"."},
+    {"appliesTo":"DEP0018","text":"Handle every rejection: await the promise in try/catch, or add .catch(). Look for async functions that are called without await, also in event listeners and timers. As a last line of defense, log and exit in process.on(\"unhandledRejection\", handler). To keep the old behavior for a while, start Node.js with --unhandled-rejections=warn."},
+    {"appliesTo":"DEP0019","text":"If the folder of the file has an index file, nothing changes. Otherwise replace require(\".\") by the real path, for example require(\"../index\")."},
+    {"appliesTo":"DEP0020","text":"On a net.Server, replace the property by a call: server.getConnections((error, count) => { ... }). The count comes later, so move the code that uses it into the callback."},
+    {"appliesTo":"DEP0021","text":"Replace server.listenFD(fd) by server.listen({ fd })."},
+    {"appliesTo":"DEP0024","text":"Remove the call of REPLServer.convertToContext(). It was internal and has no replacement."},
+    {"appliesTo":"DEP0031","text":"Remove ecdh.setPublicKey(). Call only ecdh.setPrivateKey(privateKey), which calculates the public key, or ecdh.generateKeys(). computeSecret() needs the public key of the other side as its argument, and not your own."},
+    {"appliesTo":"DEP0032","text":"Handle errors where they happen: try/catch around await, and an \"error\" listener on each stream or server. To keep data of one request, use AsyncLocalStorage: storage.run(value, callback) and storage.getStore(). The module still works, so this can wait until after the migration."},
+    {"appliesTo":"DEP0033","text":"Nothing to do. Node.js took this deprecation back, and the API is supported."},
+    {"appliesTo":"DEP0035","text":"fs.lchmod() works only on macOS. If the path is never a symbolic link, use fs.chmod(). Otherwise run it only if process.platform === \"darwin\", because Linux and Windows have no mode for links."},
+    {"appliesTo":"DEP0036","text":"fs.lchmodSync() works only on macOS. If the path is never a symbolic link, use fs.chmodSync(). Otherwise run it only if process.platform === \"darwin\"."},
+    {"appliesTo":"DEP0037","text":"Nothing to do. Node.js took this deprecation back, and the API is supported."},
+    {"appliesTo":"DEP0038","text":"Nothing to do. Node.js took this deprecation back, and the API is supported."},
+    {"appliesTo":"DEP0039","text":"Compile the files in a build step, or use the hook of a tool, such as --import tsx. Your own hook: module.registerHooks({ load(url, context, next) { ... } }) from Node.js 22.15. If require.extensions only lists file types, write the list into the code."},
+    {"appliesTo":"DEP0041","text":"Rename the variable NODE_REPL_HISTORY_FILE to NODE_REPL_HISTORY where it is set: shell profiles, Docker files and scripts."},
+    {"appliesTo":"DEP0042","text":"Use tls.TLSSocket. tls.connect() and the secureConnection event of a server return one."},
+    {"appliesTo":"DEP0043","text":"Replace the pair by one object: const secure = new tls.TLSSocket(socket, { isServer, secureContext }). Read and write decrypted data on it. The event secure of the pair is secureConnect or, on a server, secure of the TLSSocket. pair.encrypted is not needed."},
+    {"appliesTo":"DEP0061","text":"To write at once, use fs.writeSync(fd, data). If the code needs a stream, use fs.createWriteStream(null, { fd }), which writes later."},
+    {"appliesTo":"DEP0062","text":"Use --inspect instead of --debug, and --inspect-brk instead of --debug-brk. The port is 9229 and no longer 5858, so change it in editors, Docker and firewalls."},
+    {"appliesTo":"DEP0064","text":"Replace tls.createSecurePair(context, isServer) by new tls.TLSSocket(socket, { secureContext: context, isServer }). Read and write decrypted data on it."},
+    {"appliesTo":"DEP0066","text":"Read: response.getHeaders(), getHeader(name) or getHeaderNames(). Write: response.setHeader(name, value) and removeHeader(name)."},
+    {"appliesTo":"DEP0067","text":"Remove the call. Headers are sent by writeHead(), flushHeaders() or the first write. To see them, use response.getHeaders()."},
+    {"appliesTo":"DEP0068","text":"Replace \"node debug file.js\" by \"node inspect file.js\" in scripts and documentation."},
+    {"appliesTo":"DEP0069","text":"Use the inspector module: const session = new inspector.Session(); session.connect(); session.post(\"Debugger.enable\"). For heap and garbage collection data, use the v8 module."},
+    {"appliesTo":"DEP0072","text":"Rename resource.triggerId() to resource.triggerAsyncId() if the object is an AsyncResource."},
+    {"appliesTo":"DEP0073","text":"Remove the use of _usingSlaves and _slaves. To know whether a server runs in a cluster worker, use cluster.isWorker."},
+    {"appliesTo":"DEP0074","text":"Replace replServer.bufferedCommand = \"\" by replServer.clearBufferedCommand(). There is no public way to read it."},
+    {"appliesTo":"DEP0075","text":"Remove the call. Define your own commands with replServer.defineCommand(name, action)."},
+    {"appliesTo":"DEP0078","text":"Remove the call. The REPL leaves editor mode by itself."},
+    {"appliesTo":"DEP0079","text":"Rename the method: [util.inspect.custom](depth, options) { ... } instead of inspect(depth, options) { ... }. Outside Node.js, use the key Symbol.for(\"nodejs.util.inspect.custom\"). If your own code also calls object.inspect(), keep both."},
+    {"appliesTo":"DEP0081","text":"If the first argument is a number from fs.open(), use fs.ftruncate(fd, length, callback) or fs.ftruncateSync(fd, length). With a path, nothing changes."},
+    {"appliesTo":"DEP0082","text":"Remove the call of replServer.memory(). It was internal and has no replacement."},
+    {"appliesTo":"DEP0083","text":"Remove ecdhCurve: false. The default is \"auto\". If ECDH must stay off, use ciphers: tls.DEFAULT_CIPHERS + \":!ECDH\", and maxVersion: \"TLSv1.2\", because TLS 1.3 always uses a key exchange of this kind."},
+    {"appliesTo":"DEP0084","text":"Remove require(\"v8/tools/...\") and require(\"node-inspect/lib/...\"). To read a CPU profile, run node --prof-process, or open a file from --cpu-prof in Chrome DevTools."},
+    {"appliesTo":"DEP0085","text":"Use the public class: const resource = new AsyncResource(\"MyType\"); resource.runInAsyncScope(callback, thisArg, ...args); resource.emitDestroy(). It replaces emitInit, emitBefore, emitAfter and emitDestroy."},
+    {"appliesTo":"DEP0086","text":"Keep the resource instead of its id: create an AsyncResource where the work starts, and call resource.runInAsyncScope(callback) later. For only a callback, use AsyncResource.bind(callback)."},
+    {"appliesTo":"DEP0089","text":"Nothing to do. Node.js took this deprecation back, and the API is supported."},
+    {"appliesTo":"DEP0090","text":"Use authentication tags of 16 bytes, and store the complete result of cipher.getAuthTag(). Allowed are 4, 8 and 12 to 16 bytes. Data with another tag length must be decrypted with the old release and encrypted again."},
+    {"appliesTo":"DEP0091","text":"Remove crypto.DEFAULT_ENCODING. Pass the encoding in each call: hash.update(text, \"latin1\"), hash.digest(\"latin1\"), cipher.update(text, \"latin1\", \"latin1\"). Without an encoding these methods return Buffers."},
+    {"appliesTo":"DEP0092","text":"Replace this.name = value at the top level of a CommonJS file by exports.name = value. Inside functions and classes, nothing changes."},
+    {"appliesTo":"DEP0093","text":"Read with crypto.getFips(), which returns 1 or 0. Write crypto.setFips(true) instead of crypto.fips = true."},
+    {"appliesTo":"DEP0094","text":"With two or more arguments, name the assertion: assert.strictEqual(actual, expected, message). To keep a special operator, use throw new assert.AssertionError({ message, actual, expected, operator })."},
+    {"appliesTo":"DEP0095","text":"Store the timer in your object: item.timer = setTimeout(() => item.onTimeout(), delay). See the other timers functions for the rest: refresh() restarts it and clearTimeout() ends it. Change all of enroll(), active() and unenroll() of one object together."},
+    {"appliesTo":"DEP0096","text":"Replace timers.unenroll(item) by clearTimeout(item.timer), where the timer comes from setTimeout()."},
+    {"appliesTo":"DEP0097","text":"Do not read or set the property domain of other objects. Use AsyncLocalStorage: storage.run(value, callback), and storage.getStore() inside. Native addons use napi_make_callback with an async context."},
+    {"appliesTo":"DEP0098","text":"Replace the pair emitBefore() and emitAfter() by one call: resource.runInAsyncScope(callback, thisArg, ...args)."},
+    {"appliesTo":"DEP0102","text":"Remove the last argument true from calls such as buffer.readUInt8(offset, true) and buffer.writeUInt8(value, offset, true). Check the offset and the value before, because out-of-range ones now throw ERR_OUT_OF_RANGE."},
+    {"appliesTo":"DEP0103","text":"Use util.types, for example util.types.isDate(value) or util.types.isRegExp(value), instead of process.binding(\"util\")."},
+    {"appliesTo":"DEP0104","text":"Convert the value: process.env.NAME = String(value). To unset a variable, use delete process.env.NAME, because undefined becomes the text \"undefined\"."},
+    {"appliesTo":"DEP0107","text":"Replace NPN by ALPN: ALPNProtocols: [\"h2\", \"http/1.1\"] on both sides instead of NPNProtocols, and socket.alpnProtocol instead of socket.npnProtocol. tls.convertALPNProtocols() replaces convertNPNProtocols()."},
+    {"appliesTo":"DEP0108","text":"On a zlib stream, use stream.bytesWritten, which is the number of bytes that went in. On sockets and file streams, bytesRead is correct."},
+    {"appliesTo":"DEP0109","text":"Build the address with new URL(text) before http.request(url), and handle the error for invalid text. Encode parts with encodeURIComponent(). Underscores, spaces and wrong ports in host names are the usual problems."},
+    {"appliesTo":"DEP0110","text":"Remove produceCachedData: true, and use const data = script.createCachedData(). Call it after the script ran once, so that the data also has the functions that were used."},
+    {"appliesTo":"DEP0111","text":"Use the public module: process.binding(\"fs\") is fs, \"natives\" is module.builtinModules, \"util\" is util.types, \"constants\" is os.constants, fs.constants and crypto.constants, \"config\" is process.config. If a package in node_modules calls it, update the package. Old versions of graceful-fs and natives are the usual cause."},
+    {"appliesTo":"DEP0112","text":"Use the public API: socket.bind({ fd }) or { address, port, exclusive }, close(), address(), and the events listening and close. If it read _handle.fd, create the descriptor yourself and pass it to bind()."},
+    {"appliesTo":"DEP0113","text":"The calls always failed, so remove them. When encrypting use cipher.getAuthTag() after final(), and when decrypting use decipher.setAuthTag(tag) before final()."},
+    {"appliesTo":"DEP0117","text":"Use only public methods of the crypto object. To copy a hash, use hash.copy(). To share keys, use KeyObject."},
+    {"appliesTo":"DEP0118","text":"Check the host name before the call, so that it is never empty, null or false. To mean this computer, pass \"localhost\"."},
+    {"appliesTo":"DEP0119","text":"Use util.getSystemErrorName(number) instead of process.binding(\"uv\").errname(number). For all names, use util.getSystemErrorMap()."},
+    {"appliesTo":"DEP0120","text":"Remove the calls. They did nothing without Windows Performance Counters. To measure, use perf_hooks.PerformanceObserver with the type \"http\", or diagnostics_channel."},
+    {"appliesTo":"DEP0122","text":"On a TLS server, use server.setSecureContext({ key, cert }) with the same options."},
+    {"appliesTo":"DEP0123","text":"Pass a host name and not an IP address as servername. For connections to an address, leave servername out: tls.connect({ host: \"10.0.0.1\", port }). To check the certificate against a name, pass that name."},
+    {"appliesTo":"DEP0124","text":"Remove replServer.rli, and use the REPL server itself, which is a readline interface."},
+    {"appliesTo":"DEP0125","text":"Remove the module. new tls.TLSSocket(duplex) accepts any Duplex stream, which was its usual purpose."},
+    {"appliesTo":"DEP0126","text":"Replace timers.active(item) by item.timer.refresh(), or by setTimeout() if the timer was cleared."},
+    {"appliesTo":"DEP0127","text":"Replace timers._unrefActive(item) by item.timer.refresh(), with item.timer = setTimeout(callback, delay).unref() from the start."},
+    {"appliesTo":"DEP0128","text":"Correct \"main\" in the package.json of the package, so that it names an existing file, such as \"./index.js\". If it is an installed package, update it."},
+    {"appliesTo":"DEP0129","text":"Use child.channel. To let the parent exit, use child.channel.unref() or child.disconnect()."},
+    {"appliesTo":"DEP0131","text":"Remove --http-parser=legacy from scripts, NODE_OPTIONS and Docker files. If a server then reports HPE_INVALID errors, correct the headers of the client. Only as a temporary way out, --insecure-http-parser accepts some of them."},
+    {"appliesTo":"DEP0132","text":"Use the promise: worker.terminate().then((exitCode) => { ... }), or await it. The callback got (error, exitCode)."},
+    {"appliesTo":"DEP0133","text":"On an HTTP request or response, replace .connection by .socket. They are the same object."},
+    {"appliesTo":"DEP0134","text":"Use queueMicrotask(callback) or process.nextTick(callback), and await in tests. There is no public way to run the queue at once."},
+    {"appliesTo":"DEP0135","text":"Remove stream.open(). The stream opens the file by itself. Wait for the event open or ready, or pass an open descriptor: fs.createReadStream(null, { fd })."},
+    {"appliesTo":"DEP0136","text":"Replace response.finished by response.writableEnded, which has the same meaning. To know that everything was sent, use response.writableFinished."},
+    {"appliesTo":"DEP0137","text":"Close every handle: const file = await fs.promises.open(path); try { ... } finally { await file.close(); }. Handles that a stream owns, from file.createReadStream(), close with the stream."},
+    {"appliesTo":"DEP0139","text":"Read and restore it in one step at startup: const mask = process.umask(0o022); process.umask(mask). Better, pass the mode to each call, such as fs.mkdir(path, { mode: 0o750 }). process.umask(mask) with an argument is not deprecated."},
+    {"appliesTo":"DEP0140","text":"Replace request.abort() by request.destroy(), and request.aborted by request.destroyed. Without a response, the error event then has the code ECONNRESET. Leave abort() of an AbortController alone."},
+    {"appliesTo":"DEP0141","text":"On a REPL server, replace .inputStream by .input and .outputStream by .output."},
+    {"appliesTo":"DEP0142","text":"Use require(\"module\").builtinModules."},
+    {"appliesTo":"DEP0143","text":"Call this.push(data) and the callback of _transform(chunk, encoding, callback), instead of reading _transformState."},
+    {"appliesTo":"DEP0145","text":"On a socket, replace .bufferSize by .writableLength."},
+    {"appliesTo":"DEP0146","text":"Use the static methods: crypto.Certificate.exportChallenge(spkac), exportPublicKey(spkac) and verifySpkac(spkac), without creating an object."},
+    {"appliesTo":"DEP0148","text":"In package.json, replace folder mappings by patterns: \"./features/\": \"./features/\" becomes \"./features/*\": \"./features/*\". For imports without an extension, add \"./features/*\": \"./features/*.js\". If it is an installed package, update it."},
+    {"appliesTo":"DEP0149","text":"On an HTTP request, replace .connection by .socket. They are the same object."},
+    {"appliesTo":"DEP0150","text":"Work on a copy: const config = structuredClone(process.config). Assignments to process.config throw."},
+    {"appliesTo":"DEP0151","text":"Give the package a complete \"main\" or \"exports\", such as \"./index.js\". For relative imports in ES modules, write the complete file name, such as import \"./lib/index.js\"."},
+    {"appliesTo":"DEP0152","text":"Read the values from entry.detail: entry.kind becomes entry.detail.kind, and entry.flags becomes entry.detail.flags. Values of 'http' and 'http2' entries moved in the same way."},
+    {"appliesTo":"DEP0153","text":"Use family: 4, 6 or 0 as a number, all and verbatim as true or false, and hints as a number. Convert values from the environment with Number()."},
+    {"appliesTo":"DEP0154","text":"For generateKeyPair(\"rsa-pss\"), rename hash to hashAlgorithm and mgf1Hash to mgf1HashAlgorithm. The values stay the same."},
+    {"appliesTo":"DEP0155","text":"Import a file and not a folder: import \"pkg/x/index.js\" instead of import \"pkg/x/\". If an installed package does it, update the package."},
+    {"appliesTo":"DEP0156","text":"On an HTTP request or response, replace .aborted by .destroyed, and listen to 'close' instead of 'abort' and 'aborted'. In the listener, request.readableEnded === false (or response.writableFinished === false) means that the other side ended early. AbortSignal.aborted is not affected."},
+    {"appliesTo":"DEP0157","text":"Use callbacks: write(chunk, encoding, callback) { save(chunk).then(() => callback(), callback); } instead of async write(). The same is true for read, final, construct, transform, flush and destroy."},
+    {"appliesTo":"DEP0158","text":"Replace buffer.slice(start, end) by buffer.subarray(start, end). Both share memory with the original. Do not change slice() of texts and arrays. For a copy, use Buffer.from(buffer.subarray(start, end))."},
+    {"appliesTo":"DEP0161","text":"Use process.getActiveResourcesInfo(), which returns names such as \"Timeout\" and \"TCPSocketWrap\". Its length replaces the length of the old lists. To close connections, keep your own Set of sockets, or use server.closeAllConnections()."},
+    {"appliesTo":"DEP0162","text":"Convert the value: fs.writeFile(file, String(value), callback). For data, use JSON.stringify(value)."},
+    {"appliesTo":"DEP0163","text":"Nothing to do. Node.js took this deprecation back, and the API is supported."},
+    {"appliesTo":"DEP0164","text":"Use a whole number: process.exit(1), process.exitCode = 1. Convert other values: ok ? 0 : 1 for true and false, Number.parseInt(text, 10) for text. Print error messages with console.error() first."},
+    {"appliesTo":"DEP0166","text":"In \"exports\" and \"imports\" of package.json, remove double slashes: \"./lib//index.js\" becomes \"./lib/index.js\". If it is an installed package, update it."},
+    {"appliesTo":"DEP0167","text":"Use a group with at least 2048 bits: crypto.getDiffieHellman(\"modp14\"), or better ECDH with crypto.createECDH(\"prime256v1\"). Both sides need the same group, so change them together."},
+    {"appliesTo":"DEP0168","text":"Only for native addons: after each napi_call_function, check napi_is_exception_pending and handle the error. If an installed addon causes the warning, update it."},
+    {"appliesTo":"DEP0171","text":"Do not assign request.headers or request.trailers. Put your own values next to them, such as request.context = { user }. To change one header for later code, request.headers.name = value still works."},
+    {"appliesTo":"DEP0172","text":"Keep the resource in a variable: const resource = new AsyncResource(\"MyType\"); const bound = resource.bind(callback)."},
+    {"appliesTo":"DEP0173","text":"Use mocks of node:test: const { mock } = require(\"node:test\"); const fn = mock.fn(original); then assert.strictEqual(fn.mock.callCount(), 1). It replaces tracker.calls(fn, 1) and tracker.verify()."},
+    {"appliesTo":"DEP0174","text":"If the function already returns a promise, remove util.promisify() and await the function itself."},
+    {"appliesTo":"DEP0178","text":"Replace entry.path by entry.parentPath on the entries of readdir({ withFileTypes: true }) and opendir(). It exists from 18.20, 20.12 and 21.4. For older releases use entry.parentPath ?? entry.path."},
+    {"appliesTo":"DEP0180","text":"Use fs.statSync(file) or fs.stat(). In tests, use a plain object with the needed members: { size: 1, isFile: () => true, isDirectory: () => false }."},
+    {"appliesTo":"DEP0182","text":"For GCM with a tag of 16 bytes, nothing changes. For shorter tags, pass the length: crypto.createDecipheriv(\"aes-256-gcm\", key, iv, { authTagLength: 12 })."},
+    {"appliesTo":"DEP0183","text":"Engines have no replacement in Node.js. Keys in files: pass key and cert directly. Keys in hardware (HSM, TPM, PKCS#11): use a package such as graphene-pk11, or let a proxy end the TLS connection. OpenSSL providers are set up in openssl.cnf, with --openssl-config."},
+    {"appliesTo":"DEP0187","text":"Check the value first: typeof file === \"string\" && fs.existsSync(file). It gave false for other types, so this does the same."},
+    {"appliesTo":"DEP0190","text":"Best, remove shell: true and keep the list: spawn(command, args). On Windows, .cmd and .bat files need a shell: start the script of a tool with process.execPath instead, such as spawn(process.execPath, [require.resolve(\"tool/cli.js\"), ...args]). If a shell is needed, pass one text, spawn(\"npm run build\", { shell: true }), and never put input of users into it."},
+    {"appliesTo":"DEP0191","text":"Use require(\"module\").builtinModules."},
+    {"appliesTo":"DEP0194","text":"Remove the options weight, parent, exclusive and silent, and calls of stream.priority(). They have no effect."},
+    {"appliesTo":"DEP0200","text":"Close the directory: const dir = await fs.promises.opendir(path); try { ... } finally { await dir.close(); }. A for await loop over it closes it by itself, so do not close it twice."},
+    {"appliesTo":"DEP0201","text":"Rename the option: Duplex.toWeb(duplex, { readableType: \"bytes\" }). The value stays the same."},
+    {"appliesTo":"DEP0202","text":"Move both into one option: http2.createSecureServer({ allowHTTP1: true, http1Options: { IncomingMessage, ServerResponse } })."},
+    {"appliesTo":"DEP0203","text":"Convert the key once: const key = KeyObject.from(cryptoKey), and pass that to sign(), createHmac() and the others. For a key that cannot be extracted, use crypto.subtle."},
+    {"appliesTo":"DEP0204","text":"Create or import the key with extractable: true, or keep using it with crypto.subtle only."},
+    {"appliesTo":"DEP0205","text":"Replace module.register(file) by module.registerHooks({ resolve, load }). The hooks are ordinary functions of the same thread, so they must not be async, and next() returns the result and not a promise."},
+    {"appliesTo":"DEP0206","text":"Call hmac.digest() once and keep the result in a variable. For another result, create a new Hmac."},
+    {"appliesTo":"DEP0208","text":"Call server.listen(). If the code replaced _listen2 to change the address, pass { host, port, backlog } to listen() instead."},
+    {"appliesTo":"DEP0209","text":"For cancelling and timeouts, nothing changes. To end something that lives long, such as a server or worker, call its close() or use \"await using\"."}
+  ]
+}

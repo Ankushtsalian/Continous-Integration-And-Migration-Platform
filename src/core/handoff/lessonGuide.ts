@@ -1,7 +1,7 @@
 /** Written next to the task list, and read only when there is something to write down. */
 export const LESSON_GUIDE = `# How to write down a fix for CIMP
 
-\`.cimp/learned.json\` is a list. Add to it, and keep what is there. Write general code: no names, values or secrets of this project.
+\`learned.json\`, next to this file, is a list. Add to it, and keep what is there. CIMP shares it with the whole team, so write general code: no names, values or secrets of this project.
 
 Choose the first form that works.
 

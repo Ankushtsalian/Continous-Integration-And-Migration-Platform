@@ -60,6 +60,8 @@ export interface MigrationSessionState {
   readonly runs: readonly MigrationRun[];
   /** From earlier task lists for an assistant. */
   readonly answers: TaskAnswers;
+  /** The folder in the team folder for the work of an assistant. Absent without a team folder. */
+  readonly handoverFolder?: string;
   /** Absent until the project was validated in its current state. */
   readonly validation?: ValidationReport;
   /** What the project's own checks said before the first change for this target. */

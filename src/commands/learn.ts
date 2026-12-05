@@ -1,8 +1,8 @@
+import path from "node:path";
 import * as vscode from "vscode";
 import type { Logger } from "../core/contracts";
-import { LEARNED_FILE, readIfPresent, TASK_FOLDER } from "../core/handoff/answers";
+import { LEARNED_FILE, readTaskFile } from "../core/handoff/answers";
 import type { MigrationSession } from "../core/migration-orchestrator/MigrationSession";
-import { WorkspaceReader } from "../core/workspace/WorkspaceReader";
 import type { KnowledgeBase, LearnedLesson } from "../rules/imported/KnowledgeBase";
 import { hashText } from "../utils/hash";
 import type { RuleUser } from "./rulePacks";
@@ -16,10 +16,14 @@ const MAX_LISTED = 12;
 
 type Found = Awaited<ReturnType<KnowledgeBase["learn"]>> & { readonly version: string };
 
+/** Puts saved packs into the team folder, so that the team folder stays the one source of what was learned. */
+export type ShareLearned = (packIds: readonly string[]) => Promise<void>;
+
 /**
- * Keeps the fixes that Claude Code wrote down. It does so by itself for work that the
- * developer handed over from this workspace. Anything else, such as a file that came
- * with a project, waits until the developer reviews it.
+ * Keeps the fixes that Claude Code wrote down in the folder of the project in the team
+ * folder. It does so by itself for work that the developer handed over from this
+ * workspace, and then shares them with the team. Anything else waits until the developer
+ * reviews it.
  */
 export class LessonKeeper implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
@@ -29,6 +33,8 @@ export class LessonKeeper implements vscode.Disposable {
   private running: Promise<void> = Promise.resolve();
   private announced: string | undefined;
   private count = 0;
+  private watched: string | undefined;
+  private watcher: vscode.Disposable | undefined;
 
   public readonly onDidChange = this.changed.event;
 
@@ -38,20 +44,27 @@ export class LessonKeeper implements vscode.Disposable {
     private readonly user: RuleUser,
     private readonly memory: vscode.Memento,
     private readonly logger: Logger,
+    private readonly share: ShareLearned,
   ) {
-    const watcher = vscode.workspace.createFileSystemWatcher(`**/${TASK_FOLDER}/${LEARNED_FILE}`, false, false, true);
     this.disposables.push(
       this.changed,
-      watcher,
-      watcher.onDidCreate(() => this.schedule()),
-      watcher.onDidChange(() => this.schedule()),
       session.onDidChange((state) => {
+        this.watch(state?.handoverFolder);
         if (state && state.sourceCode !== this.analysis) {
           this.analysis = state.sourceCode;
           this.schedule();
         }
       }),
     );
+  }
+
+  /**
+   * A new handover is consent to keep what Claude writes down, also a fix that the developer
+   * removed before: Claude may leave an unchanged learned.json, which would otherwise count as answered.
+   */
+  public async startHandover(): Promise<void> {
+    this.announced = undefined;
+    await this.memory.update(SETTLED, undefined);
   }
 
   /** Fixes that wait for a review. */
@@ -61,6 +74,7 @@ export class LessonKeeper implements vscode.Disposable {
 
   public dispose(): void {
     clearTimeout(this.timer);
+    this.watcher?.dispose();
     this.disposables.forEach((item) => item.dispose());
   }
 
@@ -101,7 +115,7 @@ export class LessonKeeper implements vscode.Disposable {
       if (!found?.selection) {
         void vscode.window.showInformationMessage(
           !found
-            ? "Claude has not written down any fixes in this project."
+            ? "Claude has not written down any fixes for this project in the team folder."
             : found.problems.length > 0
               ? `No new fix can be used. ${found.problems.map(({ lesson, reason }) => `${lesson}: ${reason}`).join(" ")}`
               : "CIMP already knows all fixes of this project.",
@@ -115,12 +129,27 @@ export class LessonKeeper implements vscode.Disposable {
         "Show File",
       );
       if (choice === "Show File") {
-        await vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(root), TASK_FOLDER, LEARNED_FILE));
+        await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, LEARNED_FILE)));
       }
       if (choice === "Save") {
         await this.save(found);
       }
     });
+  }
+
+  /** The folder is outside the workspace, so it needs a watcher of its own. */
+  private watch(folder: string | undefined): void {
+    if (folder === this.watched) {
+      return;
+    }
+    this.watcher?.dispose();
+    this.watched = folder;
+    this.watcher = undefined;
+    if (folder !== undefined) {
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), LEARNED_FILE), false, false, true);
+      const events = [watcher.onDidCreate(() => this.schedule()), watcher.onDidChange(() => this.schedule())];
+      this.watcher = { dispose: () => [...events, watcher].forEach((item) => item.dispose()) };
+    }
   }
 
   private schedule(): void {
@@ -131,7 +160,8 @@ export class LessonKeeper implements vscode.Disposable {
   /** One after the other, because each one reads and changes the rules. */
   private inTurn(operation: (root: string) => Promise<void>): Promise<void> {
     this.running = this.running.then(async () => {
-      const root = this.session.state?.workspaceRoot;
+      // The folder of the project in the team folder.
+      const root = this.session.state?.handoverFolder;
       if (root === undefined || !vscode.workspace.isTrusted) {
         return;
       }
@@ -147,7 +177,7 @@ export class LessonKeeper implements vscode.Disposable {
   }
 
   private async find(root: string): Promise<Found | undefined> {
-    const content = await readIfPresent(await WorkspaceReader.open(root), LEARNED_FILE);
+    const content = await readTaskFile(root, LEARNED_FILE);
     return content === undefined ? undefined : { ...(await this.knowledge.learn(content)), version: hashText(content) };
   }
 
@@ -157,13 +187,22 @@ export class LessonKeeper implements vscode.Disposable {
     }
     this.user.requireIdle();
     await this.knowledge.install(selection);
+    let shared = true;
+    try {
+      await this.share(selection.packs.map(({ id }) => id));
+    } catch (error) {
+      shared = false;
+      this.logger.log("warn", "Learned fixes were not put into the team folder", { reason: error instanceof Error ? error.message : "unknown error" });
+    }
     await this.memory.update(SETTLED, version);
     this.setWaiting(0);
     this.logger.log("info", "Learned fixes saved", { fixes: lessons.length });
     await this.user.useChangedRules();
     void vscode.window
       .showInformationMessage(
-        `CIMP saved ${plural(lessons)} from Claude for every project. From now on, Auto-fix and the task lists use them.`,
+        shared
+          ? `CIMP saved ${plural(lessons)} from Claude in the team folder. From now on, Auto-fix and the task lists of the whole team use them.`
+          : `CIMP saved ${plural(lessons)} from Claude on this computer, but could not put them into the team folder. Run CIMP: Share Rules with Team when the folder is available.`,
         "Open Dashboard",
       )
       .then((choice) => (choice === undefined ? undefined : vscode.commands.executeCommand("cimp.openDashboard")));

@@ -495,7 +495,7 @@ function renderFinding(
     <div class="body">
       <p>${rule.description}</p>
       <p><strong>What to do:</strong> ${rule.transformation.guidance}</p>
-      ${solutions.map((item) => html`<p><strong>Solved before:</strong> ${item}</p>`)}
+      ${solutions.map((item) => html`<p><strong>Known solution:</strong> ${item}</p>`)}
       ${answer && html`<p><strong>Answer from Claude:</strong> ${answer.note ?? (answer.mark === "person" ? "A person has to decide." : "Done.")}${isOutdated(finding, answer) && ` ${plural(answer.changedFiles.length, "file")} changed since, so check again.`}</p>`}
       ${
         evidence.length > 0

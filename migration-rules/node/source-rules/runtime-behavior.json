@@ -830,23 +830,10 @@
     {
       "id": "crypto-gcm-tag-length",
       "title": "Decrypts with a cipher",
-      "appliesTo": [
-        "DEP0182"
-      ],
-      "guidance": "For GCM with authentication tags shorter than 16 bytes, set authTagLength. Other ciphers are not affected.",
+      "appliesTo": ["DEP0182", "DEP0090"],
+      "guidance": "For GCM with authentication tags shorter than 16 bytes, set authTagLength. Tags must have 4, 8 or 12 to 16 bytes. Other ciphers are not affected.",
       "patterns": [
-        {
-          "match": {
-            "kind": "member",
-            "module": "crypto",
-            "names": [
-              "createDecipheriv",
-              "Decipheriv"
-            ],
-            "use": "any"
-          },
-          "certainty": "possible"
-        }
+        {"match":{"kind":"member","module":"crypto","names":["createDecipheriv","Decipheriv"],"use":"any"},"certainty":"possible"}
       ]
     },
     {
@@ -873,23 +860,10 @@
     {
       "id": "dns-lookup-options",
       "title": "Uses dns.lookup()",
-      "appliesTo": [
-        "DEP0153"
-      ],
-      "guidance": "Check the types of the options: family is 0, 4 or 6, and all and verbatim are booleans.",
+      "appliesTo": ["DEP0153", "DEP0118"],
+      "guidance": "Check the types of the options: family is 0, 4 or 6, and all and verbatim are booleans. Check that the host name cannot be empty or missing.",
       "patterns": [
-        {
-          "match": {
-            "kind": "member",
-            "module": "dns",
-            "names": [
-              "lookup",
-              "promises.lookup"
-            ],
-            "use": "any"
-          },
-          "certainty": "possible"
-        }
+        {"match":{"kind":"member","module":"dns","names":["lookup","promises.lookup"],"use":"any"},"certainty":"possible"}
       ]
     }
   ]

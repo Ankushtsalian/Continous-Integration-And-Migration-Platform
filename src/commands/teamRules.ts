@@ -173,6 +173,35 @@ export class TeamRules implements vscode.Disposable {
     });
   }
 
+  /**
+   * Puts the given packs into the team folder without asking, for fixes that the developer
+   * already agreed to keep. Packs that the folder already has in another version stay as
+   * they are, because somebody chose that version. Throws if the folder cannot be written.
+   */
+  public async publish(packIds: readonly string[]): Promise<void> {
+    const folder = this.folder;
+    if (folder === undefined || packIds.length === 0) {
+      return;
+    }
+    const team = new TeamFolder(folder);
+    const content = await team.read();
+    if (!content) {
+      throw new Error("The team folder cannot be opened.");
+    }
+    const wanted = new Set(packIds);
+    const candidates = findShareable(content, this.knowledge.imported).filter(
+      ({ item, replaces }) => wanted.has(item.id) && replaces.length === 0,
+    );
+    for (const { item } of candidates) {
+      await team.write(item.id, item.document, []);
+      const { known, declined } = this.memory();
+      await this.remember({ known: { ...known, [item.id]: hashDocument(item.document) }, declined });
+    }
+    if (candidates.length > 0) {
+      this.logger.log("info", "Learned fixes put into the team folder", { packs: candidates.length });
+    }
+  }
+
   public async share(): Promise<void> {
     const folder = await this.requireFolder();
     if (folder === undefined) {

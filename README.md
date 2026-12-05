@@ -17,12 +17,14 @@ New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
   - Version declarations that must change, with proposed values.
   - Installed packages whose own `engines` range excludes the target.
   - What CIMP does not know, stated in every plan.
-- **Finds affected code** with a JavaScript and TypeScript parser, not text search. 136 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
-- **Proposes code changes** for 65 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
+- **Finds affected code** with a JavaScript and TypeScript parser, not text search. 166 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
+- **Proposes code changes** for 75 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
 - **Scans one file or folder.** Type a path in the dashboard, or right-click it in the Explorer. The lists of changes then show only that path, and Auto-fix above them changes only that path.
 - **Shares rules in a team** through a folder in OneDrive, SharePoint, a network drive or another Git repository. Nothing is added to your project, and CIMP itself uses no network.
 - **Works in the editor.** Outdated code is underlined while you type, and the light bulb (`Ctrl+.`) updates one place or the whole file. `source.fixAll.cimp` does it on save.
 - **Hands the rest to Claude Code.** One button prepares a short task list with a check that Claude repeats until everything is done. CIMP stays offline: you start Claude Code, which sends the code it reads to Anthropic.
+- **Knows every deprecation without an assistant.** Every deprecated or removed Node.js API that can appear in code has an automatic fix or a known solution, which the dashboard, the plan and the editor show. Removed functions such as `crypto.createCipher()`, `tls.parseCertString()` and `process.assert()` are replaced by a function with the same result, so existing encrypted data stays readable. Claude is needed only for what differs in each project.
+- **Keeps everything for Claude in the team folder.** A handover needs the team folder, for example in SharePoint. The task list and the fixes that Claude writes down go into `projects/<project>` there, and CIMP puts each saved fix into the team folder itself, so the whole team learns from it. Your project gets no extra folder.
 - **Remembers what Claude found.** You agree to this once, before the first handover. Then a fix becomes an automatic change for every project, so Claude is asked only once. Fixes that differ in each place become a known solution for the next task list. Answers are kept until the code changes.
 - **Proposes configuration changes** for version files, `package.json`, Dockerfiles, Compose, CI and deployment files. It replaces only the version number, and only where that changes exactly the intended declaration.
 - **Applies approved changes safely.** It asks for confirmation, saves the original files outside the project, and changes all files or none.
@@ -111,7 +113,7 @@ A fix passes only if the tests ran on the target version, load the changed file,
 ## Safety
 
 - CIMP makes no network requests and sends no telemetry.
-- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. A Quick Fix changes the open editor, and you save it. A handover to Claude Code creates the folder `.cimp`. It changes only existing files in the open folder, brings back files that Claude deleted if you roll back, and refuses if a file differs from what you reviewed.
+- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. A Quick Fix changes the open editor, and you save it. A handover to Claude Code adds nothing to your project: the task list goes into the team folder. It changes only existing files in the open folder, brings back files that Claude deleted if you roll back, and refuses if a file differs from what you reviewed.
 - Original files and the history are kept in VS Code's storage folder for CIMP on your computer, outside the project. They are copies of your source code. They stay there until you delete the migration from the history.
 - It never opens files that may hold secrets, such as `.env`, `.npmrc` and private keys. This includes source files named like `secrets.js` or `credentials.ts`, and everything in folders named `secrets` or `credentials`. It lists them by name only.
 - It opens the JavaScript and TypeScript files of the analyzed packages, except type declarations, minified files, build output and `node_modules`. Code is parsed, never run. Reports and logs name files, lines and APIs, but never quote your code.
@@ -159,6 +161,8 @@ npm run package       # creates cimp-0.16.0.vsix
 ```
 
 Press `F5` to open an Extension Development Host with CIMP loaded.
+
+To add knowledge during development, put it into the bundled packs, so that migrations later need no assistant: a detector and a fix in `source-rules/api-usage.json` or `source-rules/deprecations.json`, or else a known solution in the `solutions` of `source-rules/deprecations.json`. A test fails for any deprecation in code that has neither. To share knowledge after a release, put rule packs into the team folder in SharePoint instead.
 
 To add rules, put a JSON rule pack in `migration-rules/node`; no code change is needed. `compatibility/runtime-behavior.json` is maintained by hand. `compatibility/runtime-behavior-10-14.json`, `compatibility/runtime-behavior-26.json` and the packs in `source-rules` are also maintained by hand. Each source rule needs a folder in `test/fixtures/source-rules` with `input`, `negative` and, if it proposes changes, `expected` files. The other packs are generated. `test/fixtures/end-to-end` has complete projects before and after a migration.
 

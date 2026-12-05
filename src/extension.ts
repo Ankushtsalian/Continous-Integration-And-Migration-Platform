@@ -28,6 +28,7 @@ import { selectMigrationScope, selectMigrationStrategy } from "./commands/planOp
 import { importRulePacks, removeRulePack, type RuleUser } from "./commands/rulePacks";
 import { scanFileOrFolder } from "./commands/scanPath";
 import { TeamRules } from "./commands/teamRules";
+import { handoverFolder } from "./core/handoff/answers";
 import { overrideSourceVersion, selectTargetVersion } from "./commands/selectVersions";
 import type { RuleCompiler, SourceAnalyzer, SyntaxChecker } from "./core/contracts";
 import { HandoverTracker } from "./core/migration-executor/HandoverTracker";
@@ -110,6 +111,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     runStore,
     validator: new ProjectValidator(syntax),
     logger,
+    // Read when a project is analyzed, after `team` exists.
+    handoverFolder: (workspaceRoot) => (team.folder === undefined ? undefined : handoverFolder(team.folder, workspaceRoot)),
   });
 
   const tree = new MigrationTreeProvider(session);
@@ -133,8 +136,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
       }
     },
   };
-  const lessons = new LessonKeeper(session, knowledge, ruleUser, context.workspaceState, logger);
   const team = new TeamRules(knowledge, ruleUser, context.globalState, logger);
+  const lessons = new LessonKeeper(session, knowledge, ruleUser, context.workspaceState, logger, (ids) => team.publish(ids));
   const analyzeAndCheckTeam = async (): Promise<void> => {
     await analyze();
     void team.check();

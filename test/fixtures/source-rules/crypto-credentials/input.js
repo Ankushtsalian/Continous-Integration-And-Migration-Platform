@@ -1,2 +1,3 @@
 const api = require('crypto');
-api.createCredentials(options); // manual
+api.createCredentials(options);
+new api.Credentials(); // manual

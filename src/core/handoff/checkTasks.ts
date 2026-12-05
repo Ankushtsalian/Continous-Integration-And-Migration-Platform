@@ -1,5 +1,5 @@
 import type { SourceUsage } from "../../models/sourceAnalysis";
-import { GUIDE_FILE, LEARNED_FILE, TASK_FOLDER } from "./answers";
+import { GUIDE_FILE, LEARNED_FILE } from "./answers";
 import type { SourceRule } from "../../models/sourceRule";
 import { contains } from "../path-scan/pathScan";
 
@@ -23,6 +23,8 @@ export function checkTasks(
   problems: readonly string[],
   /** Migration rules for which a reusable fix was written down, or a reason why not. */
   covered: ReadonlySet<string>,
+  /** The folder of the task list, as the assistant reads it. */
+  folder = ".",
 ): TaskCheck {
   const tasks = taskFile.split(/\r?\n/).flatMap((line) => {
     const [, box, id, ruleId] = TASK.exec(line) ?? [];
@@ -57,7 +59,7 @@ export function checkTasks(
   if (unwritten.length > 0) {
     return {
       done: false,
-      output: `WRITE DOWN in ${TASK_FOLDER}/${LEARNED_FILE}, as ${TASK_FOLDER}/${GUIDE_FILE} says: ${unwritten.map(({ id, ruleId }) => `${id} ${ruleId}`).join(", ")}`,
+      output: `WRITE DOWN in ${folder}/${LEARNED_FILE}, as ${folder}/${GUIDE_FILE} says: ${unwritten.map(({ id, ruleId }) => `${id} ${ruleId}`).join(", ")}`,
     };
   }
   if (finished) {

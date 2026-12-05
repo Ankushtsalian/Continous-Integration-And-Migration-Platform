@@ -13,8 +13,11 @@ import { choice, identifier, releases, RulePackError, text, texts } from "./fiel
 
 const LEVELS = ["high", "medium", "low"] as const;
 const ARGUMENT_KINDS: readonly ArgumentKind[] = ["string", "number", "array", "object", "function", "unknown"];
-/** A literal, or an object with one number. */
-const LITERAL = /^(?:true|false|\d+|'[^'\\]*'|\{ [A-Za-z]+: \d+ \})$/;
+/**
+ * A literal, an object with one number, or the callback that throws an error, which
+ * functions of fs used when there was no callback.
+ */
+const LITERAL = /^(?:true|false|\d+|'[^'\\]*'|\{ [A-Za-z]+: \d+ \}|\(error\) => \{ if \(error\) throw error; \})$/;
 const COMPARISON = /^[A-Za-z][\w.]* === [A-Za-z][\w.]*$/;
 /** `String($1)` or `(name) => $1(!name)`. */
 const WRAPPER = /^(?:[A-Z]\w*\(\$1\)|\(([a-z]\w*)\) => \$1\(!\1\))$/;

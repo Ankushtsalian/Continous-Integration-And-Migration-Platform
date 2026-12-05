@@ -54,10 +54,10 @@ test("changing the target changes the plan's code changes without reading files 
 
 test("findings separate used, unused, possible and unknown", async (context) => {
   const { session } = await open(context, {
-    "src/a.js": "const crypto = require('crypto');\ncrypto.createCipher('a', 'b');\nresponse._headers;\n",
+    "src/a.js": "const crypto = require('crypto');\nconsole.log(crypto.DEFAULT_ENCODING);\nresponse._headers;\n",
   });
   session.setTarget("26");
-  assert.equal(statusOf(session, "DEP0106-removed"), "affected");
+  assert.equal(statusOf(session, "DEP0091-removed"), "affected");
   assert.equal(statusOf(session, "DEP0066-removed"), "review");
   assert.equal(statusOf(session, "DEP0022-removed"), undefined, "os.tmpDir was removed in 14");
   assert.equal(statusOf(session, "DEP0045-removed"), "not-found");
@@ -66,7 +66,7 @@ test("findings separate used, unused, possible and unknown", async (context) => 
   // Only possible, so it can be changed automatically but has a high risk.
   assert.deepEqual(session.state.codeChanges.map(({ change }) => [change.line, change.risk]), [[3, "high"]]);
   assert.deepEqual(stage.manualCodeTasks.map(({ file, line, api }) => [file, line, api]), [
-    ["src/a.js", 2, "crypto.createCipher"],
+    ["src/a.js", 2, "crypto.DEFAULT_ENCODING"],
   ]);
 });
 

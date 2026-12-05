@@ -92,6 +92,9 @@ async function createPlanner(packs, sourcePacks) {
   return { assessor, registry, planner: new RuleBasedMigrationPlanner(registry, assessor) };
 }
 
+/** Where task lists go in tests that do not write them. Tests that write them choose their own. */
+const testHandoverFolder = (root) => path.join(os.tmpdir(), "cimp-test-team", "projects", path.basename(root));
+
 async function createSession({ storage = path.join(os.tmpdir(), "cimp-no-history"), ...overrides } = {}) {
   const catalog = await LocalReleaseCatalog.load(catalogPath);
   const { assessor, planner, registry } = await createPlanner();
@@ -111,6 +114,7 @@ async function createSession({ storage = path.join(os.tmpdir(), "cimp-no-history
     handovers: new HandoverTracker(runStore, logger),
     validator: new ProjectValidator(syntax),
     logger,
+    handoverFolder: testHandoverFolder,
     ...overrides,
   });
   return { session, logs };

@@ -186,13 +186,14 @@ function renderCode(lines: string[], stage: MigrationStage, reviewed: ReadonlyMa
   }
 }
 
-function renderFinding({ rule, status, evidence, explanation }: Finding): string {
+function renderFinding({ rule, status, evidence, explanation, solutions = [] }: Finding): string {
   const releases = rule.effectiveIn.join(", ");
   const [reference = ""] = rule.references;
   const parts = [
     `- **${escapeMarkdown(plain(rule.title))}** (since ${releases})`,
     `  ${escapeMarkdown(rule.description)}`,
     `  *What to do:* ${escapeMarkdown(rule.transformation.guidance)}`,
+    ...solutions.map((item) => `  *Known solution:* ${escapeMarkdown(item)}`),
     ...(status === "affected" ? [`  *To undo:* ${escapeMarkdown(rule.rollback)}`] : []),
     evidence.length > 0
       ? `  *Evidence:* ${evidence

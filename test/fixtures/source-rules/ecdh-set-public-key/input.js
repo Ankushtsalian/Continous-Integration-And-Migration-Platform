@@ -1,0 +1,1 @@
+ecdh.setPublicKey(key); // possible

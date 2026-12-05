@@ -130,7 +130,7 @@ A pattern can describe an automatic replacement with `fix`: an `action`, `risk`,
 | `{ kind: "helper", code }` | Uses a function with the same arguments, and adds its `code` to the file. Needs a `member` match with `use: "any"`. Not for TypeScript files |
 | `{ kind: "add-new" }`, `{ kind: "remove-call" }` | Adds `new`, or removes a call without effect |
 
-A source rule pack can also have `solutions`, a list of `{ appliesTo, text }`. The dashboard and the task lists for Claude show the text with the rule. CIMP creates such packs itself from fixes that Claude found. Their ids start with `learned/`.
+A source rule pack can also have `solutions`, a list of `{ appliesTo, text }`. The dashboard, the migration plan and the task lists for Claude show the text with the rule as a known solution. The bundled pack `deprecations.json` has one for every deprecation that no rule can change safely. CIMP creates such packs itself from fixes that Claude found. Their ids start with `learned/`.
 
 The built-in packs in `migration-rules/node/source-rules` have an example of each.
 
@@ -156,4 +156,5 @@ Good to know:
 - CIMP keeps its own copy, so accepted rules work without the folder.
 - If two people save the same rule at the same time, OneDrive can keep two files. CIMP shows both versions. Take over the right one, and then share it to replace both.
 - A rule that you took over from the team is not replaced by a later answer of Claude. Remove it first if you want your own.
+- Fixes that Claude wrote down during a handover are put into the folder by themselves, as soon as CIMP saved them. The task lists for Claude are kept there too, in `projects`, one folder for each project.
 - Everyone with edit permission can share rules. CIMP tests learned fixes on their example again, but only you can decide whether a rule is right.

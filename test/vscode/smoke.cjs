@@ -113,7 +113,11 @@ exports.run = async () => {
   vscode.window.showInformationMessage = async (message) => void questions.push(message);
   try {
     // Claude Code is not installed in this profile, so the command waits in a terminal.
-    const taskFile = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, ".cimp", "tasks.md");
+    // The work for Claude lives in the team folder, and not in the project.
+    const team = require("node:fs").mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "cimp-team-"));
+    await vscode.commands.executeCommand("cimp.selectTeamRulesFolder", team);
+    await vscode.commands.executeCommand("cimp.refreshAnalysis");
+    const taskFile = vscode.Uri.file(require("node:path").join(api.getState().handoverFolder, "tasks.md"));
     const readTasks = () => vscode.workspace.fs.readFile(taskFile).then((bytes) => Buffer.from(bytes).toString("utf8"));
 
     // A file that nobody handed over waits for a review, also when the message is never answered.
@@ -163,6 +167,28 @@ exports.run = async () => {
     await until(() => knows(2));
     await until(() => questions.length > 0);
     assert.deepEqual(questions.filter((text) => !/^CIMP saved 1 fix from Claude/.test(text)), []);
+    assert.match(questions.find((text) => /^CIMP saved/.test(text)), /in the team folder/);
+    const shared = require("node:fs").readdirSync(team).filter((name) => name.startsWith("learned_"));
+    assert.equal(shared.length, 2, "both saved fixes are in the team folder for everyone");
+    assert.ok(!require("node:fs").existsSync(require("node:path").join(vscode.workspace.workspaceFolders[0].uri.fsPath, ".cimp")), "nothing in the project");
+
+    // Fixes that were removed come back after the next handover, also when Claude leaves learned.json as it is.
+    const fsSync = require("node:fs");
+    for (const name of shared) {
+      const { id } = JSON.parse(fsSync.readFileSync(require("node:path").join(team, name), "utf8"));
+      await vscode.commands.executeCommand("cimp.removeRulePack", id);
+      fsSync.rmSync(require("node:path").join(team, name));
+    }
+    await until(() => !knows(1) && !knows(2));
+    vscode.window.showInformationMessage = async (message, options, ...items) => {
+      questions.push(message);
+      return [options, ...items].find((item) => ["Continue", "Continue with Claude"].includes(item));
+    };
+    await vscode.commands.executeCommand("cimp.fixWithClaude");
+    await vscode.commands.executeCommand("cimp.refreshAnalysis");
+    await until(() => knows(1) && knows(2));
+    await until(() => fsSync.readdirSync(team).filter((name) => name.startsWith("learned_")).length === 2);
+    vscode.window.showInformationMessage = async (message) => void questions.push(message);
 
     // Whatever changes after the handover can be reviewed and taken back.
     const handover = () => api.getState().runs.find((item) => item.author === "claude");

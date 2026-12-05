@@ -24,12 +24,12 @@ test("unsaved text is checked against the plan, with one hint for each place", a
     [
       [3, "breaking", "low"],
       [4, "breaking", "high"],
-      [6, "breaking", undefined],
+      [6, "breaking", "high"],
     ],
     "two deprecations of url.parse give one hint",
   );
   assert.match(found[0].message, /^Node\.js 26: .*Quick Fix: Replace util\.isBoolean\(\)/);
-  assert.match(found[2].message, /createCipheriv/);
+  assert.match(found[2].message, /Quick Fix: Replace crypto\.createCipher\(\).*existing data stays readable/);
   assert.match(applyChanges(text, found.flatMap((hint) => hint.change ?? [])), /typeof x === 'boolean';\nnew URL\(a\)\.port;/);
 
   const later = await hints("util.toUSVString(x);".replace(/^/, "const util = require('util');"), "26", "sequential");

@@ -5,7 +5,7 @@ import type { ProjectLinks } from "../../models/sourceAnalysis";
 import { unique } from "../../utils/guards";
 import { hashText } from "../../utils/hash";
 import { uniqueFindings } from "../reporting/releaseImpact";
-import { GUIDE_FILE, LEARNED_FILE, TASK_FOLDER } from "./answers";
+import { GUIDE_FILE, LEARNED_FILE, shownPath } from "./answers";
 
 export const CHECK_FILE = "check.cjs";
 const DEFAULT_FILE = "tasks.md";
@@ -45,6 +45,8 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
   if (state.planning.status !== "ready") {
     return undefined;
   }
+  // Without a team folder the list is only counted: the command asks for the folder before it writes.
+  const folder = state.handoverFolder === undefined ? "<team folder>" : shownPath(state.handoverFolder);
   const plan = state.planning.plans[state.planning.selected];
   // Work for a later stage could break the version that the project moves to first.
   const [stage] = plan.stages;
@@ -64,7 +66,8 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
     return undefined;
   }
   const file = fileName(ruleId, path);
-  const check = `node ${TASK_FOLDER}/${CHECK_FILE}${file === DEFAULT_FILE ? "" : ` ${file}`}`;
+  // Quoted, because the team folder often has spaces, as in "OneDrive - Company".
+  const check = `node "${folder}/${CHECK_FILE}"${file === DEFAULT_FILE ? "" : ` ${file}`}`;
   let number = 0;
   const answered = single
     ? []
@@ -76,7 +79,7 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
     `<!-- cimp-tasks scope=${single ? "all" : "manual"}${path === undefined ? "" : ` path=${encodeURIComponent(path)}`} -->`,
     `# ${versionsOf(stage)}: ${count === 1 ? "1 task" : `${count} tasks`}`,
     "",
-    ...instructions(state, stage, check),
+    ...instructions(state, stage, check, folder),
     ...(path === undefined || path === ""
       ? []
       : [`- Work only in \`${oneLine(path).replaceAll("`", "'")}\`. Change another file only if your fix would break it.`]),
@@ -99,7 +102,7 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
     file,
     content: lines.join("\n"),
     count,
-    prompt: `Read ${TASK_FOLDER}/${file} and follow it. Work through the tasks until the command ${check} prints DONE.`,
+    prompt: `Read ${folder}/${file} and follow it. Work through the tasks until its check prints DONE.`,
   };
 }
 
@@ -198,12 +201,12 @@ function bulkSections(state: MigrationSessionState, stage: Stage): Section[] {
   ];
 }
 
-function instructions({ metadata }: MigrationSessionState, stage: Stage, check: string): string[] {
+function instructions({ metadata }: MigrationSessionState, stage: Stage, check: string, folder: string): string[] {
   const { analyzedPackages, packageManifest } = metadata;
   const scripts = ["build", "lint", "test"].filter((name) => packageManifest.scripts.includes(name));
   const folders = analyzedPackages.map((directory) => directory || "the root");
   return [
-    `Make this project work on Node.js ${stage.to.text} without changing what it does. This file is your memory: keep progress here, not in the chat.`,
+    `Make this project work on Node.js ${stage.to.text} without changing what it does. This file is your memory: keep progress here, not in the chat. It is in the team folder of CIMP, outside the project, and so are the files next to it. Do not create them in the project.`,
     "",
     "## Loop",
     "",
@@ -218,7 +221,7 @@ function instructions({ metadata }: MigrationSessionState, stage: Stage, check: 
     scripts.length > 0
       ? `Then run the scripts ${scripts.join(", ")} where they exist (packages: ${folders.join(", ")}). Fix what your changes broke. At most 3 rounds.`
       : "Then say that the project has no tests, and name what to try by hand.",
-    `Before DONE, write down every fix of a known place in ${TASK_FOLDER}/${LEARNED_FILE}, so that CIMP makes it without you next time. Read ${TASK_FOLDER}/${GUIDE_FILE} once for this. It is easiest if you plan the fix as one function with the arguments of the old API. The check tests the file.`,
+    `Before DONE, write down every fix of a known place in ${folder}/${LEARNED_FILE}, so that CIMP makes it without you next time, in every project of the team. Read ${folder}/${GUIDE_FILE} once for this. It is easiest if you plan the fix as one function with the arguments of the old API. The check tests the file.`,
     "End with at most 8 lines: what changed, what needs a person, and test results.",
     "",
     "## Rules",
@@ -259,7 +262,7 @@ function findingTask(
   const target = "target" in rule.detection && places.length === 0 ? ` About: ${oneLine(rule.detection.target)}.` : "";
   return {
     id: rule.id,
-    text: `${rule.severity}: ${oneLine(rule.title)}. ${oneLine(advice, maximum)}.${target}${listed === "" ? "" : ` At: ${listed}${more}${callers === "" ? "" : `.${callers}`}`}${solutions.map((item) => ` Solved before: ${oneLine(item, MAX_SOLUTION)}.`).join("")}`,
+    text: `${rule.severity}: ${oneLine(rule.title)}. ${oneLine(advice, maximum)}.${target}${listed === "" ? "" : ` At: ${listed}${more}${callers === "" ? "" : `.${callers}`}`}${solutions.map((item) => ` Known solution: ${oneLine(item, listed === "" ? maximum : MAX_SOLUTION)}.`).join("")}`,
   };
 }
 

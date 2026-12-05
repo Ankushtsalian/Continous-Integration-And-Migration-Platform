@@ -11,9 +11,10 @@ const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js"
 const { ImportedPackStore } = require("../../out/rules/imported/ImportedPackStore.js");
 const { KnowledgeBase } = require("../../out/rules/imported/KnowledgeBase.js");
 const { loadKnowledge } = require("../../out/rules/loader/rulePackLoader.js");
+const { handoverFolder } = require("../../out/core/handoff/answers.js");
 const { createSession, repositoryRoot, rulesPath, temporaryWorkspace } = require("../helpers.cjs");
 
-const MANUAL = 'const crypto = require("crypto");\nmodule.exports = (key) => crypto.createCipher("aes192", key);\n';
+const MANUAL = 'const crypto = require("crypto");\nmodule.exports = (key) => crypto.DEFAULT_ENCODING || "aes192" + key;\n';
 const PROJECT = {
   "package.json": JSON.stringify({ name: "app", scripts: { test: "node test.js" } }),
   ".nvmrc": "14.21.3",
@@ -23,10 +24,12 @@ const PROJECT = {
 
 async function prepare(context, files = PROJECT) {
   const root = await temporaryWorkspace(context, files);
-  const { session } = await createSession();
+  // The team folder, as OneDrive or SharePoint would synchronize it.
+  const team = await temporaryWorkspace(context, {});
+  const { session } = await createSession({ handoverFolder: (workspaceRoot) => handoverFolder(team, workspaceRoot) });
   await session.analyze(root);
   session.setTarget("24");
-  return { root, session };
+  return { root, session, folder: session.state.handoverFolder };
 }
 
 const program = (root) => ({
@@ -34,13 +37,13 @@ const program = (root) => ({
   script: path.join(repositoryRoot, "dist", "check.js"),
   storage: path.join(root, "no-packs"),
 });
-const runCheck = (root, ...args) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [".cimp/check.cjs", ...args], { cwd: root, encoding: "utf8" });
+const runCheck = (folder, ...args) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(folder, "check.cjs"), ...args], { encoding: "utf8" });
   assert.equal(stderr, "");
   return { status, stdout };
 };
-const tick = (root, file, mark, pattern = /- \[ \]/g) => {
-  const target = path.join(root, ".cimp", file);
+const tick = (folder, file, mark, pattern = /- \[ \]/g) => {
+  const target = path.join(folder, file);
   fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace(pattern, `- [${mark}]`));
 };
 
@@ -52,7 +55,7 @@ test("the list has what needs attention, and leaves automatic changes to CIMP", 
   assert.doesNotMatch(content, /aes192/, "source code is not copied");
   assert.equal(content.match(/^- \[ \] T\d+ /gm).length, count);
   // The prompt goes through a link and a shell.
-  assert.match(prompt, /^[\w ./,-]+$/);
+  assert.match(prompt, /^[\w :./,-]+$/);
   assert.ok(prompt.length < 200 && content.length < 25_000, "small enough to stay cheap");
 });
 
@@ -88,56 +91,55 @@ test("text from a project cannot add tasks or lines", async (context) => {
 });
 
 test("the check says DONE only when the code agrees with the ticked boxes", async (context) => {
-  const { root, session } = await prepare(context);
+  const { root, session, folder } = await prepare(context);
   const list = createTaskList(session.state);
-  await writeTaskFolder(root, list, program(root));
-  assert.equal(fs.readFileSync(path.join(root, ".cimp", ".gitignore"), "utf8"), "*\n");
+  await writeTaskFolder(folder, root, list, program(root));
+  assert.deepEqual(fs.readdirSync(root).sort(), Object.keys(PROJECT).map((name) => name.split("/")[0]).filter((name, index, all) => all.indexOf(name) === index).sort(), "nothing is added to the project");
+  assert.ok(list.content.includes(`node "${folder.replaceAll("\\", "/")}/check.cjs"`));
 
-  const start = runCheck(root);
+  const start = runCheck(folder);
   assert.equal(start.status, 1);
   assert.match(start.stdout, /^NEXT T1 [^\n]+src\/manual\.js:2/);
 
-  tick(root, list.file, "x");
-  const tooEarly = runCheck(root);
+  tick(folder, list.file, "x");
+  const tooEarly = runCheck(folder);
   assert.equal(tooEarly.status, 1);
   assert.match(tooEarly.stdout, /^STILL THERE T1 /);
 
   fs.writeFileSync(path.join(root, "src/manual.js"), "module.exports = (;\n");
-  assert.match(runCheck(root).stdout, /^SYNTAX ERROR src\/manual\.js:1/);
+  assert.match(runCheck(folder).stdout, /^SYNTAX ERROR src\/manual\.js:1/);
 
   fs.writeFileSync(path.join(root, "src/manual.js"), "module.exports = () => undefined;\n");
-  const unwritten = runCheck(root);
+  const unwritten = runCheck(folder);
   assert.equal(unwritten.status, 1);
-  assert.match(unwritten.stdout, /^WRITE DOWN in \.cimp\/learned\.json.*: T1 DEP0106-removed\n$/);
-  fs.writeFileSync(path.join(root, ".cimp/learned.json"), '[{ "rule": "DEP0106-removed", "match": {} }]');
-  assert.match(runCheck(root).stdout, /^LESSON 1 /);
-  fs.writeFileSync(path.join(root, ".cimp/learned.json"), '[{ "rule": "DEP0106-removed", "skip": "The code was not used." }]');
-  const done = runCheck(root);
+  assert.match(unwritten.stdout, /^WRITE DOWN in .+\/projects\/[^/]+\/learned\.json, as .*: T1 DEP0091-removed\n$/);
+  fs.writeFileSync(path.join(folder, "learned.json"), '[{ "rule": "DEP0091-removed", "match": {} }]');
+  assert.match(runCheck(folder).stdout, /^LESSON 1 /);
+  fs.writeFileSync(path.join(folder, "learned.json"), '[{ "rule": "DEP0091-removed", "skip": "The code was not used." }]');
+  const done = runCheck(folder);
   assert.equal(done.status, 0);
   assert.match(done.stdout, /^DONE\. /);
 
-  // The folder is not part of the project.
-  await session.analyze(root);
-  assert.ok(session.state.metadata.files.sourceFiles.every((file) => !file.startsWith(".cimp")));
+  assert.ok(!fs.existsSync(path.join(root, ".cimp")), "the project has no task folder");
 });
 
 test("a task for a person does not stop the loop", async (context) => {
-  const { root, session } = await prepare(context);
+  const { root, session, folder } = await prepare(context);
   const list = createTaskList(session.state);
-  await writeTaskFolder(root, list, program(root));
-  tick(root, list.file, "!", /- \[ \](?= T1 )/);
-  tick(root, list.file, "x");
-  const { status, stdout } = runCheck(root);
+  await writeTaskFolder(folder, root, list, program(root));
+  tick(folder, list.file, "!", /- \[ \](?= T1 )/);
+  tick(folder, list.file, "x");
+  const { status, stdout } = runCheck(folder);
   assert.equal(status, 0);
   assert.match(stdout, /1 need a person: T1/);
 });
 
 test("answers are kept until the code or the versions change", async (context) => {
-  const { root, session } = await prepare(context);
+  const { root, session, folder } = await prepare(context);
   const list = createTaskList(session.state);
-  await writeTaskFolder(root, list, program(root));
-  tick(root, list.file, "x");
-  const target = path.join(root, ".cimp", list.file);
+  await writeTaskFolder(folder, root, list, program(root));
+  tick(folder, list.file, "x");
+  const target = path.join(folder, list.file);
   fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace("`openssl-3`", "`openssl-3` (not used (really))"));
   await session.analyze(root);
   assert.equal(session.state.answers.get("openssl-3").note, "not used (really)");
@@ -181,16 +183,30 @@ test("a fix that Claude wrote down becomes an automatic change, if its example w
   const restarted = await create();
   assert.deepEqual(await restarted.load(), []);
   assert.deepEqual(restarted.registry.solutionsFor(finding.rule.id).toSorted(), ["Derive the key first.", "Use the other function."]);
-  const result = await new SourceCodeAnalyzer(restarted.registry.sourceRules).analyzeText("a.js", PROJECT["src/manual.js"]);
+  // In TypeScript the bundled fix cannot add its function, so only the learned one works there.
+  const result = await new SourceCodeAnalyzer(restarted.registry.sourceRules).analyzeText("a.ts", 'const crypto = require("crypto");\ncrypto.createCipher("aes192", key);\n');
   assert.equal(result.changes.length, 1);
+  assert.match(result.changes[0].sourceRuleId, /^learned\//);
   assert.equal(result.changes[0].risk, "high", "a lesson cannot lower its risk");
   assert.ok(result.usages.every(({ changeId }) => changeId), "the bundled rule no longer asks for manual work");
 });
 
-test("a task folder that leads out of the workspace is refused", async (context) => {
+test("a team folder inside the project is refused, and so is a path that a shell changes", async (context) => {
   const { root, session } = await prepare(context);
-  const outside = await temporaryWorkspace(context, { "keep.txt": "x" });
-  fs.symlinkSync(outside, path.join(root, ".cimp"), "junction");
-  await assert.rejects(writeTaskFolder(root, createTaskList(session.state), program(root)), /outside the workspace/);
-  assert.deepEqual(fs.readdirSync(outside), ["keep.txt"]);
+  await assert.rejects(writeTaskFolder(path.join(root, "team", "projects", "app"), root, createTaskList(session.state), program(root)), /inside the project/);
+  assert.ok(!fs.existsSync(path.join(root, "team")), "nothing is created in the project");
+  assert.throws(() => handoverFolder("C:\\Users\\$me\\OneDrive", root), /character that a shell changes/);
+  const other = handoverFolder("/team", path.join(path.dirname(root), "other", path.basename(root)));
+  assert.notEqual(handoverFolder("/team", root), other, "projects with the same name get their own folder");
+});
+
+test("without a team folder the work for Claude is still counted, so the dashboard shows the button", async (context) => {
+  const root = await temporaryWorkspace(context, PROJECT);
+  const { session } = await createSession({ handoverFolder: () => undefined });
+  await session.analyze(root);
+  session.setTarget("24");
+  assert.equal(session.state.handoverFolder, undefined);
+  assert.ok(createTaskList(session.state).count > 0);
+  const page = renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } });
+  assert.match(JSON.stringify(page), /with Claude/);
 });

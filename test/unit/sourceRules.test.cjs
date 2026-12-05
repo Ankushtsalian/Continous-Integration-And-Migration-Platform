@@ -158,3 +158,51 @@ test("replacements behave like the original on this Node.js version", async () =
   await run("a.js", exists, ["file"], [__filename]);
   await run("a.js", exists, ["file"], [path.join(__dirname, "missing")]);
 });
+
+test("every deprecation in code has an automatic fix or a known solution, so it needs no assistant", async () => {
+  const { registry } = await createPlanner();
+  const missing = registry.rules.filter(
+    (rule) =>
+      rule.detection.kind === "source-code" &&
+      /^DEP\d{4}-/.test(rule.id) &&
+      !registry.sourceRulesFor(rule.id).some(({ patterns }) => patterns.some(({ fix }) => fix)) &&
+      registry.solutionsFor(rule.id).length === 0,
+  );
+  assert.deepEqual(missing.map(({ id }) => id), []);
+});
+
+test("replacements of removed crypto and tls functions give what the old ones gave", () => {
+  const run = (code) => {
+    const transformed = applyChanges(code, transform("a.js", code, rules).changes);
+    assert.notEqual(transformed, code);
+    const module = { exports: undefined };
+    new Function("require", "module", transformed)(require, module);
+    return module.exports;
+  };
+  // Made with `openssl enc -<cipher> -md md5 -nosalt`, which derives the key like crypto.createCipher().
+  for (const [cipher, password, encrypted] of [
+    ["aes-256-cbc", "secret", "fb091339ac4f735d3ede96500ecedf2fcb55289d76214a1117bbf4a0f197a418"],
+    ["aes-128-ecb", "pässword", "8114948afb45dc8dad331afcc09957899505e679d0a1c5850b6c764bf296b88b"],
+    ["aes-256-ctr", "secret", "3295189f8f63b8b37f5c8308d9616022f56c127b62985cf1"],
+  ]) {
+    const values = JSON.stringify([cipher, password, encrypted]);
+    assert.equal(
+      run(`const crypto = require('crypto');\nconst [cipher, password] = ${values};\nconst c = crypto.createCipher(cipher, password);\nmodule.exports = Buffer.concat([c.update('hello world, stored data'), c.final()]).toString('hex');`),
+      encrypted,
+      cipher,
+    );
+    assert.equal(
+      run(`const crypto = require('crypto');\nconst [cipher, password, data] = ${values};\nconst d = crypto.createDecipher(cipher, password);\nmodule.exports = Buffer.concat([d.update(data, 'hex'), d.final()]).toString();`),
+      "hello world, stored data",
+      cipher,
+    );
+  }
+  assert.deepEqual(
+    { ...run("const tls = require('tls');\nmodule.exports = tls.parseCertString('C=US\\nOU=a\\nOU=b\\nCN=x=y\\n=z');") },
+    { C: "US", OU: ["a", "b"], CN: "x=y" },
+  );
+  assert.deepEqual(
+    run("const crypto = require('crypto');\nmodule.exports = [crypto._toBuf('é'), crypto._toBuf('ff', 'hex'), crypto._toBuf(7)];"),
+    [Buffer.from("é"), Buffer.from([255]), 7],
+  );
+});

@@ -1,8 +1,10 @@
 /**
  * A small program for assistants such as Claude Code: says which tasks of a list in
- * `.cimp` are left. Runs without VS Code, reads only, and uses no network.
+ * the team folder are left. Runs without VS Code, reads only, and uses no network.
  *
  *   node check.js <workspace> <task file> <CIMP storage>
+ *
+ * The task file is a full path. The files next to it belong to the same task list.
  */
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -11,7 +13,7 @@ import { readRuleModule } from "./codemod/readRuleModule";
 import { testExample } from "./codemod/testExample";
 import { SourceCodeAnalyzer } from "./codemod/SourceCodeAnalyzer";
 import { checkTasks, type TaskCheck } from "./core/handoff/checkTasks";
-import { LEARNED_FILE, readIfPresent, TASK_FOLDER } from "./core/handoff/answers";
+import { LEARNED_FILE, readTaskFile, shownPath } from "./core/handoff/answers";
 import { CHECK_FILE } from "./core/handoff/claudeTasks";
 import { ProjectDiscovery } from "./core/project-discovery/ProjectDiscovery";
 import { WorkspaceAccessError, WorkspaceReader } from "./core/workspace/WorkspaceReader";
@@ -20,7 +22,7 @@ import { KnowledgeBase } from "./rules/imported/KnowledgeBase";
 import { loadKnowledge } from "./rules/loader/rulePackLoader";
 
 export async function check(workspace: string, taskFile: string, storage: string, rules: string): Promise<TaskCheck> {
-  const folder = path.join(workspace, TASK_FOLDER);
+  const folder = path.dirname(path.resolve(taskFile));
   const tasks = await readFile(path.join(folder, path.basename(taskFile)), "utf8");
   const logger = { log: (): void => undefined };
   const knowledge = new KnowledgeBase(
@@ -58,16 +60,16 @@ export async function check(workspace: string, taskFile: string, storage: string
       }
     }
   }
-  const learned = await readIfPresent(files, LEARNED_FILE);
+  const learned = await readTaskFile(folder, LEARNED_FILE);
   let covered: ReadonlySet<string> = new Set();
   if (learned !== undefined) {
     const result = await knowledge.learn(learned);
     ({ covered } = result);
     for (const { lesson, reason } of result.problems) {
-      problems.push(`LESSON ${lesson} in ${TASK_FOLDER}/${LEARNED_FILE}: ${reason}`);
+      problems.push(`LESSON ${lesson} in ${LEARNED_FILE}: ${reason}`);
     }
   }
-  return checkTasks(tasks, usages, (ruleId) => registry.sourceRulesFor(ruleId), problems, covered);
+  return checkTasks(tasks, usages, (ruleId) => registry.sourceRulesFor(ruleId), problems, covered, shownPath(folder));
 }
 
 async function main([workspace, taskFile, storage]: readonly string[]): Promise<void> {
