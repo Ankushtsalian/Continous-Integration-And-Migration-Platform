@@ -264,26 +264,34 @@ exports.run = async () => {
     const hasRule = () => JSON.stringify(api.getState().planning).includes('"acme-client"');
     assert.ok(hasRule(), questions.at(-1));
 
-    // Team rules: share the pack, lose it, and get it back from the folder.
+    // Team rules: the folder and this computer stay the same in both directions, without questions.
     const teamFolder = fs.mkdtempSync(path.join(os.tmpdir(), "cimp-smoke-team-"));
     const { showQuickPick } = vscode.window;
-    const isAcme = (item) => item.candidate?.item.id === "acme-rules" || item.offer?.file.id === "acme-rules";
-    vscode.window.showQuickPick = async (items) => items.filter(isAcme);
-    vscode.window.showInformationMessage = async (message, options, ...items) =>
-      (questions.push(message), options?.modal ? items.find((item) => ["Share", "Use Rules"].includes(item)) : undefined);
+    vscode.window.showInformationMessage = async (message) => void questions.push(message);
+    const acmeFile = () => fs.readdirSync(teamFolder).find((name) => name.startsWith("acme-rules"));
+    const waitFor = async (condition) => {
+      for (let attempt = 0; attempt < 150 && !condition(); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.ok(condition(), questions.join(" | "));
+    };
     try {
       await vscode.commands.executeCommand("cimp.selectTeamRulesFolder", teamFolder);
-      assert.ok(questions.some((text) => /team folder is ready/.test(text)), questions.join(" | "));
-      await vscode.commands.executeCommand("cimp.shareRules");
-      assert.ok(questions.some((text) => /put 1 rule into the team folder/.test(text)), questions.join(" | "));
-      assert.equal(fs.readdirSync(teamFolder).length, 1);
+      assert.ok(questions.some((text) => /team folder is ready.*shared/.test(text)), questions.join(" | "));
+      assert.ok(acmeFile(), "the pack of this computer is in the folder at once");
+      const shared = fs.readFileSync(path.join(teamFolder, acmeFile()), "utf8");
+
+      // Removed here: also removed from the folder.
       await vscode.commands.executeCommand("cimp.removeRulePack", "acme-rules");
       assert.ok(!hasRule());
+      await waitFor(() => acmeFile() === undefined);
+
+      // Put into the folder by somebody else: used here.
+      fs.writeFileSync(path.join(teamFolder, "from-a-colleague.json"), shared);
+      await waitFor(() => hasRule());
+      assert.ok(questions.some((text) => /took over rules from your team folder: 1 rule received/.test(text)), questions.join(" | "));
       await vscode.commands.executeCommand("cimp.getTeamRules");
-      assert.ok(questions.some((text) => /rules of your team are active/.test(text)), questions.join(" | "));
-      assert.ok(hasRule());
-      await vscode.commands.executeCommand("cimp.getTeamRules");
-      assert.ok(questions.some((text) => /You have all usable rules/.test(text)), questions.join(" | "));
+      assert.match(questions.at(-1), /are the same/);
     } finally {
       vscode.window.showQuickPick = showQuickPick;
       fs.rmSync(teamFolder, { recursive: true, force: true });

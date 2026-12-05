@@ -1,172 +1,280 @@
 # CIMP: Node.js Runtime Modernization
 
-CIMP (Continuous Intelligence & Modernization Platform) is a VS Code extension that helps you move a Node.js application from its current Node.js version to any version you choose. It works entirely offline.
+**Move a Node.js application to any newer Node.js version, safely and offline, from inside VS Code.**
 
-**Version 0.16.0 covers all five planned phases.** It detects your Node.js version, lets you select a target, creates a migration plan, proposes code and configuration changes, applies the ones you approve, validates the result with your own tools, and can roll everything back. A dashboard shows the whole migration on one page.
+CIMP (Continuous Intelligence & Modernization Platform) is a VS Code extension. It detects which Node.js version your project uses, plans the upgrade to the version you choose, fixes affected code and configuration, validates the result with your own tools, and can roll everything back.
 
-New to VS Code extensions? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
+![VS Code](https://img.shields.io/badge/VS%20Code-1.90%2B-007ACC?logo=visualstudiocode)
+![Node.js](https://img.shields.io/badge/Node.js-4%20to%2026-339933?logo=nodedotjs)
+![Offline](https://img.shields.io/badge/network-none-success)
+![Rules](https://img.shields.io/badge/rules-496-blue)
 
-## What it does
+New to VS Code extensions? Start with **[GETTING-STARTED.md](GETTING-STARTED.md)**.
 
-- **Detects the source version** from `package.json` (`engines`, `devEngines`, `volta`), `.nvmrc`, `.node-version`, `.tool-versions`, Dockerfiles, Docker Compose, CI configuration, and Serverless, AWS SAM and App Engine files. CI support covers GitHub Actions, GitLab, Azure Pipelines, CircleCI, Bitbucket and Travis.
-- **Reports conflicts instead of guessing.** If files disagree, or declare only a range, CIMP shows the evidence and asks you to set the version.
-- **Accepts any target version:** `22`, `22.15`, `22.15.0` or a codename such as `Jod`. For each target it shows support status, whether the release exists, whether it is installed on your machine, and which release lines lie in between.
-- **Plans the migration** across every release in between, using 496 bundled rules:
-  - Deprecated and removed APIs, changed behavior and defaults, removed command-line flags, and native addon compatibility.
-  - Two strategies: **direct** (one upgrade) or **sequential** (a stop at each LTS release). You can compare them side by side.
-  - Version declarations that must change, with proposed values.
-  - Installed packages whose own `engines` range excludes the target.
-  - What CIMP does not know, stated in every plan.
-- **Finds affected code** with a JavaScript and TypeScript parser, not text search. 166 source rules recognize removed, deprecated and changed Node.js APIs through `require`, `import`, destructuring and aliases.
-- **Proposes code changes** for 75 of those rules, for example `new Buffer('x')` to `Buffer.from('x')`. Each proposal has a before and after view, a risk, and its own approval. Comments and formatting outside the changed expression stay as they are.
-- **Scans one file or folder.** Type a path in the dashboard, or right-click it in the Explorer. The lists of changes then show only that path, and Auto-fix above them changes only that path.
-- **Shares rules in a team** through a folder in OneDrive, SharePoint, a network drive or another Git repository. Nothing is added to your project, and CIMP itself uses no network.
-- **Works in the editor.** Outdated code is underlined while you type, and the light bulb (`Ctrl+.`) updates one place or the whole file. `source.fixAll.cimp` does it on save.
-- **Hands the rest to Claude Code.** One button prepares a short task list with a check that Claude repeats until everything is done. CIMP stays offline: you start Claude Code, which sends the code it reads to Anthropic.
-- **Knows every deprecation without an assistant.** Every deprecated or removed Node.js API that can appear in code has an automatic fix or a known solution, which the dashboard, the plan and the editor show. Removed functions such as `crypto.createCipher()`, `tls.parseCertString()` and `process.assert()` are replaced by a function with the same result, so existing encrypted data stays readable. Claude is needed only for what differs in each project.
-- **Keeps everything for Claude in the team folder.** A handover needs the team folder, for example in SharePoint. The task list and the fixes that Claude writes down go into `projects/<project>` there, and CIMP puts each saved fix into the team folder itself, so the whole team learns from it. Your project gets no extra folder.
-- **Remembers what Claude found.** You agree to this once, before the first handover. Then a fix becomes an automatic change for every project, so Claude is asked only once. Fixes that differ in each place become a known solution for the next task list. Answers are kept until the code changes.
-- **Proposes configuration changes** for version files, `package.json`, Dockerfiles, Compose, CI and deployment files. It replaces only the version number, and only where that changes exactly the intended declaration.
-- **Applies approved changes safely.** It asks for confirmation, saves the original files outside the project, and changes all files or none.
-- **Rolls back** a whole migration or single files. A file that you edited afterwards is reported and never overwritten. An interrupted migration is detected and can be undone.
-- **Validates** syntax, remaining API use, dependencies, types, lint, build and tests, with the tools already in your project. Build and tests count only on the target Node.js version.
-- **Tells new failures from old ones.** If you run the project's checks before the migration, a later validation says what the migration broke and what was broken already.
-- **Follows APIs across your files.** If one file passes `util` or `util.isArray` on to others, CIMP finds and fixes the right place.
-- **Learns how far to trust a fix.** Each change shows why its confidence is high or low. Results of your tests raise or lower it, and the risk decides which changes ask for their own confirmation.
-- **Covers Claude's work.** CIMP saves your files before a handover to Claude Code, shows what changed, and can roll it back.
-- **Leaves unsafe cases to you.** If CIMP cannot prove that a change keeps the meaning, it lists the place, the reason and what to do.
-- **Shows everything in a dashboard:** versions and evidence, a chart of the changes in each release, breaking changes, proposals with approval, the plan, validation results and the migration history.
-- **Accepts your own rules** from local JSON, JavaScript or TypeScript files. See [RULE-PACKS.md](RULE-PACKS.md).
-- **Describes the project:** structure, development tools, Node.js runtime flags and likely native dependencies.
+## Contents
+
+- [Highlights](#highlights)
+- [Quick start](#quick-start)
+- [How a migration works](#how-a-migration-works)
+- [Claude Code and the team folder](#claude-code-and-the-team-folder)
+- [Commands](#commands)
+- [Reading the results](#reading-the-results)
+- [Safety](#safety)
+- [Known limits](#known-limits)
+- [Development](#development)
+- [Documentation](#documentation)
+
+## Highlights
+
+| | |
+| --- | --- |
+| **Offline** | No network requests and no telemetry. Code is parsed, never run. |
+| **Knows Node.js** | 496 bundled rules for deprecated and removed APIs, changed behavior and defaults, removed flags and native addons. |
+| **Understands code** | 166 source rules find Node.js APIs with a real JavaScript and TypeScript parser, through `require`, `import`, destructuring, aliases and across files. |
+| **Fixes code** | 75 rules propose automatic changes, for example `new Buffer('x')` to `Buffer.from('x')`. Every deprecation that can appear in code has an automatic fix or a known solution. |
+| **Safe to try** | Applies only what you approve, keeps the original files, and rolls back a whole migration or single files. |
+| **Learns** | What Claude Code solves once becomes an automatic fix for every project of your team. |
+
+## Quick start
+
+1. Install the extension: in VS Code, open **Extensions**, select **...** > **Install from VSIX...** and choose `cimp-<version>.vsix`.
+2. Open your Node.js project and run **CIMP: Open Dashboard**.
+3. Select a target version, such as `22`, `22.15.0` or `Jod`.
+4. Review the plan, then select **Auto-fix**, or approve changes one by one and select **Apply Approved Changes**.
+5. Run **CIMP: Validate Project**. If you do not like the result, run **CIMP: Roll Back Migration**.
+
+## How a migration works
+
+```text
+Detect  ─►  Plan  ─►  Change  ─►  Validate  ─►  Keep or roll back
+```
+
+### 1. Detect
+
+CIMP reads the Node.js version from `package.json` (`engines`, `devEngines`, `volta`), `.nvmrc`, `.node-version`, `.tool-versions`, Dockerfiles, Docker Compose, CI files (GitHub Actions, GitLab, Azure Pipelines, CircleCI, Bitbucket, Travis) and Serverless, AWS SAM and App Engine files. If they disagree, CIMP shows the evidence and asks you instead of guessing.
+
+It also describes the project: structure, development tools, runtime flags and likely native dependencies.
+
+### 2. Plan
+
+- Accepts any target version, and shows its support status, whether it exists, and whether it is installed on your machine.
+- Covers every release in between, with two strategies: **direct** (one upgrade) or **sequential** (a stop at each LTS release). You can compare them side by side.
+- Lists version declarations to change, installed packages whose `engines` exclude the target, and what CIMP does not know.
+
+### 3. Change
+
+- **Code:** each proposal has a before and after view, a risk, a confidence with its reason, and its own approval. Formatting and comments outside the changed expression stay as they are.
+- **Configuration:** version files, `package.json`, Dockerfiles, Compose, CI and deployment files. Only the version number changes.
+- **In the editor:** outdated code is underlined while you type. The light bulb (`Ctrl+.`) fixes one place or the whole file, and `source.fixAll.cimp` does it on save.
+- **One path only:** right-click a file or folder and select **CIMP: Scan File or Folder**.
+- Changes are written to all files or to none, after one confirmation. Removed functions such as `crypto.createCipher()` are replaced by code with the same result, so existing encrypted data stays readable.
+
+### 4. Validate
+
+Syntax, remaining API use, dependencies, types, lint, build and tests, with the tools already in your project. Build and tests count only on the target Node.js version. Run **Check Before Migration** first, and CIMP tells new failures from old ones.
+
+### 5. Keep or roll back
+
+Original files are kept outside the project. A rollback never overwrites a file that you edited afterwards, and an interrupted migration can be recovered.
+
+## Claude Code and the team folder
+
+What CIMP cannot change safely can go to [Claude Code](https://claude.com/claude-code).
+
+1. Select **Fix ... open issues with Claude** in the dashboard. CIMP first offers its own automatic fixes, which cost nothing.
+2. CIMP writes a short task list and a check program into the **team folder**, and opens Claude Code. Your project gets no extra files.
+3. Claude works until the check prints `DONE`, and writes down every reusable fix.
+4. CIMP tests each fix on its example, saves it, and shares it. From then on it is an automatic fix for everyone, so Claude is asked only once.
+5. **Review Claude's Changes** shows every difference and lets you keep or roll back.
+
+The team folder is any folder that your team synchronizes, for example in OneDrive or SharePoint. Select it with **CIMP: Select Team Rules Folder**.
+
+```text
+<team folder>/
+├── learned_DEP0053_02f77de5236d-97feb15a.json   ← shared rule packs
+├── acme-rules-1a2b3c4d.json
+└── projects/
+    └── my-api-8a4d28bc/                          ← one folder for each project
+        ├── tasks.md
+        ├── check.cjs
+        ├── lessons.md
+        └── learned.json
+```
+
+CIMP keeps your rule packs and the team folder the same, **in both directions and by itself**: at startup, after each analysis, a few seconds after either side changes, and every 5 minutes. If both sides changed a pack, the newer change wins. An empty or partly synchronized folder never removes your rules. See [RULE-PACKS.md](RULE-PACKS.md#share-rules-with-your-team).
+
+> [!NOTE]
+> CIMP itself stays offline. Claude Code sends the code it reads to Anthropic and uses your Claude plan. Everyone who can open the team folder can read the task lists: they name files and lines, but contain no code.
 
 ## Commands
 
+All commands start with **CIMP:** in the Command Palette (`Ctrl+Shift+P`).
+
+<details>
+<summary><strong>Analysis and planning</strong></summary>
+
 | Command | Purpose |
 | --- | --- |
-| CIMP: Open Dashboard | See and control the whole migration on one page |
-| CIMP: Analyze Workspace | Scan the project |
-| CIMP: Select Team Rules Folder | Choose the folder through which your team shares rules |
-| CIMP: Share Rules with Team | Copy your rules, and fixes from Claude, to that folder |
-| CIMP: Get Team Rules | Review and take over the rules of your team |
-| CIMP: Scan File or Folder | See and fix only what the migration changes in one path |
-| CIMP: Refresh Analysis | Scan again and keep your selections |
-| CIMP: Select Target Node.js Version | Choose or type a target; does not rescan |
-| CIMP: Override Source Node.js Version | Set the source version yourself |
-| CIMP: Clear Source Version Override | Return to the detected version |
-| CIMP: Show Migration Plan | Open the plan for the selected strategy |
-| CIMP: Select Migration Strategy | Choose direct or sequential |
-| CIMP: Select Migration Scope | Limit the plan to runtime, configuration or dependencies |
-| CIMP: Compare Direct and Sequential Plans | See both strategies side by side |
-| CIMP: Approve All Low and Medium Risk Changes | Approve what is still undecided; high-risk changes need individual approval |
-| CIMP: Preview Approved Changes | See all approved changes as diffs |
-| CIMP: Prepare npm Install in a Terminal | Type `npm install` into a terminal for each package with an old lockfile. You start it |
-| CIMP: Auto-Fix All Changes | Approve and apply every automatic change of every risk in one step, after one confirmation |
-| CIMP: Apply Approved Changes | Write the approved changes to your files, after confirmation |
-| CIMP: Check Before Migration | Run the project's checks before any change, to compare with later |
-| CIMP: Validate Project | Choose and run checks |
-| CIMP: Review Claude's Changes | See what changed since the handover, then validate, keep or roll back |
-| CIMP: Show Validation Report | Open the results |
-| CIMP: Show Validation Output | Open the output of the tools that ran |
-| CIMP: Roll Back Migration | Restore the files of a migration |
-| CIMP: Recover Interrupted Migration | Restore or keep files after a crash |
-| CIMP: Import Rule Packs | Add your own rules from local files |
-| CIMP: Remove Rule Pack | Remove imported rules |
-| CIMP: Show Discovery Report | Open the full report |
-| CIMP: Show Output | Open the log |
+| Open Dashboard | See and control the whole migration on one page |
+| Analyze Workspace | Scan the project |
+| Refresh Analysis | Scan again and keep your selections |
+| Scan File or Folder | See and fix only what the migration changes in one path |
+| Select Target Node.js Version | Choose or type a target. Does not scan again |
+| Override Source Node.js Version | Set the source version yourself |
+| Clear Source Version Override | Return to the detected version |
+| Show Migration Plan | Open the plan for the selected strategy |
+| Select Migration Strategy | Choose direct or sequential |
+| Select Migration Scope | Limit the plan to runtime, configuration or dependencies |
+| Compare Direct and Sequential Plans | See both strategies side by side |
+| Show Discovery Report | Open the full report |
 
-To preview, approve, reject or reset a single change, use the **Code changes** and **Configuration changes** sections of the CIMP view. To compare a migrated file with its original or restore it, or to delete a migration from the history, use **Migration history**. The dashboard has the same controls.
+</details>
 
-## How to read a plan
+<details>
+<summary><strong>Changes, validation and rollback</strong></summary>
+
+| Command | Purpose |
+| --- | --- |
+| Approve All Low and Medium Risk Changes | Approve what is still undecided. High-risk changes need their own approval |
+| Preview Approved Changes | See all approved changes as diffs |
+| Auto-Fix All Changes | Approve and apply every automatic change after one confirmation |
+| Apply Approved Changes | Write the approved changes to your files, after confirmation |
+| Prepare npm Install in a Terminal | Type `npm install` into a terminal for each package with an old lockfile. You start it |
+| Check Before Migration | Run the project's checks before any change, to compare with later |
+| Validate Project | Choose and run checks |
+| Show Validation Report | Open the results |
+| Show Validation Output | Open the output of the tools that ran |
+| Roll Back Migration | Restore the files of a migration |
+| Recover Interrupted Migration | Restore or keep files after a crash |
+| Review Claude's Changes | See what changed since the handover, then validate, keep or roll back |
+
+</details>
+
+<details>
+<summary><strong>Rules and team</strong></summary>
+
+| Command | Purpose |
+| --- | --- |
+| Import Rule Packs | Add your own rules from local JSON, JavaScript or TypeScript files |
+| Remove Rule Pack | Remove imported rules |
+| Select Team Rules Folder | Choose the folder that your team shares |
+| Share Rules with Team | Synchronize with the team folder now. CIMP also does it by itself |
+| Get Team Rules | The same, and says whether both sides are the same |
+| Show Output | Open the log |
+
+</details>
+
+Single changes can be previewed, approved, rejected or reset in the **Code changes** and **Configuration changes** sections of the CIMP view, or in the dashboard.
+
+## Reading the results
+
+<details>
+<summary><strong>Plan</strong></summary>
 
 | Group | Meaning |
 | --- | --- |
 | Automatic code changes | Proposals for you to preview and decide on |
-| Code to change by hand | Places in your code that CIMP found but cannot change safely |
+| Code to change by hand | Places that CIMP found but cannot change safely |
 | Found in this project | A project file or your code shows that the change applies |
-| Needs your review | CIMP cannot decide, for example because it depends on your servers, or only a property name matches |
-| Not checked | CIMP has no source rule for it, or could not read every source file. Check these yourself |
-| Checked, no use found | CIMP looked and found no direct use. Installed packages and computed names are not covered |
+| Needs your review | CIMP cannot decide, for example because only a property name matches |
+| Not checked | No source rule, or not every source file could be read. Check these yourself |
+| Checked, no use found | No direct use found. Installed packages and computed names are not covered |
 
-## How to read a validation
+</details>
+
+<details>
+<summary><strong>Validation</strong></summary>
 
 | Result | Meaning |
 | --- | --- |
 | Passed | The check ran and found no problem. It does not prove that the application works |
 | Failed | The check found a problem, could not finish, or the tool is broken |
-| Warning | Look at the detail. The check found something that may matter, or could not see everything |
+| Warning | The check found something that may matter, or could not see everything |
 | Not available | Not checked, for example because the target Node.js version is not installed |
 | Manual verification required | Only you can check it, or you did not select it |
 
-After **Check Before Migration**, failures are also marked **new** or **as before**. The earlier check uses the source version of Node.js if it is installed, or else the target version. If a tool does not name its problems, as most test runners do not, CIMP can say that it failed before too, but not whether the same tests fail.
+After **Check Before Migration**, failures are also marked **new** or **as before**. If a tool does not name its problems, as most test runners do not, CIMP can say that it failed before, but not whether the same tests fail.
 
-## How confidence works
+</details>
+
+<details>
+<summary><strong>Confidence</strong></summary>
 
 | What CIMP sees | Effect |
 | --- | --- |
 | Only a name matches | Low confidence |
 | No test file loads the changed file | At most medium confidence |
-| Something failed after the same fix that did not fail before | Low confidence and high risk, until the fix passes more often than it fails |
-| A fix learned from Claude passed the tests in 3 migrations and never failed, and tests load the file | High confidence, and medium instead of high risk |
+| A fix failed where it did not fail before | Low confidence and high risk, until it passes more often than it fails |
+| A fix learned from Claude passed in 3 migrations, never failed, and tests load the file | High confidence, and medium instead of high risk |
 
-A fix passes only if the tests ran on the target version, load the changed file, and the file is exactly as CIMP wrote it. "Load" means through `import` or `require` from a test file. CIMP does not measure coverage. Deleting a migration from the history also deletes what CIMP learned from it.
+A fix passes only if the tests ran on the target version, load the changed file through `import` or `require`, and the file is exactly as CIMP wrote it. CIMP does not measure coverage.
+
+</details>
 
 ## Safety
 
-- CIMP makes no network requests and sends no telemetry.
-- It changes files only when you run **Auto-fix**, **Apply Approved Changes** or a rollback, and confirm. A Quick Fix changes the open editor, and you save it. A handover to Claude Code adds nothing to your project: the task list goes into the team folder. It changes only existing files in the open folder, brings back files that Claude deleted if you roll back, and refuses if a file differs from what you reviewed.
-- Original files and the history are kept in VS Code's storage folder for CIMP on your computer, outside the project. They are copies of your source code. They stay there until you delete the migration from the history.
-- It never opens files that may hold secrets, such as `.env`, `.npmrc` and private keys. This includes source files named like `secrets.js` or `credentials.ts`, and everything in folders named `secrets` or `credentials`. It lists them by name only.
-- It opens the JavaScript and TypeScript files of the analyzed packages, except type declarations, minified files, build output and `node_modules`. Code is parsed, never run. Reports and logs name files, lines and APIs, but never quote your code.
-- Apart from source files, it opens only the configuration files listed above, each analyzed `package.json`, and the npm or pnpm lockfiles. For an npm 6 lockfile, or without a readable one, it also opens the `package.json` and `binding.gyp` of installed packages in `node_modules`.
-- It never installs packages. The **Run npm install** and **Run npm rebuild** buttons only type the command into a terminal. If you press Enter, npm itself uses the network.
-- During an analysis it runs one program: `node --version`, using the Node.js on your `PATH`. It will not run one that is inside the workspace, on a network share, or a version-manager shim.
-- A validation runs the project tools and scripts that you select, and nothing else. CIMP sets npm, Yarn and Corepack to offline so that they do not download packages. **Your own scripts can still use the network and write files**, exactly as if you ran them in a terminal.
-- Tool output appears only in the **CIMP Validation** output. Reports and logs hold counts, exit codes, error codes, and the files and lines they belong to.
-- Imported rule packs are read as data and never run. They apply to every project until you remove them.
-- The dashboard loads only two files that are part of CIMP. It cannot connect to anything, and can start only a fixed list of CIMP commands.
+- **No network.** CIMP makes no network requests and sends no telemetry. It never installs packages: the npm buttons only type the command into a terminal.
+- **Changes only with your confirmation**, through **Auto-fix**, **Apply Approved Changes** or a rollback. A Quick Fix changes the open editor, and you save it.
+- **Originals stay on your computer**, in VS Code's storage folder for CIMP, until you delete the migration from the history.
+- **Secrets are never opened.** Files such as `.env`, `.npmrc`, private keys, `secrets.js` and folders named `secrets` or `credentials` are listed by name only.
+- **Code is parsed, never run.** Reports and logs name files, lines and APIs, but never quote your code.
+- **One program during analysis:** `node --version`, from your `PATH`. Never one inside the workspace, on a network share, or a version-manager shim.
+- **Validation runs only the tools and scripts you select**, with npm, Yarn and Corepack set to offline. Your own scripts can still use the network and write files, as in a terminal.
+- **Rule packs are data.** Imported and shared packs are read and checked, never run.
+- **The dashboard** loads only files that are part of CIMP, cannot connect to anything, and can start only a fixed list of CIMP commands.
 
 ## Known limits
 
-- CIMP follows an API between files only if they name each other by relative paths and the export is plain, such as `exports.x = util.x`. It does not follow path aliases, packages of a monorepo, your own functions around an API, or computed names such as `util[name]`.
-- CIMP cannot tell who edited a file. Until you select **Keep Changes**, let CIMP change files itself, or a day has passed, your own edits count as changes since the handover to Claude. The rollback lists every file first.
-- Only source, configuration and lockfiles that CIMP knows are saved before a handover, up to 20 MB each and 200 MB together. A rollback does not delete files that Claude created.
-- Many changes in Node.js behavior have no source rule and are listed as not checked.
-- Source files over 1 MB, and files with syntax the parser does not accept, such as Flow types, are skipped and listed in the discovery report.
-- These configuration changes are left to you: version ranges such as `>=14 <16`, CI matrices, images pinned by digest, codenames such as `lts/fermium`, runtime flags, and `@types/node`, which needs your package manager.
+<details>
+<summary>Show the known limits</summary>
+
+- APIs are followed between files only through relative paths and plain exports such as `exports.x = util.x`. Not through path aliases, monorepo packages, wrapper functions or computed names such as `util[name]`.
+- Many changes in Node.js behavior have no source rule and are listed as not checked. Behavior knowledge is a reviewed selection for Node.js 10 to 26, deprecations cover 4 to 26, and removed flags 13 to 26.
+- Source files over 1 MB and syntax that the parser does not accept, such as Flow, are skipped and listed.
+- Left to you: version ranges such as `>=14 <16`, CI matrices, images pinned by digest, codenames such as `lts/fermium`, runtime flags and `@types/node`.
 - CIMP cannot check whether a Docker tag exists or a provider supports a runtime.
-- In a sequential plan, changes are applied one stage at a time. A change for a later stage can be applied earlier if its new code works at the next stop. After a stage, clear the kept source version to start the next one.
-- The kept source version is forgotten when VS Code reloads. Then set the source version yourself to see the remaining changes.
+- Plans cover upgrades only. Automatic changes do not convert between CommonJS and ES modules.
 - Files that are not UTF-8 or UTF-16 cannot be changed automatically.
-- Validation needs npm next to the Node.js runtime for scripts. The check of installed packages needs a `package-lock.json`.
-- Automatic changes do not convert between CommonJS and ES modules.
-- Jenkinsfiles, reusable workflow inputs and values that come from outside a file are reported as unresolved.
-- Plans cover upgrades only, not downgrades.
-- Knowledge of behavior changes is a reviewed selection for Node.js 10 to 26, not every changelog entry. Deprecations cover Node.js 4 to 26, and removed flags 13 to 26.
+- Functions that a fix adds are not added to TypeScript files.
+- Jenkinsfiles, reusable workflow inputs and values from outside a file are reported as unresolved.
 - Runtime flags are found in `package.json` scripts and Dockerfiles, not in shell scripts or server settings.
-- Yarn lockfiles do not record supported Node.js versions, so only direct dependencies installed in `node_modules` are checked. An npm 6 lockfile is complete only if its packages are installed.
-- A package whose `engines` range allows the target is not proven to work on it.
-- All packages of the open folder are analyzed together, with one source version. Packages in folders for tests, fixtures, examples and templates are left out.
+- Yarn lockfiles do not record supported Node.js versions, so only installed direct dependencies are checked. Validation needs npm next to the Node.js runtime, and the package check needs a `package-lock.json`.
+- A package whose `engines` allow the target is not proven to work on it.
+- All packages of the open folder are analyzed with one source version. Test, fixture, example and template folders are left out.
+- CIMP cannot tell who edited a file. Until you select **Keep Changes**, your own edits count as changes since the handover to Claude. Files that Claude created are not deleted by a rollback. Before a handover, files are saved up to 20 MB each and 200 MB together.
+- In a sequential plan, changes are applied one stage at a time. After a stage, clear the kept source version to start the next one.
+- Selections and the kept source version are forgotten when the VS Code window is closed or reloaded.
 - Release data is a snapshot from 2026-12-04. Newer versions are accepted but marked as unconfirmed.
-- Selections and decisions are kept until the VS Code window is closed or reloaded.
 
-## Develop
+</details>
 
-You need Node.js 22 or later and VS Code 1.90 or later.
+## Development
 
-```powershell
+Requires Node.js 22 or later and VS Code 1.90 or later.
+
+```bash
 npm install           # once; the only step that uses the network
 npm test              # build, then unit, fixture and offline tests
 npm run test:vscode   # smoke test in your installed VS Code
-npm run package       # creates cimp-0.16.0.vsix
+npm run package       # creates cimp-<version>.vsix
 ```
 
 Press `F5` to open an Extension Development Host with CIMP loaded.
 
-To add knowledge during development, put it into the bundled packs, so that migrations later need no assistant: a detector and a fix in `source-rules/api-usage.json` or `source-rules/deprecations.json`, or else a known solution in the `solutions` of `source-rules/deprecations.json`. A test fails for any deprecation in code that has neither. To share knowledge after a release, put rule packs into the team folder in SharePoint instead.
+**Adding knowledge.** Put it into the bundled packs, so that migrations need no assistant later:
 
-To add rules, put a JSON rule pack in `migration-rules/node`; no code change is needed. `compatibility/runtime-behavior.json` is maintained by hand. `compatibility/runtime-behavior-10-14.json`, `compatibility/runtime-behavior-26.json` and the packs in `source-rules` are also maintained by hand. Each source rule needs a folder in `test/fixtures/source-rules` with `input`, `negative` and, if it proposes changes, `expected` files. The other packs are generated. `test/fixtures/end-to-end` has complete projects before and after a migration.
+- A detector and a fix in `migration-rules/node/source-rules/api-usage.json` or `deprecations.json`, or else a known solution in the `solutions` of `deprecations.json`. A test fails for any deprecation in code that has neither.
+- Each source rule needs a folder in `test/fixtures/source-rules/<rule id>` with `input`, `negative` and, if it proposes changes, `expected` files.
+- Rule packs in `migration-rules/node` need no code change. `compatibility/runtime-behavior*.json` and the packs in `source-rules` are maintained by hand. The other packs are generated: download the files named at the top of `scripts/build-release-lines.mjs` and `scripts/build-knowledge.mjs`, and run both scripts.
+- `test/fixtures/end-to-end` has complete projects before and after a migration.
 
-To update the generated data, download the files named at the top of `scripts/build-release-lines.mjs` and `scripts/build-knowledge.mjs`, and run both scripts. See `CIMP-Architecture.md` in the source folder for the design.
-#   c i m p _  
- #   c i m p _  
- 
+To share knowledge after a release, put rule packs into the team folder instead.
+
+## Documentation
+
+| Document | For |
+| --- | --- |
+| [GETTING-STARTED.md](GETTING-STARTED.md) | A first migration, step by step |
+| [RULE-PACKS.md](RULE-PACKS.md) | Writing your own rules and sharing them with your team |
+| [CIMP-Architecture.md](CIMP-Architecture.md) | How CIMP is built |
+| [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) | Licenses of bundled software and data |

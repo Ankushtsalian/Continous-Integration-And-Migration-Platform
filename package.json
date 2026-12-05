@@ -2,7 +2,7 @@
   "name": "cimp",
   "displayName": "CIMP - Node.js Runtime Modernization",
   "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, migration planning, reviewed changes, validation, rollback and dashboard.",
-  "version": "0.17.3",
+  "version": "0.17.4",
   "private": true,
   "publisher": "cimp",
   "engines": {
@@ -267,7 +267,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Full path of a folder that your team shares, for example a synchronized OneDrive or SharePoint folder. **CIMP: Share Rules with Team** writes to it, and CIMP tells you about new rules in it. Leave it empty to share nothing."
+          "markdownDescription": "Full path of a folder that your team shares, for example a synchronized OneDrive or SharePoint folder. CIMP keeps your rule packs and this folder the same in both directions, by itself. Leave it empty to share nothing."
         }
       }
     },

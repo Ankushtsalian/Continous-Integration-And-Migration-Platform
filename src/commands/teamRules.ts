@@ -1,25 +1,20 @@
 import path from "node:path";
 import * as vscode from "vscode";
 import type { Logger } from "../core/contracts";
-import {
-  compareWithTeam,
-  findShareable,
-  type TeamComparison,
-  type TeamMemory,
-  type TeamOffer,
-} from "../rules/imported/compareWithTeam";
-import type { ImportedPack, KnowledgeBase } from "../rules/imported/KnowledgeBase";
-import { isLearned } from "../rules/imported/lessons";
-import { hashDocument, TeamFolder, type TeamContent } from "../rules/imported/TeamFolder";
+import { findShareable, type TeamMemory } from "../rules/imported/compareWithTeam";
+import type { KnowledgeBase } from "../rules/imported/KnowledgeBase";
 import { learnedPackId } from "../rules/imported/lessons";
+import { syncWithTeam, type SyncOutcome, type SyncResult } from "../rules/imported/syncWithTeam";
+import { hashDocument, TeamFolder } from "../rules/imported/TeamFolder";
 import { errorCode } from "../utils/guards";
 import type { RuleUser } from "./rulePacks";
 
 const SETTING = "teamRulesFolder";
 const MEMORY = "cimp.teamRules";
-const SCHEME = "cimp-team";
-const MAX_LISTED = 12;
-const MAX_TEXT = 300;
+/** Changes come in bursts, for example while OneDrive downloads several files. */
+const DELAY = 2_000;
+/** In case the folder watcher misses a change, as it can on network drives. */
+const INTERVAL = 5 * 60_000;
 const NOT_AVAILABLE =
   "The team folder cannot be opened. Check that it is synchronized, or select it again. Rules that you already use keep working.";
 
@@ -28,19 +23,18 @@ interface StoredMemory extends TeamMemory {
   readonly folder: string;
 }
 
-interface ReviewItem extends vscode.QuickPickItem {
-  readonly offer?: TeamOffer;
-  readonly remove?: ImportedPack;
-}
-
 /**
- * Shares rule packs through a folder that a program such as OneDrive synchronizes. CIMP
- * itself uses no network. Nothing is shared or used before the person agrees.
+ * Keeps the rule packs of this computer and the team folder the same, in both directions,
+ * whenever either side changes. A program such as OneDrive synchronizes the folder: CIMP
+ * itself uses no network. Every pack from the folder is checked like an imported one.
  */
 export class TeamRules implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
-  private readonly disposables: readonly vscode.Disposable[];
-  private readonly documents = new Map<string, string>();
+  private readonly disposables: vscode.Disposable[];
+  private watcher: vscode.Disposable | undefined;
+  private timer: NodeJS.Timeout | undefined;
+  private running: Promise<unknown> = Promise.resolve();
+  private syncing = false;
   private announced = "";
 
   public readonly onDidChange = this.changed.event;
@@ -51,17 +45,25 @@ export class TeamRules implements vscode.Disposable {
     private readonly memento: vscode.Memento,
     private readonly logger: Logger,
   ) {
+    const interval = setInterval(() => this.schedule(), INTERVAL);
     this.disposables = [
       this.changed,
-      vscode.workspace.registerTextDocumentContentProvider(SCHEME, {
-        provideTextDocumentContent: ({ path: name }) => this.documents.get(name) ?? "",
-      }),
+      { dispose: () => clearInterval(interval) },
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration(`cimp.${SETTING}`)) {
+          this.watch();
           this.changed.fire();
+          this.schedule();
+        }
+      }),
+      // What changes here goes to the team, unless the synchronization itself made the change.
+      knowledge.onDidChange(() => {
+        if (!this.syncing) {
+          this.schedule();
         }
       }),
     ];
+    this.watch();
   }
 
   public get folder(): string | undefined {
@@ -70,6 +72,8 @@ export class TeamRules implements vscode.Disposable {
   }
 
   public dispose(): void {
+    clearTimeout(this.timer);
+    this.watcher?.dispose();
     this.disposables.forEach((item) => item.dispose());
   }
 
@@ -93,91 +97,62 @@ export class TeamRules implements vscode.Disposable {
     await this.attempt("The team folder was not saved.", async () => {
       await vscode.workspace.getConfiguration("cimp").update(SETTING, folder, vscode.ConfigurationTarget.Global);
       this.logger.log("info", "Team rules folder selected");
-      const found = await this.compare();
-      if (!found) {
+      this.watch();
+      const result = await this.sync();
+      if (!result) {
         void vscode.window.showWarningMessage("The team folder cannot be opened. Select an existing folder with its full path.");
-      } else if (found.offers.some(({ isNews }) => isNews)) {
-        await this.review();
       } else {
-        void vscode.window.showInformationMessage("The team folder is ready. Use CIMP: Share Rules with Team to add your rules.");
-      }
-    });
-  }
-
-  /** Says once that there is something new. Never waits for the person. */
-  public async check(): Promise<void> {
-    if (this.folder === undefined) {
-      return;
-    }
-    try {
-      const found = await this.compare();
-      if (!found) {
-        this.logger.log("warn", "The team rules folder cannot be read");
-        return;
-      }
-      await this.remember(found.memory);
-      const news = found.offers.filter(({ isNews }) => isNews);
-      const key = [...news.map(({ file }) => file.hash), ...found.removed.map(({ id }) => id)].join();
-      if (key === "" || key === this.announced) {
-        return;
-      }
-      this.announced = key;
-      const idsOf = (offers: readonly TeamOffer[]): number => new Set(offers.map(({ file }) => file.id)).size;
-      const parts = [
-        { total: idsOf(news.filter(({ local }) => !local)), word: "new" },
-        { total: idsOf(news.filter(({ local }) => local)), word: "changed" },
-        { total: found.removed.length, word: "removed" },
-      ].flatMap(({ total, word }) => (total > 0 ? `${total} ${word}` : []));
-      void vscode.window
-        .showInformationMessage(`Rules from your team: ${parts.join(", ")}.`, "Review")
-        .then((choice) => (choice === undefined ? undefined : this.review()));
-    } catch (error) {
-      this.logger.log("error", "The team rules were not checked", {
-        reason: error instanceof Error ? error.message : "unknown error",
-      });
-    }
-  }
-
-  /** Shows every difference, also those that the person declined before. */
-  public async review(): Promise<void> {
-    if ((await this.requireFolder()) === undefined) {
-      return;
-    }
-    await this.attempt("The team rules were not taken over.", async () => {
-      const found = await this.compare();
-      if (!found) {
-        void vscode.window.showErrorMessage(NOT_AVAILABLE);
-        return;
-      }
-      const { offers, removed, content } = found;
-      warnAbout(content.problems.map(({ fileName, reason }) => `${fileName}: ${reason}`));
-      if (offers.length + removed.length === 0) {
-        await this.remember(found.memory);
-        void vscode.window.showInformationMessage("You have all usable rules of your team.");
-        return;
-      }
-      const items: ReviewItem[] = [...offers.map(describeOffer), ...removed.map(describeRemoved)];
-      const picked = await vscode.window.showQuickPick(items, {
-        canPickMany: true,
-        ignoreFocusOut: true,
-        matchOnDetail: true,
-        title: "Rules from Your Team",
-        placeHolder: "Choose what to take over. CIMP does not announce the rest again",
-      });
-      if (picked) {
-        await this.takeOver(
-          found,
-          picked.flatMap(({ offer }) => offer ?? []),
-          picked.flatMap(({ remove }) => remove ?? []),
+        void vscode.window.showInformationMessage(
+          `The team folder is ready. CIMP keeps your rules and the team's the same from now on${describe(result, ": ")}.`,
         );
       }
     });
   }
 
+  /** Runs one synchronization after the last of several changes. */
+  public schedule(): void {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.sync(), DELAY);
+  }
+
+  /** Synchronizes now, one run at a time. Undefined if there is no readable folder. */
+  public sync(): Promise<SyncResult | undefined> {
+    const next = this.running.then(() => this.syncNow());
+    this.running = next.catch(() => undefined);
+    return next.catch((error: unknown) => {
+      this.logger.log("error", "The team rules were not synchronized", { reason: error instanceof Error ? error.message : "unknown error" });
+      if (["EACCES", "EPERM", "EROFS"].includes(errorCode(error))) {
+        this.warnOnce(["CIMP may only read the team folder, so your rules were not put into it."]);
+      }
+      return undefined;
+    });
+  }
+
+  /** For the commands Share Rules with Team and Get Team Rules: synchronizes and says what happened. */
+  public async syncAndReport(): Promise<void> {
+    if (this.folder === undefined) {
+      const choice = await vscode.window.showInformationMessage(
+        "Select a folder that your team shares, for example in OneDrive or SharePoint.",
+        "Select Folder",
+      );
+      if (choice) {
+        await this.selectFolder(undefined);
+      }
+      return;
+    }
+    const result = await this.sync();
+    if (!result) {
+      void vscode.window.showErrorMessage(NOT_AVAILABLE);
+    } else {
+      void vscode.window.showInformationMessage(
+        total(result) === 0 ? "Your rules and the rules of your team are the same." : `Synchronized with your team${describe(result, ": ")}.`,
+      );
+    }
+  }
+
   /**
-   * Puts the given packs into the team folder without asking, for fixes that the developer
-   * already agreed to keep. Packs that the folder already has in another version stay as
-   * they are, because somebody chose that version. Throws if the folder cannot be written.
+   * Puts the given packs into the team folder now, for fixes that were just learned.
+   * Throws if the folder cannot be written, so that the caller can say so.
    */
   public async publish(packIds: readonly string[]): Promise<void> {
     const folder = this.folder;
@@ -190,13 +165,11 @@ export class TeamRules implements vscode.Disposable {
       throw new Error("The team folder cannot be opened.");
     }
     const wanted = new Set(packIds);
-    const candidates = findShareable(content, this.knowledge.imported).filter(
-      ({ item, replaces }) => wanted.has(item.id) && replaces.length === 0,
-    );
-    for (const { item } of candidates) {
+    const candidates = findShareable(content, this.knowledge.imported).filter(({ item }) => wanted.has(item.id));
+    for (const { item, replaces } of candidates) {
       // The same fix under its name from before 0.17.3 is replaced, so the folder has it once.
       const older = content.files.filter(({ id }) => id !== item.id && learnedPackId(id) === item.id);
-      await team.write(item.id, item.document, older);
+      await team.write(item.id, item.document, [...replaces, ...older]);
       const { known, declined } = this.memory();
       await this.remember({ known: { ...known, [item.id]: hashDocument(item.document) }, declined });
     }
@@ -205,167 +178,72 @@ export class TeamRules implements vscode.Disposable {
     }
   }
 
-  public async share(): Promise<void> {
-    const folder = await this.requireFolder();
+  private async syncNow(): Promise<SyncResult | undefined> {
+    const folder = this.folder;
     if (folder === undefined) {
-      return;
-    }
-    await this.attempt("The rules were not shared.", async () => {
-      const team = new TeamFolder(folder);
-      const content = await team.read();
-      if (!content) {
-        void vscode.window.showErrorMessage(NOT_AVAILABLE);
-        return;
-      }
-      const candidates = findShareable(content, this.knowledge.imported);
-      if (candidates.length === 0) {
-        void vscode.window.showInformationMessage(
-          this.knowledge.imported.length === 0 ? "You have no rules of your own yet." : "Your team already has all your rules.",
-        );
-        return;
-      }
-      const chosen = await vscode.window.showQuickPick(
-        candidates.map((candidate) => ({
-          label: plain(candidate.item.pack.title),
-          description: `${kindOf(candidate.item.pack)}${candidate.replaces.length > 0 ? ", replaces the version of your team" : ""}`,
-          detail: summaryOf(candidate.item.pack),
-          picked: isLearned(candidate.item.id) && candidate.replaces.length === 0,
-          candidate,
-        })),
-        {
-          canPickMany: true,
-          ignoreFocusOut: true,
-          matchOnDetail: true,
-          title: "Share Rules with Team",
-          placeHolder: "Choose the rules that your team can use",
-        },
-      );
-      const selected = chosen?.map(({ candidate }) => candidate) ?? [];
-      if (selected.length === 0 || !(await this.confirmSharing(selected.map(({ item }) => item)))) {
-        return;
-      }
-      // Somebody can have shared a rule while the questions were open.
-      const now = await team.read();
-      const versionsOf = (state: TeamContent, id: string): string =>
-        state.files.flatMap((file) => (file.id === id ? `${file.fileName} ${file.hash}` : [])).join();
-      if (!now || selected.some(({ item }) => versionsOf(now, item.id) !== versionsOf(content, item.id))) {
-        void vscode.window.showWarningMessage("The team folder has just changed, so nothing was shared. Try again.");
-        return;
-      }
-      for (const { item, replaces } of selected) {
-        await team.write(item.id, item.document, replaces);
-        const { known, declined } = this.memory();
-        await this.remember({ known: { ...known, [item.id]: hashDocument(item.document) }, declined });
-      }
-      this.logger.log("info", "Rules shared with the team", { packs: selected.length });
-      void vscode.window.showInformationMessage(
-        `CIMP put ${plural(selected.length)} into the team folder. Your team gets them when the folder is synchronized.`,
-      );
-    });
-  }
-
-  private async takeOver(
-    { offers, removed, memory }: TeamComparison,
-    wanted: readonly TeamOffer[],
-    unwanted: readonly ImportedPack[],
-  ): Promise<void> {
-    if (new Set(wanted.map(({ file }) => file.id)).size < wanted.length) {
-      void vscode.window.showWarningMessage("Choose only one version of each rule. Nothing was changed.");
-      return;
-    }
-    const { selection, problems } = await this.knowledge.inspectShared(wanted.map(({ file }) => file));
-    warnAbout(problems.map(({ id, reason }) => `${id}: ${reason}`));
-    const packs = selection?.packs ?? [];
-    const changes = packs.length + unwanted.length;
-    if (changes > 0) {
-      const lines = [
-        ...packs.map(({ id, pack }) => `${id}${selection?.replaces.includes(id) ? " (replaces yours)" : ""}: ${summaryOf(pack)}`),
-        ...unwanted.map(({ id }) => `${id}: is removed`),
-      ];
-      const choice = await vscode.window.showInformationMessage(
-        `Take over ${plural(changes)} from your team?`,
-        {
-          modal: true,
-          detail: `${listed(lines)}\n\nCIMP reads rules as data and does not run them. They can propose changes to your code, and Auto-fix asks before it makes them.`,
-        },
-        "Use Rules",
-      );
-      if (choice !== "Use Rules") {
-        return;
-      }
-      this.user.requireIdle();
-    }
-
-    const known = new Map(Object.entries(memory.known));
-    const declined = new Set(memory.declined);
-    for (const offer of offers) {
-      const { id, hash } = offer.file;
-      if (!wanted.includes(offer)) {
-        declined.add(hash);
-      } else if (packs.some((pack) => pack.id === id)) {
-        // Others stay news, because they can work after an update of CIMP.
-        known.set(id, hash);
-        declined.delete(hash);
-      }
-    }
-    // What the person keeps is their own from now on.
-    removed.forEach(({ id }) => known.delete(id));
-    try {
-      if (selection) {
-        await this.knowledge.install(selection);
-      }
-      for (const { id } of unwanted) {
-        await this.knowledge.remove(id);
-      }
-      await this.remember({ known: Object.fromEntries(known), declined: [...declined] });
-    } finally {
-      if (changes > 0) {
-        await this.user.useChangedRules();
-        this.changed.fire();
-      }
-    }
-    if (changes > 0) {
-      void vscode.window.showInformationMessage("The rules of your team are active in every project.");
-    }
-  }
-
-  private async confirmSharing(items: readonly ImportedPack[]): Promise<boolean> {
-    const question = `Share ${plural(items.length)} with your team?`;
-    const choice = await vscode.window.showInformationMessage(
-      question,
-      {
-        modal: true,
-        detail: `${listed(items.map(({ id, pack }) => `${id}: ${summaryOf(pack)}`))}\n\nEveryone who can open the team folder can read them. Use Show Contents to check that they have no secrets or private names.`,
-      },
-      "Share",
-      "Show Contents",
-    );
-    if (choice !== "Show Contents") {
-      return choice === "Share";
-    }
-    const uri = vscode.Uri.from({ scheme: SCHEME, path: `/Rules-to-share-${this.documents.size + 1}.json` });
-    this.documents.set(uri.path, `${JSON.stringify(items.map(({ document }) => document), null, 2)}\n`);
-    await vscode.window.showTextDocument(uri, { preview: true });
-    return (await vscode.window.showInformationMessage(question, "Share", "Cancel")) === "Share";
-  }
-
-  private async requireFolder(): Promise<string | undefined> {
-    if (this.folder === undefined) {
-      const choice = await vscode.window.showInformationMessage(
-        "Select a folder that your team shares, for example in OneDrive or SharePoint.",
-        "Select Folder",
-      );
-      if (choice) {
-        await this.selectFolder(undefined);
-      }
       return undefined;
     }
-    return this.folder;
+    const memory = this.memory();
+    this.syncing = true;
+    let outcome: SyncOutcome | undefined;
+    try {
+      // Rules must not change while CIMP changes files. A later run takes them over.
+      outcome = await syncWithTeam(new TeamFolder(folder), this.knowledge, memory, this.isIdle());
+    } finally {
+      this.syncing = false;
+    }
+    if (!outcome) {
+      this.logger.log("warn", "The team rules folder cannot be read");
+      return undefined;
+    }
+    const { result, problems } = outcome;
+    await this.remember(outcome.memory);
+    if (total(result) > 0) {
+      this.logger.log("info", "Team rules synchronized", { ...result });
+      this.changed.fire();
+    }
+    if (result.received + result.removedHere > 0) {
+      await this.user.useChangedRules();
+      void vscode.window.showInformationMessage(`CIMP took over rules from your team folder${describe(result, ": ")}.`);
+    }
+    this.warnOnce(problems);
+    return result;
   }
 
-  private async compare(): Promise<(TeamComparison & { readonly content: TeamContent }) | undefined> {
-    const content = this.folder === undefined ? undefined : await new TeamFolder(this.folder).read();
-    return content && { ...compareWithTeam(content, this.knowledge.imported, this.memory()), content };
+  private isIdle(): boolean {
+    try {
+      this.user.requireIdle();
+      return true;
+    } catch {
+      this.schedule();
+      return false;
+    }
+  }
+
+  /** The folder is outside the workspace, so it needs a watcher of its own. */
+  private watch(): void {
+    this.watcher?.dispose();
+    this.watcher = undefined;
+    const { folder } = this;
+    if (folder !== undefined) {
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), "*.json"));
+      const events = [watcher.onDidCreate, watcher.onDidChange, watcher.onDidDelete].map((event) => event(() => this.schedule()));
+      this.watcher = { dispose: () => [...events, watcher].forEach((item) => item.dispose()) };
+    }
+  }
+
+  private warnOnce(problems: readonly string[]): void {
+    const key = problems.join("\n");
+    if (key === this.announced) {
+      return;
+    }
+    this.announced = key;
+    if (problems.length > 0) {
+      this.logger.log("warn", "Team rules that CIMP cannot use", { problems: key });
+      void vscode.window.showWarningMessage(
+        `CIMP cannot use these team rules. ${problems.slice(0, 3).join(" ")}${problems.length > 3 ? ` And ${problems.length - 3} more.` : ""}`,
+      );
+    }
   }
 
   private memory(): TeamMemory {
@@ -395,61 +273,18 @@ export class TeamRules implements vscode.Disposable {
   }
 }
 
-function describeOffer(offer: TeamOffer): ReviewItem {
-  const { file, isConflict, local, isSafe } = offer;
-  return {
-    label: plain(file.pack.title),
-    description: [
-      kindOf(file.pack),
-      local ? "replaces yours" : "new",
-      ...(isConflict ? [`one of several versions: ${file.fileName}`] : []),
-    ].join(", "),
-    detail: summaryOf(file.pack),
-    picked: isSafe,
-    offer,
-  };
+function total({ received, shared, removedHere, removedThere }: SyncResult): number {
+  return received + shared + removedHere + removedThere;
 }
 
-function describeRemoved(item: ImportedPack): ReviewItem {
-  return {
-    label: `Remove: ${plain(item.pack.title)}`,
-    description: "your team removed it",
-    detail: summaryOf(item.pack),
-    remove: item,
-  };
-}
-
-function kindOf(pack: ImportedPack["pack"]): string {
-  if ("coverage" in pack) {
-    return "rule pack";
-  }
-  if (pack.rules.length === 0) {
-    return "known solution";
-  }
-  return pack.rules.some((rule) => rule.patterns.some(({ fix }) => fix)) ? "automatic fix" : "found automatically";
-}
-
-function summaryOf(pack: ImportedPack["pack"]): string {
-  const solution = "coverage" in pack ? undefined : pack.solutions?.[0]?.text;
-  const text = solution ?? plural(pack.rules.length);
-  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}...` : text;
-}
-
-function warnAbout(problems: readonly string[]): void {
-  if (problems.length > 0) {
-    void vscode.window.showWarningMessage(
-      `CIMP cannot use these team rules. ${problems.slice(0, 3).join(" ")}${problems.length > 3 ? ` And ${problems.length - 3} more.` : ""}`,
-    );
-  }
-}
-
-function listed(lines: readonly string[]): string {
-  return [...lines.slice(0, MAX_LISTED), ...(lines.length > MAX_LISTED ? [`and ${lines.length - MAX_LISTED} more`] : [])].join("\n");
-}
-
-/** Rule titles mark code with backticks. */
-function plain(title: string): string {
-  return title.replaceAll("`", "");
+function describe({ received, shared, removedHere, removedThere }: SyncResult, prefix: string): string {
+  const parts = [
+    { count: received, word: "received" },
+    { count: shared, word: "shared" },
+    { count: removedHere, word: "removed here because the team removed them" },
+    { count: removedThere, word: "removed from the team folder" },
+  ].flatMap(({ count, word }) => (count > 0 ? `${plural(count)} ${word}` : []));
+  return parts.length === 0 ? "" : `${prefix}${parts.join(", ")}`;
 }
 
 function plural(rules: number): string {

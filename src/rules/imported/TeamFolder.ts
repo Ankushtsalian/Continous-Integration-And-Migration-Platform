@@ -18,6 +18,8 @@ export interface TeamFile {
   readonly hash: string;
   readonly document: unknown;
   readonly pack: RulePack | SourceRulePack;
+  /** When the file last changed, in milliseconds. The newer side wins when both changed. */
+  readonly modifiedAt: number;
 }
 
 export interface TeamContent {
@@ -58,7 +60,7 @@ export class TeamFolder {
         }
         const document = JSON.parse((await readFile(file, "utf8")).replace(/^﻿/, "")) as unknown;
         const pack = parsePack(document);
-        files.push({ fileName, id: pack.id, hash: hashDocument(document), document, pack });
+        files.push({ fileName, id: pack.id, hash: hashDocument(document), document, pack, modifiedAt: information.mtimeMs });
       } catch (error) {
         problems.push({
           fileName,
@@ -72,6 +74,11 @@ export class TeamFolder {
       }
     }
     return { files, problems };
+  }
+
+  /** Takes a pack out of the folder. */
+  public async remove(file: TeamFile): Promise<void> {
+    await removeFile(path.join(this.directory, path.basename(file.fileName)));
   }
 
   /** Writes a pack, which takes the place of all given files. */

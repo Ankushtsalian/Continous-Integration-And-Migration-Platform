@@ -5,14 +5,15 @@ const { test } = require("node:test");
 const { testExample } = require("../../out/codemod/testExample.js");
 const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
 const { renderDashboard } = require("../../out/providers/dashboard/dashboardView.js");
-const { compareWithTeam, findShareable } = require("../../out/rules/imported/compareWithTeam.js");
+const { findShareable } = require("../../out/rules/imported/compareWithTeam.js");
+const { syncWithTeam } = require("../../out/rules/imported/syncWithTeam.js");
 const { ImportedPackStore } = require("../../out/rules/imported/ImportedPackStore.js");
 const { KnowledgeBase } = require("../../out/rules/imported/KnowledgeBase.js");
-const { loadKnowledge } = require("../../out/rules/loader/rulePackLoader.js");
+const { loadKnowledge, parsePack } = require("../../out/rules/loader/rulePackLoader.js");
 const { hashDocument, TeamFolder } = require("../../out/rules/imported/TeamFolder.js");
 const { rulesPath, temporaryWorkspace } = require("../helpers.cjs");
 
-const NOTHING = { known: {}, declined: [] };
+const NO_CHANGE = { received: 0, shared: 0, removedHere: 0, removedThere: 0 };
 const RULE = "DEP0106-removed";
 const SOLUTION_ID = "learned/DEP0106/solution";
 const FIX = {
@@ -44,109 +45,158 @@ async function createTeam(context) {
     return selection;
   };
   const folder = new TeamFolder(directory);
-  const share = async (knowledge) => {
-    for (const { item, replaces } of findShareable(await folder.read(), knowledge.imported)) {
-      await folder.write(item.id, item.document, replaces);
-    }
+  // What each person's CIMP remembers about the folder.
+  const memories = new Map();
+  const sync = async (knowledge, idle = true) => {
+    const outcome = await syncWithTeam(folder, knowledge, memories.get(knowledge) ?? { known: {}, declined: [] }, idle);
+    memories.set(knowledge, outcome.memory);
+    return outcome;
   };
-  const compare = async (knowledge, memory = NOTHING) => compareWithTeam(await folder.read(), knowledge.imported, memory);
-  return { directory, folder, person, learn, share, compare };
+  const share = (knowledge) => sync(knowledge);
+  /** A change by hand to the solution that the person has, for example from an imported file. */
+  const edit = async (knowledge, text) => {
+    const { document } = knowledge.imported.find(({ id }) => id === SOLUTION_ID);
+    const changed = { ...document, solutions: document.solutions.map((item) => ({ ...item, text })) };
+    const { selection, problems } = await knowledge.inspectShared([{ fileName: "edited.json", document: changed, pack: parsePack(changed) }]);
+    assert.deepEqual(problems, []);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await knowledge.install(selection);
+  };
+  return { directory, folder, person, learn, share, sync, edit };
 }
 
 test("a fix that one person got from Claude becomes an automatic fix for another", async (context) => {
-  const { directory, folder, person, learn, share, compare } = await createTeam(context);
+  const { directory, folder, person, learn, sync } = await createTeam(context);
   const [anna, ben] = [person("anna"), person("ben")];
   await learn(anna, FIX, { rule: RULE, solution: "Derive the key first." });
-  await share(anna);
+  assert.deepEqual((await sync(anna)).result, { received: 0, shared: 2, removedHere: 0, removedThere: 0 });
   const names = fs.readdirSync(directory).filter((name) => name.endsWith(".json"));
   assert.equal(names.length, 2, "one file for each pack");
   assert.ok(names.every((name) => /^learned_DEP0106_[\w.-]+-[0-9a-f]{8}\.json$/.test(name)));
   assert.deepEqual(findShareable(await folder.read(), anna.imported), []);
 
-  const { offers } = await compare(ben);
-  assert.deepEqual(offers.map(({ isNews, isSafe, isConflict, local }) => [isNews, isSafe, isConflict, local]), [[true, true, false, undefined], [true, true, false, undefined]]);
-  const { selection, problems } = await ben.inspectShared(offers.map(({ file }) => file));
-  assert.deepEqual(problems, []);
-  await ben.install(selection);
+  assert.deepEqual((await sync(ben)).result, { received: 2, shared: 0, removedHere: 0, removedThere: 0 });
   const { changes } = await new SourceCodeAnalyzer(ben.registry.sourceRules).analyzeText("a.js", "require('crypto').createCipher(a, b);\n");
   assert.equal(changes.length, 1);
   assert.equal(changes[0].risk, "high");
-  const after = await compare(ben);
-  assert.deepEqual(after.offers, []);
-  assert.equal(Object.keys(after.memory.known).length, 2, "the common version is remembered");
+  assert.deepEqual((await sync(ben)).result, NO_CHANGE, "nothing to do once both sides are the same");
+  assert.deepEqual((await sync(anna)).result, NO_CHANGE);
 
   // The files are ordinary rule packs.
   const carla = person("carla");
   await carla.install(await carla.inspect(names.map((name) => path.join(directory, name))));
-  assert.deepEqual((await compare(carla)).offers, []);
+  assert.deepEqual((await sync(carla)).result, NO_CHANGE);
 });
 
-test("CIMP knows who changed a rule", async (context) => {
-  const { person, learn, share, compare } = await createTeam(context);
+test("a change on either side reaches the other, and the newer one wins if both changed", async (context) => {
+  const { edit, directory, person, learn, sync } = await createTeam(context);
   const [anna, ben] = [person("anna"), person("ben")];
   await learn(anna, { rule: RULE, solution: "First." });
-  await share(anna);
-  await ben.install((await ben.inspectShared((await compare(ben)).offers.map(({ file }) => file))).selection);
-  const { memory } = await compare(ben);
+  await sync(anna);
+  await sync(ben);
 
+  // Only Anna changed it: Ben gets her version.
   await learn(anna, { rule: RULE, solution: "Second." });
-  assert.deepEqual((await compare(anna, (await compare(ben)).memory)).offers.map(({ isNews }) => isNews), [false], "her own change is no news to her");
-  await share(anna);
-  const [update] = (await compare(ben, memory)).offers;
-  assert.deepEqual([update.isNews, update.isSafe, update.local.id], [true, true, SOLUTION_ID], "he changed nothing, so it can replace his copy");
-  const [declined] = (await compare(ben, { ...memory, declined: [update.file.hash] })).offers;
-  assert.deepEqual([declined.isNews, declined.isSafe], [false, false], "still listed, but not announced or selected");
-  const [unknown] = (await compare(ben)).offers;
-  assert.equal(unknown.isSafe, false, "without a common version, it could be his own work");
+  assert.equal((await sync(anna)).result.shared, 1);
+  assert.equal((await sync(ben)).result.received, 1);
+  assert.deepEqual(ben.registry.solutionsFor(RULE), ["Second."]);
+
+  // Only Ben changed it: the folder gets his version.
+  await edit(ben, "Third.");
+  assert.equal((await sync(ben)).result.shared, 1);
+  assert.equal((await sync(anna)).result.received, 1);
+  assert.deepEqual(anna.registry.solutionsFor(RULE), ["Third."]);
+
+  // Both changed it: the later change wins on both sides.
+  await learn(anna, { rule: RULE, solution: "Anna, earlier." });
+  await sync(anna);
+  const [name] = fs.readdirSync(directory).filter((item) => item.endsWith(".json"));
+  const earlier = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(directory, name), earlier, earlier);
+  await edit(ben, "Ben, later.");
+  assert.equal((await sync(ben)).result.shared, 1, "his change is newer than the file");
+  assert.equal((await sync(anna)).result.received, 1);
+  assert.deepEqual(anna.registry.solutionsFor(RULE), ["Ben, later."]);
 });
 
 test("an older answer of Claude does not replace what the person took over from the team", async (context) => {
-  const { person, learn, share, compare } = await createTeam(context);
+  const { directory, person, learn, sync } = await createTeam(context);
   const [anna, ben] = [person("anna"), person("ben")];
   await learn(ben, { rule: RULE, solution: "From Ben." });
   await learn(anna, { rule: RULE, solution: "From Anna." });
-  await share(anna);
-  await ben.install((await ben.inspectShared((await compare(ben)).offers.map(({ file }) => file))).selection);
+  await sync(anna);
+  // Ben's version is older than the file, and was never shared.
+  const later = new Date(Date.now() + 60_000);
+  for (const name of fs.readdirSync(directory).filter((item) => item.endsWith(".json"))) {
+    fs.utimesSync(path.join(directory, name), later, later);
+  }
+  await sync(ben);
   assert.equal(await learn(ben, { rule: RULE, solution: "From Ben." }), undefined);
   assert.deepEqual(ben.registry.solutionsFor(RULE), ["From Anna."]);
 });
 
-test("two versions from a synchronization conflict are both shown, and sharing one settles it", async (context) => {
-  const { directory, folder, person, learn, share, compare } = await createTeam(context);
-  const [anna, ben] = [person("anna"), person("ben")];
+test("copies from a synchronization conflict become one file", async (context) => {
+  const { directory, folder, person, learn, sync } = await createTeam(context);
+  const anna = person("anna");
   await learn(anna, { rule: RULE, solution: "From Anna." });
-  await share(anna);
+  await sync(anna);
   const [name] = fs.readdirSync(directory).filter((item) => item.endsWith(".json"));
   const text = fs.readFileSync(path.join(directory, name), "utf8");
-  fs.writeFileSync(path.join(directory, name.replace(".json", "-PC2.json")), text.replace("From Anna.", "From Dan."));
   fs.writeFileSync(path.join(directory, name.replace(".json", "-PC3.json")), text);
-
-  const { offers } = await compare(ben);
-  assert.deepEqual(offers.map(({ isConflict, isSafe }) => [isConflict, isSafe]), [[true, false], [true, false]], "the same content counts once, and nobody is preferred");
-  assert.equal((await compare(anna)).offers.length, 1);
-  await share(anna);
+  assert.equal((await sync(anna)).result.shared, 1);
   assert.equal((await folder.read()).files.length, 1);
-  assert.deepEqual((await compare(anna)).offers, []);
+
+  // A conflict with another version: the newer file wins.
+  fs.writeFileSync(path.join(directory, name.replace(".json", "-PC2.json")), text.replace("From Anna.", "From Dan."));
+  const ben = person("ben");
+  assert.equal((await sync(ben)).result.received, 1);
+  assert.deepEqual(ben.registry.solutionsFor(RULE), ["From Dan."]);
+  await sync(ben);
+  assert.equal((await folder.read()).files.length, 1);
 });
 
-test("a rule counts as removed only if the folder is complete", async (context) => {
-  const { directory, person, learn, share, compare } = await createTeam(context);
-  const anna = person("anna");
+test("a removal on either side reaches the other, but only from a complete folder", async (context) => {
+  const { edit, directory, person, learn, sync } = await createTeam(context);
+  const [anna, ben] = [person("anna"), person("ben")];
   await learn(anna, FIX, { rule: RULE, solution: "Derive the key first." });
-  await share(anna);
-  const { memory } = await compare(anna);
-  const name = fs.readdirSync(directory).find((item) => item.includes("_solution-"));
-  const others = fs.readdirSync(directory).filter((item) => item.endsWith(".json") && item !== name);
-  fs.rmSync(path.join(directory, name));
-  assert.deepEqual((await compare(anna, memory)).removed.map(({ id }) => id), [SOLUTION_ID]);
-  assert.deepEqual((await compare(anna)).removed, [], "a rule that was never shared is not removed");
+  await sync(anna);
+  await sync(ben);
+  const solution = () => fs.readdirSync(directory).find((item) => item.includes("_solution-"));
 
+  // Removed by Anna: also out of the folder, and then at Ben's.
+  await anna.remove(SOLUTION_ID);
+  assert.equal((await sync(anna)).result.removedThere, 1);
+  assert.equal(solution(), undefined);
   fs.writeFileSync(path.join(directory, "half.json"), '{ "schema');
-  assert.deepEqual((await compare(anna, memory)).removed, [], "a file is still being synchronized");
+  assert.equal((await sync(ben)).result.removedHere, 0, "a file is still being synchronized");
   fs.rmSync(path.join(directory, "half.json"));
-  others.forEach((item) => fs.rmSync(path.join(directory, item)));
-  assert.deepEqual((await compare(anna, memory)).removed, [], "the folder is empty");
+  assert.equal((await sync(ben)).result.removedHere, 1);
+  assert.ok(!ben.imported.some(({ id }) => id === SOLUTION_ID));
+
+  // Removed by hand from the folder, while Ben changed it: his change wins and goes back.
+  await learn(anna, { rule: RULE, solution: "Again." });
+  await sync(anna);
+  await sync(ben);
+  fs.rmSync(path.join(directory, solution()));
+  await edit(ben, "Changed by Ben.");
+  assert.equal((await sync(ben)).result.shared, 1);
+  assert.ok(solution());
+
+  // An empty folder is more likely not synchronized yet.
+  fs.readdirSync(directory).filter((item) => item.endsWith(".json")).forEach((item) => fs.rmSync(path.join(directory, item)));
+  assert.equal((await sync(ben)).result.removedHere, 0);
   assert.equal(await new TeamFolder(path.join(directory, "missing")).read(), undefined);
+});
+
+test("while CIMP changes files, only the folder changes", async (context) => {
+  const { person, learn, sync } = await createTeam(context);
+  const [anna, ben] = [person("anna"), person("ben")];
+  await learn(anna, { rule: RULE, solution: "From Anna." });
+  await learn(ben, FIX);
+  await sync(anna);
+  assert.deepEqual((await sync(ben, false)).result, { received: 0, shared: 1, removedHere: 0, removedThere: 0 });
+  assert.equal(ben.imported.length, 1);
+  assert.equal((await sync(ben)).result.received, 1, "taken over in the next run");
 });
 
 test("unusable and manipulated files stop no other rule", async (context) => {

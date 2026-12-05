@@ -39,6 +39,13 @@ export interface LearnedLesson {
 export class KnowledgeBase {
   private current: RuleRegistry;
   private active: readonly ImportedPack[] = [];
+  private readonly listeners = new Set<() => void>();
+
+  /** Called after the imported packs changed, for example to keep the team folder the same. */
+  public onDidChange(listener: () => void): { dispose(): void } {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
+  }
 
   public constructor(
     private readonly bundled: Knowledge,
@@ -247,6 +254,7 @@ export class KnowledgeBase {
     this.current = registry;
     this.active = next;
     this.logger.log("info", "Rule packs imported", { packs: [...ids].join(", ") });
+    this.listeners.forEach((listener) => listener());
   }
 
   /**
@@ -292,6 +300,7 @@ export class KnowledgeBase {
     this.current = registry;
     this.active = next;
     this.logger.log("info", "Rule pack removed", { pack: id });
+    this.listeners.forEach((listener) => listener());
   }
 
   private async combine(imported: readonly ImportedPack[]): Promise<RuleRegistry> {

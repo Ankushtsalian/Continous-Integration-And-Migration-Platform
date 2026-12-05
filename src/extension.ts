@@ -140,7 +140,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
   const lessons = new LessonKeeper(session, knowledge, ruleUser, context.workspaceState, logger, (ids) => team.publish(ids));
   const analyzeAndCheckTeam = async (): Promise<void> => {
     await analyze();
-    void team.check();
+    void team.sync();
   };
   const checkProgram = {
     runtime: process.execPath,
@@ -240,8 +240,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.importRulePacks", (input?: unknown) => importRulePacks(knowledge, ruleUser, input)),
     registerCommand("cimp.removeRulePack", (input?: unknown) => removeRulePack(knowledge, ruleUser, input)),
     registerCommand("cimp.selectTeamRulesFolder", (input?: unknown) => team.selectFolder(input)),
-    registerCommand("cimp.shareRules", () => team.share()),
-    registerCommand("cimp.getTeamRules", () => team.review()),
+    registerCommand("cimp.shareRules", () => team.syncAndReport()),
+    registerCommand("cimp.getTeamRules", () => team.syncAndReport()),
     registerCommand("cimp.showOutput", () => output.show()),
   );
   logger.log("info", "CIMP activated", {
@@ -257,7 +257,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     );
   }
   // Merged first, so that the team folder offers no fix that this computer has under its new name.
-  void lessons.mergeStages().then(() => team.check());
+  void lessons.mergeStages().then(() => team.sync());
   return { getState: () => session.state };
 }
 

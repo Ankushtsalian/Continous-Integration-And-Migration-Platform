@@ -1,64 +1,12 @@
 import type { ImportedPack } from "./KnowledgeBase";
 import { hashDocument, type TeamContent, type TeamFile } from "./TeamFolder";
 
-/** What this person and the team last agreed on. It shows who changed a rule since. */
+/** What this computer and the team folder last had in common. It shows which side changed a rule since. */
 export interface TeamMemory {
   /** Hash of the shared version by pack id. */
   readonly known: Readonly<Record<string, string>>;
-  /** Hashes of versions that the person did not want. */
+  /** Not used since rules are synchronized by themselves. Kept so that stored memory still reads. */
   readonly declined: readonly string[];
-}
-
-export interface TeamOffer {
-  readonly file: TeamFile;
-  /** The folder has more than one version of this pack. */
-  readonly isConflict: boolean;
-  /** Absent if the person does not have the pack. */
-  readonly local?: ImportedPack;
-  /** The person did not change or choose anything that this version would replace. */
-  readonly isSafe: boolean;
-  /** Not seen before, so it is worth a message. */
-  readonly isNews: boolean;
-}
-
-export interface TeamComparison {
-  readonly offers: readonly TeamOffer[];
-  /** Packs from the team that somebody took out of the folder. */
-  readonly removed: readonly ImportedPack[];
-  /** The memory with everything that is the same on both sides now. */
-  readonly memory: TeamMemory;
-}
-
-export function compareWithTeam(content: TeamContent, active: readonly ImportedPack[], memory: TeamMemory): TeamComparison {
-  const local = new Map(active.map((item) => [item.id, { item, hash: hashDocument(item.document) }]));
-  const before = new Map(Object.entries(memory.known));
-  const known = new Map(before);
-  const versions = versionsById(content);
-  const offers: TeamOffer[] = [];
-  for (const [id, files] of versions) {
-    const mine = local.get(id);
-    if (mine && files.some((file) => file.hash === mine.hash)) {
-      known.set(id, mine.hash);
-    }
-    for (const file of files.filter((item) => item.hash !== mine?.hash)) {
-      const isNews = file.hash !== before.get(id) && !memory.declined.includes(file.hash);
-      offers.push({
-        file,
-        isConflict: files.length > 1,
-        ...(mine ? { local: mine.item } : {}),
-        isSafe: isNews && files.length === 1 && (mine === undefined || mine.hash === before.get(id)),
-        isNews,
-      });
-    }
-  }
-  // An empty folder or an unreadable file more likely means that it is not synchronized yet.
-  const isComplete = content.files.length > 0 && content.problems.length === 0;
-  const isGone = (id: string, hash: string): boolean => isComplete && !versions.has(id) && before.get(id) === hash;
-  return {
-    offers,
-    removed: [...local.values()].filter(({ item, hash }) => isGone(item.id, hash)).map(({ item }) => item),
-    memory: { ...memory, known: Object.fromEntries(known) },
-  };
 }
 
 /** Packs that the folder does not have in the version of this person, with what they would replace. */
@@ -83,4 +31,65 @@ function versionsById({ files }: TeamContent): Map<string, TeamFile[]> {
     }
   }
   return result;
+}
+
+/** What makes this computer and the team folder hold the same rule packs. */
+export interface SyncPlan {
+  /** Versions of the team that this computer takes over. */
+  readonly take: readonly TeamFile[];
+  /** Packs of this computer that go into the folder, with the files that they replace. */
+  readonly put: readonly { readonly item: ImportedPack; readonly replaces: readonly TeamFile[] }[];
+  /** Packs that somebody took out of the folder, so this computer removes them too. */
+  readonly drop: readonly ImportedPack[];
+  /** Files of packs that were removed on this computer. */
+  readonly delete: readonly TeamFile[];
+  /** Hash by pack id of the last common version, for packs that need nothing now. */
+  readonly same: Readonly<Record<string, string>>;
+}
+
+/**
+ * Compares both sides with the last version that they had in common. A side that still
+ * has that version did not change, so the other side wins. If both changed, the newer one
+ * wins. A removal counts only if the other side did not change the pack since.
+ */
+export function planSync(content: TeamContent, active: readonly ImportedPack[], memory: TeamMemory): SyncPlan {
+  const local = new Map(active.map((item) => [item.id, { item, hash: hashDocument(item.document) }]));
+  const versions = versionsById(content);
+  // An empty folder or an unreadable file more likely means that it is not synchronized yet.
+  const isComplete = content.files.length > 0 && content.problems.length === 0;
+  const plan = { take: [] as TeamFile[], put: [] as SyncPlan["put"][number][], drop: [] as ImportedPack[], delete: [] as TeamFile[], same: {} as Record<string, string> };
+  for (const id of new Set([...local.keys(), ...versions.keys()])) {
+    const mine = local.get(id);
+    const files = content.files.filter((file) => file.id === id);
+    const newest = files.reduce<TeamFile | undefined>((best, file) => (best && best.modifiedAt >= file.modifiedAt ? best : file), undefined);
+    const base = memory.known[id];
+    if (mine && newest) {
+      if (files.length === 1 && files[0]?.hash === mine.hash) {
+        plan.same[id] = mine.hash;
+      } else if (files.some((file) => file.hash === mine.hash)) {
+        // Copies from a synchronization conflict: the version of this computer is one of them.
+        plan.put.push({ item: mine.item, replaces: files });
+      } else if (mine.hash === base || (newest.hash !== base && newest.modifiedAt > Date.parse(mine.item.importedAt))) {
+        plan.take.push(newest);
+      } else {
+        plan.put.push({ item: mine.item, replaces: files });
+      }
+    } else if (mine) {
+      if (base === undefined || mine.hash !== base) {
+        plan.put.push({ item: mine.item, replaces: [] });
+      } else if (isComplete) {
+        plan.drop.push(mine.item);
+      } else {
+        // Decided once the folder is complete. Until then the common version stays known.
+        plan.same[id] = base;
+      }
+    } else if (newest) {
+      if (base !== undefined && files.every((file) => file.hash === base)) {
+        plan.delete.push(...files);
+      } else {
+        plan.take.push(newest);
+      }
+    }
+  }
+  return plan;
 }

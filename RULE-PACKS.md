@@ -145,16 +145,21 @@ Set it up once:
 3. In the File Explorer, right-click the folder and select **Always keep on this device**.
 4. In VS Code, run **CIMP: Select Team Rules Folder**. The setting `cimp.teamRulesFolder` belongs to your computer, because the path is different for everyone.
 
-Then:
+Then CIMP keeps your rule packs and the folder the same, in both directions, without asking:
 
-- **Share:** run **CIMP: Share Rules with Team**, or use **Share with team** in the dashboard. Choose the rules. **Show Contents** shows exactly what the others can read. Check it for secrets and private names.
-- **Get:** CIMP looks into the folder when it starts and when you analyze the project, and tells you about new, changed and removed rules. Nothing is used before you agree. **CIMP: Get Team Rules** shows every difference, also rules that you declined before.
+- **When:** at the start, when you analyze a project, a few seconds after a file in the folder or one of your rule packs changes, and every 5 minutes. **CIMP: Share Rules with Team** and **CIMP: Get Team Rules** do it at once and say what changed.
+- **New or changed on one side:** it goes to the other side. If both sides changed the same pack since they were last the same, the newer change wins.
+- **Removed on one side:** it is removed on the other side too, unless the other side changed it since. Then that change wins and comes back.
+- **Everything you import is shared.** Everyone who can open the folder can read it, so import no rules with secrets or private names.
+- Every pack from the folder is checked like an imported one, and learned fixes are tested on their example again. A pack that fails is left out, and CIMP says why.
 
 Good to know:
 
 - Each rule pack is one JSON file. You can also import it with **CIMP: Import Rule Packs**.
-- CIMP keeps its own copy, so accepted rules work without the folder.
-- If two people save the same rule at the same time, OneDrive can keep two files. CIMP shows both versions. Take over the right one, and then share it to replace both.
+- CIMP keeps its own copy, so the rules work without the folder.
+- An empty or partly synchronized folder never removes your rules.
+- If two people save the same rule at the same time, OneDrive can keep two files. CIMP keeps the newer one and replaces both with it.
+- While CIMP changes your files, it only updates the folder. It takes the team's changes over afterwards.
 - A rule that you took over from the team is not replaced by a later answer of Claude. Remove it first if you want your own.
 - Fixes that Claude wrote down during a handover are put into the folder by themselves, as soon as CIMP saved them. The task lists for Claude are kept there too, in `projects`, one folder for each project.
 - Everyone with edit permission can share rules. CIMP tests learned fixes on their example again, but only you can decide whether a rule is right.
