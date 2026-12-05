@@ -210,3 +210,42 @@ test("without a team folder the work for Claude is still counted, so the dashboa
   const page = renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } });
   assert.match(JSON.stringify(page), /with Claude/);
 });
+
+test("one fix for every stage of a deprecation is one pack, also when it was saved for each stage before", async (context) => {
+  const root = await temporaryWorkspace(context, {});
+  const logger = { log: () => undefined };
+  const create = async () => new KnowledgeBase(await loadKnowledge(rulesPath), new ImportedPackStore(path.join(root, "store"), logger), { verify: async (rules) => void new SourceCodeAnalyzer(rules), testExample }, logger);
+  const knowledge = await create();
+  const lesson = (rule) => ({
+    rule, solution: "Replace util.isObject(arg) with arg !== null && typeof arg === 'object'.",
+    match: { kind: "member", module: "util", names: ["isObject"], use: "any" },
+    fix: { action: { kind: "helper", code: "function utilIsObjectCompat(arg) {\n  return arg !== null && typeof arg === 'object';\n}" }, availableSince: ["0.1.0"] },
+    before: "const util = require('util');\nutil.isObject({});\n",
+    after: "const util = require('util');\nutilIsObjectCompat({});\n\nfunction utilIsObjectCompat(arg) {\n  return arg !== null && typeof arg === 'object';\n}\n",
+  });
+  const { selection, problems } = await knowledge.learn(JSON.stringify([lesson("DEP0053-runtime"), lesson("DEP0053-removed")]));
+  assert.deepEqual(problems, []);
+  assert.equal(selection.packs.length, 1);
+  const [pack] = selection.packs;
+  assert.match(pack.id, /^learned\/DEP0053\/[0-9a-f]{12}$/);
+  assert.equal(pack.pack.title, "`util.isObject()`");
+
+  // As 0.17.2 saved it: once for each stage.
+  const { parsePack } = require("../../out/rules/loader/rulePackLoader.js");
+  const staged = ["runtime", "removed"].map((stage) => {
+    const id = pack.id.replace("DEP0053/", `DEP0053-${stage}/`);
+    const document = { ...pack.document, id, rules: pack.document.rules.map((rule) => ({ ...rule, id })) };
+    return { fileName: `${stage}.json`, document, pack: parsePack(document) };
+  });
+  const inspected = await knowledge.inspectShared(staged);
+  assert.deepEqual(inspected.problems, []);
+  await knowledge.install(inspected.selection);
+  assert.equal(knowledge.imported.length, 2);
+  assert.deepEqual(await knowledge.mergeLearnedStages(), [pack.id]);
+  assert.deepEqual(knowledge.imported.map(({ id }) => id), [pack.id]);
+  assert.deepEqual(await knowledge.mergeLearnedStages(), [], "merged once");
+  const restarted = await create();
+  assert.deepEqual(await restarted.load(), []);
+  assert.deepEqual(restarted.imported.map(({ id }) => id), [pack.id]);
+  assert.equal(restarted.imported[0].pack.title, "`util.isObject()`");
+});

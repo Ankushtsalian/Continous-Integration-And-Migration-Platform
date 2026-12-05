@@ -31,6 +31,38 @@ export function isLearned(packId: string): boolean {
   return packId.startsWith(PREFIX);
 }
 
+/** Up to version 0.17.2, a lesson was named after the stage of its deprecation, such as DEP0053-runtime. */
+const STAGED = /^learned\/(DEP\d{4})-[\w-]+\/([^/]+)$/;
+
+/** The name that a learned pack has now. The same fix for each stage of a deprecation is one pack. */
+export function learnedPackId(packId: string): string {
+  const staged = STAGED.exec(packId);
+  return staged ? `${PREFIX}${staged[1]}/${staged[2]}` : packId;
+}
+
+/** A pack from before 0.17.3 with its current name, or undefined if it has that name already. */
+export function withoutStage(document: unknown): { readonly document: unknown; readonly pack: RulePack | SourceRulePack } | undefined {
+  const old = asRecord(document);
+  const id = typeof old.id === "string" ? learnedPackId(old.id) : undefined;
+  if (id === undefined || id === old.id) {
+    return undefined;
+  }
+  const renamed = {
+    ...old,
+    id,
+    title: typeof old.title === "string" ? apiTitle(old.title) : old.title,
+    rules: Array.isArray(old.rules)
+      ? old.rules.map((rule: unknown) => ({ ...asRecord(rule), id, title: apiTitle(String(asRecord(rule).title ?? "")) }))
+      : old.rules,
+  };
+  return { document: renamed, pack: parsePack(renamed) };
+}
+
+/** "`util.isObject()`: end of life" names one stage; "`util.isObject()`" names all. */
+function apiTitle(title: string): string {
+  return title.replace(/: (?:deprecated|end of life|removed|documentation-only|runtime)\b.*$/i, "") || title;
+}
+
 /**
  * Reads the fixes that an assistant wrote down. They become ordinary rule packs, with
  * the same checks. Nothing here is trusted: a fix is always high risk.
@@ -83,16 +115,17 @@ function readLesson(lesson: Record<string, unknown>, registry: RuleRegistry): Le
     throw new RulePackError(`There is no rule ${ruleId}. Use the id from the task.`);
   }
   const solution = limited(lesson, "solution", MAX_SOLUTION);
-  const common = { schemaVersion: 1, kind: "source-rule-pack", technology: "nodejs", title: rule.title };
   // The same API usually has several rules, from the first warning to the removal.
   const deprecation = /^DEP\d{4}(?=-)/.exec(ruleId)?.[0] ?? ruleId;
+  const title = deprecation === ruleId ? rule.title : apiTitle(rule.title);
+  const common = { schemaVersion: 1, kind: "source-rule-pack", technology: "nodejs", title };
   if (lesson.match === undefined) {
     if (lesson.fix !== undefined) {
       throw new RulePackError('A fix needs a "match".');
     }
     const packDocument = {
       ...common,
-      id: `${PREFIX}${ruleId}/solution`,
+      id: `${PREFIX}${deprecation}/solution`,
       rules: [],
       solutions: [{ appliesTo: deprecation, text: solution }],
     };
@@ -102,7 +135,8 @@ function readLesson(lesson: Record<string, unknown>, registry: RuleRegistry): Le
     throw new RulePackError(`${ruleId} is not about source code. Leave out "match" and "fix".`);
   }
   const example = { before: limited(lesson, "before", MAX_EXAMPLE), after: limited(lesson, "after", MAX_EXAMPLE) };
-  const id = `${PREFIX}${ruleId}/${hashText(JSON.stringify(lesson.match)).slice(0, 12)}`;
+  // Named after the deprecation, so that a lesson for the warning and one for the removal are one pack.
+  const id = `${PREFIX}${deprecation}/${hashText(JSON.stringify(lesson.match)).slice(0, 12)}`;
   const known = registry.sourceRulesFor(ruleId).flatMap(({ appliesTo }) => appliesTo);
   const packDocument = {
     ...common,
@@ -112,7 +146,7 @@ function readLesson(lesson: Record<string, unknown>, registry: RuleRegistry): Le
     rules: [
       {
         id,
-        title: rule.title,
+        title,
         // Also what the existing rules for this API stand for, so that the fix takes their place.
         appliesTo: unique([deprecation, ...known]),
         // Says that finding nothing is an answer, so that nobody has to search again.

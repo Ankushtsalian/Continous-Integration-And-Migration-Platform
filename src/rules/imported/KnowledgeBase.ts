@@ -7,7 +7,7 @@ import { asRecord, errorCode, unique } from "../../utils/guards";
 import { RulePackError } from "../loader/fields";
 import { parsePack, type Knowledge } from "../loader/rulePackLoader";
 import { RuleRegistry } from "../registry/RuleRegistry";
-import { isLearned, readLessons, type LessonProblem } from "./lessons";
+import { isLearned, learnedPackId, readLessons, withoutStage, type LessonProblem } from "./lessons";
 import type { ImportedPackStore, StoredPack } from "./ImportedPackStore";
 
 const MAX_BYTES = 2_000_000;
@@ -233,15 +233,46 @@ export class KnowledgeBase {
 
   public async install({ packs }: PackImport): Promise<void> {
     const ids = new Set(packs.map((pack) => pack.id));
-    const next = [...this.active.filter((pack) => !ids.has(pack.id)), ...packs];
+    // A learned pack replaces the same fix under its name from before 0.17.3.
+    const older = this.active.filter((pack) => !ids.has(pack.id) && ids.has(learnedPackId(pack.id)));
+    const next = [...this.active.filter((pack) => !ids.has(pack.id) && !older.includes(pack)), ...packs];
     // Checked again, because other packs could have changed since the inspection.
     const registry = await this.combine(next);
     for (const { id, importedAt, fileName, document } of packs) {
       await this.store.save({ id, importedAt, fileName, document });
     }
+    for (const { id } of older) {
+      await this.store.remove(id);
+    }
     this.current = registry;
     this.active = next;
     this.logger.log("info", "Rule packs imported", { packs: [...ids].join(", ") });
+  }
+
+  /**
+   * Before 0.17.3, the same learned fix was kept once for each stage of its deprecation.
+   * Keeps one of them under the name of the deprecation. Returns the packs that it created.
+   */
+  public async mergeLearnedStages(): Promise<string[]> {
+    const merged = new Map<string, ImportedPack>();
+    for (const item of this.active) {
+      const renamed = withoutStage(item.document);
+      if (renamed && !this.active.some(({ id }) => id === learnedPackId(item.id))) {
+        const pack = renamed.pack;
+        // The newest copy wins: it is what was learned last.
+        const other = merged.get(pack.id);
+        if (!other || other.importedAt < item.importedAt) {
+          merged.set(pack.id, { id: pack.id, importedAt: item.importedAt, fileName: item.fileName, document: renamed.document, pack });
+        }
+      }
+    }
+    const stale = this.active.filter(({ id }) => learnedPackId(id) !== id && this.active.some((pack) => pack.id === learnedPackId(id)));
+    if (merged.size === 0 && stale.length === 0) {
+      return [];
+    }
+    await this.install(await this.select([...merged.values(), ...this.active.filter(({ id }) => stale.some((item) => learnedPackId(item.id) === id))]));
+    this.logger.log("info", "Learned fixes merged", { packs: [...merged.keys()].join(", ") });
+    return [...merged.keys()];
   }
 
   public async remove(id: string): Promise<void> {

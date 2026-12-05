@@ -76,9 +76,11 @@ export class TeamFolder {
 
   /** Writes a pack, which takes the place of all given files. */
   public async write(id: string, document: unknown, replaces: readonly TeamFile[]): Promise<void> {
-    const [first, ...others] = replaces;
+    // A file of another pack, such as an older name of the same fix, does not lend its name.
+    const own = replaces.find((file) => file.id === id);
+    const others = replaces.filter((file) => file !== own);
     const name = id.replace(/[^\w.-]+/g, "_").replace(/^\.+/, "").slice(0, 80);
-    const fileName = first?.fileName ?? `${name}-${hashText(id).slice(0, 8)}.json`;
+    const fileName = own?.fileName ?? `${name}-${hashText(id).slice(0, 8)}.json`;
     // Readable for the group, because the folder itself decides who can open it.
     await replaceFile(path.join(this.directory, fileName), Buffer.from(`${JSON.stringify(document, null, 2)}\n`), { mode: 0o664 });
     for (const other of others) {

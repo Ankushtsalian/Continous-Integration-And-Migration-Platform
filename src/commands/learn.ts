@@ -67,6 +67,20 @@ export class LessonKeeper implements vscode.Disposable {
     await this.memory.update(SETTLED, undefined);
   }
 
+  /** Keeps a fix that was saved once for each stage of a deprecation only once, here and in the team folder. */
+  public async mergeStages(): Promise<void> {
+    try {
+      const ids = await this.knowledge.mergeLearnedStages();
+      if (ids.length === 0) {
+        return;
+      }
+      await this.user.useChangedRules();
+      await this.share(ids);
+    } catch (error) {
+      this.logger.log("warn", "Learned fixes were not merged", { reason: error instanceof Error ? error.message : "unknown error" });
+    }
+  }
+
   /** Fixes that wait for a review. */
   public get waiting(): number {
     return this.count;

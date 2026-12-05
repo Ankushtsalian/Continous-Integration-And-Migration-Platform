@@ -14,7 +14,7 @@ const { rulesPath, temporaryWorkspace } = require("../helpers.cjs");
 
 const NOTHING = { known: {}, declined: [] };
 const RULE = "DEP0106-removed";
-const SOLUTION_ID = `learned/${RULE}/solution`;
+const SOLUTION_ID = "learned/DEP0106/solution";
 const FIX = {
   rule: RULE, solution: "Use the other function.",
   match: { kind: "member", module: "crypto", names: ["createCipher"], use: "call" },
@@ -60,7 +60,7 @@ test("a fix that one person got from Claude becomes an automatic fix for another
   await share(anna);
   const names = fs.readdirSync(directory).filter((name) => name.endsWith(".json"));
   assert.equal(names.length, 2, "one file for each pack");
-  assert.ok(names.every((name) => /^learned_DEP0106-removed_[\w.-]+-[0-9a-f]{8}\.json$/.test(name)));
+  assert.ok(names.every((name) => /^learned_DEP0106_[\w.-]+-[0-9a-f]{8}\.json$/.test(name)));
   assert.deepEqual(findShareable(await folder.read(), anna.imported), []);
 
   const { offers } = await compare(ben);
@@ -162,7 +162,7 @@ test("unusable and manipulated files stop no other rule", async (context) => {
   const { document } = (await folder.read()).files.find(({ pack }) => pack.rules.length > 0);
   const copy = (id, change) => {
     const result = structuredClone(document);
-    result.id = `learned/${RULE}/${id}`;
+    result.id = `learned/DEP0106/${id}`;
     result.rules[0].id = result.id;
     change(result);
     write(`${id}.json`, result);

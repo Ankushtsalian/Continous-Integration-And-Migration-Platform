@@ -256,7 +256,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
       `CIMP could not load these imported rule packs: ${notLoaded.map(({ id, reason }) => `${id} (${reason})`).join(" ")}`,
     );
   }
-  void team.check();
+  // Merged first, so that the team folder offers no fix that this computer has under its new name.
+  void lessons.mergeStages().then(() => team.check());
   return { getState: () => session.state };
 }
 

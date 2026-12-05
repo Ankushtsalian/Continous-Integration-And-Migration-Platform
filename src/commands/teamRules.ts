@@ -11,6 +11,7 @@ import {
 import type { ImportedPack, KnowledgeBase } from "../rules/imported/KnowledgeBase";
 import { isLearned } from "../rules/imported/lessons";
 import { hashDocument, TeamFolder, type TeamContent } from "../rules/imported/TeamFolder";
+import { learnedPackId } from "../rules/imported/lessons";
 import { errorCode } from "../utils/guards";
 import type { RuleUser } from "./rulePacks";
 
@@ -193,7 +194,9 @@ export class TeamRules implements vscode.Disposable {
       ({ item, replaces }) => wanted.has(item.id) && replaces.length === 0,
     );
     for (const { item } of candidates) {
-      await team.write(item.id, item.document, []);
+      // The same fix under its name from before 0.17.3 is replaced, so the folder has it once.
+      const older = content.files.filter(({ id }) => id !== item.id && learnedPackId(id) === item.id);
+      await team.write(item.id, item.document, older);
       const { known, declined } = this.memory();
       await this.remember({ known: { ...known, [item.id]: hashDocument(item.document) }, declined });
     }
