@@ -74,7 +74,7 @@
       "appliesTo": ["DEP0051"],
       "guidance": "Use value === null || value === undefined.",
       "patterns": [
-        {"match":{"kind":"member","module":"util","names":["isNullOrUndefined"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 == null"},"risk":"low","confidence":"high","availableSince":["0.10.0"],"note":"`== null` is true for null and undefined only. A linter that requires === may report it."}}
+        {"match":{"kind":"member","module":"util","names":["isNullOrUndefined"],"use":"any"},"fix":{"action":{"kind":"expression","template":"$1 === null || $1 === undefined","repeatProperties":true},"risk":"low","confidence":"high","availableSince":["0.10.0"],"note":"`== null` is true for null and undefined only. A linter that requires === may report it."}}
       ]
     },
     {

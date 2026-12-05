@@ -1,4 +1,3 @@
-const api = require('tls');
 legacyParseCertString(text);
 
 function legacyParseCertString(text) {

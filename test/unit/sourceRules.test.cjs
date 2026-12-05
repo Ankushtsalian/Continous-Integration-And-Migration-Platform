@@ -113,7 +113,10 @@ test("names of one import can be removed in any combination", () => {
   assert.equal(importLine([array, nul]), "import { inspect, isString } from 'util';");
   assert.equal(importLine(changes), "import { inspect } from 'util';");
   const only = "import { isNull, isArray } from 'util';\n\nisArray(a); isNull(b);\n";
-  assert.equal(applyChanges(only, transform("a.mjs", only, rules).changes), "\nArray.isArray(a); b === null;\n");
+  assert.equal(applyChanges(only, transform("a.mjs", only, rules).changes), "Array.isArray(a); b === null;\n");
+  // An import between blank lines leaves one blank line, not two.
+  const middle = "'use strict';\n\nimport { isNull } from 'util';\n\nisNull(b);\n";
+  assert.equal(applyChanges(middle, transform("a.mjs", middle, rules).changes), "'use strict';\n\nb === null;\n");
 });
 
 test("a replacement exists in every release that first needs it", async () => {
@@ -205,4 +208,30 @@ test("replacements of removed crypto and tls functions give what the old ones ga
     run("const crypto = require('crypto');\nmodule.exports = [crypto._toBuf('é'), crypto._toBuf('ff', 'hex'), crypto._toBuf(7)];"),
     [Buffer.from("é"), Buffer.from([255]), 7],
   );
+});
+
+test("a built-in module whose every use is replaced is no longer imported", () => {
+  const cases = [
+    ["a.js", "const util = require('util');\nutil.isArray(a);\nutil.isNull(b);\n", "Array.isArray(a);\nb === null;\n"],
+    ["a.mjs", "import util from 'node:util';\nutil.isArray(a);\n", "Array.isArray(a);\n"],
+    ["a.mjs", "import * as util from 'util';\nutil.isArray(a);\n", "Array.isArray(a);\n"],
+  ];
+  for (const [file, text, expected] of cases) {
+    const { changes } = transform(file, text, rules);
+    assert.equal(applyChanges(text, changes), expected, text);
+    // Any subset of the changes is valid, and the import stays while a use is left.
+    for (const change of changes) {
+      const result = applyChanges(text, [change]);
+      assert.equal(result.includes("util"), changes.length > 1, result);
+    }
+  }
+  // Other uses, other names in the statement and project files keep the import.
+  for (const text of [
+    "const util = require('util');\nutil.isArray(a);\nutil.inspect(b);\n",
+    "const util = require('util'), x = 1;\nutil.isArray(a);\n",
+    "const util = require('./util');\nutil.isArray(a);\n",
+  ]) {
+    const { changes } = transform("a.js", text, rules);
+    assert.match(applyChanges(text, changes), /require\(/, text);
+  }
 });

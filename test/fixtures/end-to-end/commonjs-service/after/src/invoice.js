@@ -1,10 +1,8 @@
 'use strict';
 
-const util = require('util');
-
 /** Old callers pass the number as text. */
 function normalize(invoice) {
-  if (invoice.number == null) {
+  if (invoice.number === null || invoice.number === undefined) {
     throw new TypeError('An invoice needs a number');
   }
   return {

@@ -1,4 +1,3 @@
-const api = require('crypto');
 legacyToBuf(text);
 
 function legacyToBuf(value, encoding) {

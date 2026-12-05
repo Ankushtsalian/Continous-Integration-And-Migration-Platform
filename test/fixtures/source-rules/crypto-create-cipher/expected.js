@@ -1,4 +1,3 @@
-const api = require('crypto');
 legacyCreateCipher('aes-256-cbc', password);
 legacyCreateDecipher('aes-256-cbc', password);
 

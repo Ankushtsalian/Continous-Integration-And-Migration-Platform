@@ -26,7 +26,9 @@ export async function testExample(rule: SourceRule, { before, after }: RuleExamp
       return `The fix cannot change "before". ${manual.manualReason ?? ""}`.trim();
     }
     const result = applyChanges(before, old.changes);
-    return result.trim() === after.trim() ? undefined : `The fix gives this instead of "after": ${result.trim()}`;
+    // An "after" that keeps the import that is no longer used says the same. Fixes from before 0.17.6 do.
+    const keeping = applyChanges(before, old.changes.map((change) => ({ ...change, removals: change.removals.filter(({ onlyWhole }) => !onlyWhole) })));
+    return [result, keeping].some((text) => text.trim() === after.trim()) ? undefined : `The fix gives this instead of "after": ${result.trim()}`;
   }
   return '"before" or "after" is not valid code.';
 }

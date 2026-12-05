@@ -15,7 +15,8 @@ export interface ExpressionTemplate {
   readonly argumentCount: number;
   /** Global names that the expression relies on. */
   readonly globals: readonly string[];
-  readonly form: "primary" | "comparison" | "logical" | "conditional";
+  /** `logical` is `&&`, `alternative` is `||`, which needs parentheses next to `&&`. */
+  readonly form: "primary" | "comparison" | "logical" | "alternative" | "conditional";
 }
 
 /** Reads `typeof $1 === 'string'`. Returns undefined when the text is not a usable expression. */
@@ -81,6 +82,8 @@ function formOf(node: ts.Expression): ExpressionTemplate["form"] | undefined {
       return "comparison";
     case ts.SyntaxKind.AmpersandAmpersandToken:
       return "logical";
+    case ts.SyntaxKind.BarBarToken:
+      return "alternative";
     default:
       return undefined;
   }
@@ -100,8 +103,9 @@ export function fitsWithoutParentheses(form: ExpressionTemplate["form"], node: t
     const isAssignment = operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
     return (
       (isAssignment && parent.right === node) ||
-      (form !== "conditional" &&
+      (form !== "conditional" && form !== "alternative" &&
         (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken)) ||
+      (form === "alternative" && operator === ts.SyntaxKind.BarBarToken) ||
       (operator === ts.SyntaxKind.QuestionQuestionToken && form === "comparison")
     );
   }

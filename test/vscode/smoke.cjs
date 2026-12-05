@@ -117,8 +117,16 @@ exports.run = async () => {
     const team = require("node:fs").mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "cimp-team-"));
     await vscode.commands.executeCommand("cimp.selectTeamRulesFolder", team);
     await vscode.commands.executeCommand("cimp.refreshAnalysis");
+    // One list for each version pair, such as tasks-14.21.3-to-22.15.0.md.
     const taskFile = vscode.Uri.file(require("node:path").join(api.getState().handoverFolder, "tasks.md"));
-    const readTasks = () => vscode.workspace.fs.readFile(taskFile).then((bytes) => Buffer.from(bytes).toString("utf8"));
+    const readTasks = async () => {
+      const folder = api.getState().handoverFolder;
+      const name = (require("node:fs").existsSync(folder) ? require("node:fs").readdirSync(folder) : []).find((item) => /^tasks-[\d.]+-to-[\d.]+\.md$/.test(item));
+      if (name === undefined) {
+        throw new Error("no task list");
+      }
+      return require("node:fs").readFileSync(require("node:path").join(folder, name), "utf8");
+    };
 
     // A file that nobody handed over waits for a review, also when the message is never answered.
     const { findings } = api.getState().planning.plans.direct.stages[0];
@@ -261,7 +269,8 @@ exports.run = async () => {
     } finally {
       fs.rmSync(pack);
     }
-    const hasRule = () => JSON.stringify(api.getState().planning).includes('"acme-client"');
+    // Between a change of rules and the next analysis there is no state.
+    const hasRule = () => JSON.stringify(api.getState()?.planning ?? null).includes('"acme-client"');
     assert.ok(hasRule(), questions.at(-1));
 
     // Team rules: the folder and this computer stay the same in both directions, without questions.

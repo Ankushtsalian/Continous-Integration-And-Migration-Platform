@@ -19,6 +19,11 @@ export interface BindingRemoval {
   readonly index: number;
   /** What to remove when no name is left. */
   readonly whenEmpty: TextSpan;
+  /**
+   * The elements are the uses of a module object such as `util`, not names in a list. Nothing
+   * is removed until every use is gone, and then only if no other change edits the import.
+   */
+  readonly onlyWhole?: boolean;
 }
 
 /** One reviewable change in one source or configuration file. It is applied completely or not at all. */

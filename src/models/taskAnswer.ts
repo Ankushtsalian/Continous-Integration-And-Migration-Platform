@@ -9,5 +9,5 @@ export interface TaskAnswer {
   readonly changedFiles: readonly string[];
 }
 
-/** By id of the migration rule. */
-export type TaskAnswers = ReadonlyMap<string, TaskAnswer>;
+/** By id of the migration rule, newest first. Lists for other versions keep their own answers. */
+export type TaskAnswers = ReadonlyMap<string, readonly TaskAnswer[]>;

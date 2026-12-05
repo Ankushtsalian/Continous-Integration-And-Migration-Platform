@@ -1,11 +1,12 @@
 import ts from "typescript";
-import type { CodeChange, SourceUsage } from "../../models/sourceAnalysis";
+import type { BindingRemoval, CodeChange, SourceUsage } from "../../models/sourceAnalysis";
 import type { SourceMatch, SourcePattern, SourceRule } from "../../models/sourceRule";
 import { applyChanges, OverlappingEditsError } from "../generator/textEdits";
 import {
   builtinName,
   isName,
   NodeApiResolver,
+  unwrap,
   type ApiReference,
   type NamedBinding,
 } from "../parser/nodeApiResolver";
@@ -83,8 +84,11 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
     if ("reason" in result) {
       return { hit, reason: `${result.reason} ${hit.rule.guidance}` };
     }
+    // A built-in module that is no longer used goes, so that linters do not report it.
+    const unused = unusedModuleImports(hit.nodes, result, resolver);
+    const removals = [...(result.removals ?? []), ...unused];
     // Two rules can ask for the same change, for example two deprecations of one function.
-    const key = JSON.stringify([result.edits, result.removals ?? []]);
+    const key = JSON.stringify([result.edits, removals]);
     const same = accepted.find((item) => JSON.stringify([item.edits, item.removals]) === key);
     if (same) {
       return { hit, change: same };
@@ -98,7 +102,7 @@ export function transformSource(input: SourceInput, parsed: ParsedSource, rules:
       line: lineOf(sourceFile, hit.nodes[0]?.getStart() ?? start),
       title: hit.rule.title,
       edits: result.edits,
-      removals: result.removals ?? [],
+      removals,
       ...(result.additions?.length ? { additions: result.additions } : {}),
       risk: fix.risk,
       confidence: fix.confidence,
@@ -336,6 +340,65 @@ function needsModule({ fix }: SourcePattern, { namedIn }: PassedOnReference): bo
     namedIn !== undefined &&
     (fix?.action.kind === "rename" || (fix?.action.kind === "arguments" && fix.action.rename !== undefined))
   );
+}
+
+/**
+ * `import util from "node:util"`, `import * as util from "util"` or `const util = require("util")`
+ * whose use at `nodes` the change replaces. Together with the changes for the other uses, the
+ * import is removed. Only built-in modules: loading a file of the project can have effects.
+ */
+function unusedModuleImports(nodes: readonly ts.Node[], result: Extract<FixResult, { edits: unknown }>, resolver: NodeApiResolver): BindingRemoval[] {
+  const removals: BindingRemoval[] = [];
+  const texts = [...result.edits, ...(result.additions ?? [])].map(({ text }) => text);
+  for (const node of nodes) {
+    let root: ts.Node = node;
+    while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root) || ts.isParenthesizedExpression(root)) {
+      root = root.expression;
+    }
+    if (!ts.isIdentifier(root) || !result.edits.some(({ start, end }) => start <= root.getStart() && root.getEnd() <= end)) {
+      continue;
+    }
+    const declaration = resolver.declarationOf(root);
+    const statement = declaration && moduleStatement(declaration, resolver);
+    const reference = resolver.resolve(root);
+    const uses = declaration && resolver.references.get(declaration);
+    const name = root.text;
+    if (!statement || !uses || !reference || reference.path.length > 0 || reference.module.startsWith(".") || texts.some((text) => new RegExp(`\b${name}\b`).test(text))) {
+      continue;
+    }
+    removals.push({
+      elements: uses.map((use) => ({ start: use.getStart(), end: use.getEnd() })),
+      index: uses.indexOf(root),
+      whenEmpty: { start: statement.getStart(), end: statement.getEnd() },
+      onlyWhole: true,
+    });
+  }
+  return removals;
+}
+
+/** The whole statement, if it declares nothing but the module object. */
+function moduleStatement(declaration: ts.Declaration, resolver: NodeApiResolver): ts.Statement | undefined {
+  if (ts.isImportClause(declaration)) {
+    return declaration.name && !declaration.namedBindings && !declaration.isTypeOnly && ts.isImportDeclaration(declaration.parent) ? declaration.parent : undefined;
+  }
+  if (ts.isNamespaceImport(declaration)) {
+    const statement = declaration.parent.parent;
+    return declaration.parent.name || !ts.isImportDeclaration(statement) ? undefined : statement;
+  }
+  if (ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name) && declaration.initializer) {
+    const initializer = unwrap(declaration.initializer);
+    const list = declaration.parent;
+    const statement = list.parent;
+    return ts.isCallExpression(initializer) &&
+      resolver.isRequire(initializer) &&
+      ts.isVariableDeclarationList(list) &&
+      list.declarations.length === 1 &&
+      ts.isVariableStatement(statement) &&
+      !statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
+      ? statement
+      : undefined;
+  }
+  return undefined;
 }
 
 /** Loading a file of the project can have effects, so the import stays even if no name is left in it. */

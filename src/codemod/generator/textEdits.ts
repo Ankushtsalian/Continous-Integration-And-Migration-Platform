@@ -11,14 +11,17 @@ type Change = Pick<CodeChange, "edits" | "removals" | "additions">;
 
 /** Resolves changes into ordered edits that do not overlap. Any subset of a file's changes is valid. */
 export function combineChanges(text: string, changes: readonly Change[]): TextEdit[] {
-  const edits = [
+  const removals = changes.flatMap((change) => change.removals);
+  const own = [
     ...changes.flatMap((change) => change.edits),
     ...new Map(changes.flatMap(({ additions = [] }) => additions).map((item) => [JSON.stringify(item), item])).values(),
-    ...removeBindings(
-      text,
-      changes.flatMap((change) => change.removals),
-    ),
-  ].sort((left, right) => left.start - right.start || left.end - right.end);
+    ...removeBindings(text, removals.filter(({ onlyWhole }) => !onlyWhole)),
+  ];
+  // An unused import is only tidied away. It stays if another change edits it.
+  const unused = removeBindings(text, removals.filter(({ onlyWhole }) => onlyWhole)).filter(
+    (edit) => !own.some((other) => other.start < edit.end && edit.start < other.end),
+  );
+  const edits = tidyBlankLines(text, [...own, ...unused].sort((left, right) => left.start - right.start || left.end - right.end));
   edits.forEach((edit, index) => {
     const previous = edits[index - 1];
     if (previous && edit.start < previous.end) {
@@ -65,6 +68,9 @@ function removeBindings(text: string, removals: readonly BindingRemoval[]): Text
     if (removed.size === elements.length) {
       return [{ ...whenEmpty, end: endOfRemoval(text, whenEmpty.start, whenEmpty.end), text: "" }];
     }
+    if (list.onlyWhole) {
+      return [];
+    }
     const edits: TextEdit[] = [];
     for (let index = 0; index < elements.length; index += 1) {
       if (!removed.has(index)) {
@@ -82,6 +88,33 @@ function removeBindings(text: string, removals: readonly BindingRemoval[]): Text
       }
     }
     return edits;
+  });
+}
+
+/**
+ * Lines that were removed together and had an empty line above and below would leave two
+ * empty lines. The one below goes too.
+ */
+function tidyBlankLines(text: string, edits: TextEdit[]): TextEdit[] {
+  const isLineStart = (position: number): boolean => position === 0 || text[position - 1] === "\n";
+  const isWholeLines = (edit: TextEdit): boolean => edit.text === "" && edit.end > edit.start && isLineStart(edit.start) && isLineStart(edit.end);
+  return edits.map((edit, index) => {
+    const next = edits[index + 1];
+    if (!isWholeLines(edit) || (next && isWholeLines(next) && next.start === edit.end)) {
+      return edit;
+    }
+    let start = edit.start;
+    for (let previous = index - 1; previous >= 0; previous -= 1) {
+      const item = edits[previous];
+      if (!item || !isWholeLines(item) || item.end !== start) {
+        break;
+      }
+      start = item.start;
+    }
+    const above = start === 0 || /\n\r?\n$/.test(text.slice(Math.max(0, start - 3), start));
+    const below = /^\r?\n/.exec(text.slice(edit.end, edit.end + 2))?.[0];
+    const end = above && below ? edit.end + below.length : edit.end;
+    return end !== edit.end && (!next || next.start >= end) ? { ...edit, end } : edit;
   });
 }
 

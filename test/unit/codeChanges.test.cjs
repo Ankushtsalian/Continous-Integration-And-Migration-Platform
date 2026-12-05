@@ -204,7 +204,8 @@ test("previews show exactly the selected changes and refuse outdated files", asy
   });
   assert.equal(
     (await session.previewChanges([first, second])).proposed,
-    "const util = require('util');\r\nArray.isArray(x); // why\r\nx === null;\r\n",
+    // Once both uses are replaced, the import goes too.
+    "Array.isArray(x); // why\r\nx === null;\r\n",
   );
   await assert.rejects(session.previewChanges([first, other]), /one file/);
   await fs.writeFile(path.join(root, "src/a.js"), "changed");

@@ -8,7 +8,13 @@ import { uniqueFindings } from "../reporting/releaseImpact";
 import { GUIDE_FILE, LEARNED_FILE, shownPath } from "./answers";
 
 export const CHECK_FILE = "check.cjs";
-const DEFAULT_FILE = "tasks.md";
+/** The id of lint tasks, and of the lint check in validation. */
+export const LINT_TASK = "lint";
+
+/** `lint`, or `lint@backend` if several packages have it. */
+export function isLintCheck(id: string): boolean {
+  return id === LINT_TASK || id.startsWith(`${LINT_TASK}@`);
+}
 /** The check prints the places that are left, so a long list is not needed here. */
 const MAX_PLACES = 25;
 const MAX_TEXT = 320;
@@ -65,9 +71,9 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
   if (count === 0) {
     return undefined;
   }
-  const file = fileName(ruleId, path);
+  const file = fileName(stage, ruleId, path);
   // Quoted, because the team folder often has spaces, as in "OneDrive - Company".
-  const check = `node "${folder}/${CHECK_FILE}"${file === DEFAULT_FILE ? "" : ` ${file}`}`;
+  const check = `node "${folder}/${CHECK_FILE}" ${file}`;
   let number = 0;
   const answered = single
     ? []
@@ -107,11 +113,13 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
 }
 
 /** `readAnswers` leaves out the lists of a path, because they say nothing about the rest of the project. */
-function fileName(ruleId: string | undefined, path: string | undefined): string {
+/** One file for each version pair, so that a list for other versions keeps the answers of this one. */
+function fileName(stage: Stage, ruleId: string | undefined, path: string | undefined): string {
   if (path !== undefined) {
-    return `path-${hashText(JSON.stringify([path, ruleId])).slice(0, 10)}.md`;
+    return `path-${hashText(JSON.stringify([path, ruleId, versionsOf(stage)])).slice(0, 10)}.md`;
   }
-  return ruleId === undefined ? DEFAULT_FILE : `tasks-${ruleId.replace(/[^\w.-]/g, "_")}.md`;
+  const name = `tasks-${ruleId === undefined ? "" : `${ruleId}-`}${stage.from.text}-to-${stage.to.text}`;
+  return `${name.replace(/[^\w.-]/g, "_")}.md`;
 }
 
 interface Section {
@@ -128,11 +136,26 @@ function versionsOf({ from, to }: Stage): string {
 
 /** The answer of an earlier list, unless the code or the versions say something else now. */
 export function answerFor(state: MigrationSessionState, { rule, status }: Finding): TaskAnswer | undefined {
-  const answer = state.answers.get(rule.id);
   const stage = state.planning.status === "ready" ? state.planning.plans[state.planning.selected].stages[0] : undefined;
-  return answer && stage && answer.versions === versionsOf(stage) && (answer.mark === "person" || status !== "affected")
-    ? answer
-    : undefined;
+  // What works up to Node.js 25 also works at the stop at 16, so a wider list answers a narrower one.
+  const answer = stage && (state.answers.get(rule.id) ?? []).find(({ versions }) => covers(versions, stage));
+  return answer && (answer.mark === "person" || status !== "affected") ? answer : undefined;
+}
+
+const VERSIONS = /^Node\.js (\S+) to (\S+)$/;
+
+/** True if a list about `versions` covered every release of the stage. */
+function covers(versions: string, { from, to }: Stage): boolean {
+  const [, first, last] = VERSIONS.exec(versions) ?? [];
+  return first !== undefined && last !== undefined && compare(first, from.text, 0) <= 0 && compare(to.text, last, Infinity) <= 0;
+}
+
+/** `22` stands for every 22.x release: its missing parts are `missing`. */
+function compare(left: string, right: string, missing: number): number {
+  const parts = (text: string): number[] => [0, 1, 2].map((index) => Number(text.split(".")[index] ?? missing));
+  const [a, b] = [parts(left), parts(right)];
+  const index = a.findIndex((value, position) => value !== b[position]);
+  return index === -1 ? 0 : (a[index] ?? 0) < (b[index] ?? 0) ? -1 : 1;
 }
 
 /** Files were changed since. That does not matter for what a person decides, or for servers. */
@@ -198,7 +221,28 @@ function bulkSections(state: MigrationSessionState, stage: Stage): Section[] {
       note: "Look only at Docker, CI and deployment files. If they do not answer it, mark the task for a person.",
       tasks: open.filter(isOutside).map((item) => findingTask(item, false)),
     },
+    {
+      title: "Lint",
+      note: "ESLint failed in the last validation. Fix the code, not the ESLint configuration, and do not add disable comments. The check runs ESLint on these files and on every file you change.",
+      tasks: lintTasks(state),
+    },
   ];
+}
+
+/** One task for each ESLint rule that failed in the last validation: new problems, or all if nothing is known from before. */
+function lintTasks({ lint = [] }: MigrationSessionState): Task[] {
+  const failed = lint.filter(({ id, status }) => isLintCheck(id) && status === "failed");
+  const problems = failed.flatMap(({ problems = [], comparison }) =>
+    problems.filter(({ file, isNew }) => file !== undefined && (comparison !== "failed-before" || isNew)),
+  );
+  const byRule = new Map<string, string[]>();
+  for (const { code, file = "", line } of problems) {
+    byRule.set(code, unique([...(byRule.get(code) ?? []), place(file, line)]));
+  }
+  return [...byRule].map(([code, places]) => ({
+    id: LINT_TASK,
+    text: `${oneLine(code)} at ${places.slice(0, MAX_PLACES).join(", ")}${places.length > MAX_PLACES ? ` and ${places.length - MAX_PLACES} more` : ""}`,
+  }));
 }
 
 function instructions({ metadata }: MigrationSessionState, stage: Stage, check: string, folder: string): string[] {
@@ -214,12 +258,12 @@ function instructions({ metadata }: MigrationSessionState, stage: Stage, check: 
     "2. Read only about 30 lines around each place. Read more only if a fix needs it.",
     "3. Make the smallest fix that keeps the behavior, also for callers.",
     "4. Change the box to `[x]` and add a few words in parentheses right after the id: `(not used)`, or what you changed.",
-    `5. Run \`${check}\`. It is fast, changes nothing, and prints what is left and the next task.`,
+    `5. Run \`${check}\`. It is fast and prints what is left and the next task. It lets the project's ESLint fix what it can in the files you changed, then lints as the Lint check of CIMP does: fix each \`LINT\` line it prints in the code, without disabling the rule.`,
     "6. If it still reports the task, try another way. After 3 attempts use `[!]` and write why.",
     "7. Repeat until it prints DONE. Do not stop between tasks to report.",
     "",
     scripts.length > 0
-      ? `Then run the scripts ${scripts.join(", ")} where they exist (packages: ${folders.join(", ")}). Fix what your changes broke. At most 3 rounds.`
+      ? `Then run the scripts ${scripts.join(", ")} where they exist (packages: ${folders.join(", ")}). Fix what your changes broke. At most 3 rounds. If a script changed files, for example a formatter, run the check again until it prints DONE.`
       : "Then say that the project has no tests, and name what to try by hand.",
     `Before DONE, write down every fix of a known place in ${folder}/${LEARNED_FILE}, so that CIMP makes it without you next time, in every project of the team. Read ${folder}/${GUIDE_FILE} once for this. It is easiest if you plan the fix as one function with the arguments of the old API. The check tests the file.`,
     "End with at most 8 lines: what changed, what needs a person, and test results.",

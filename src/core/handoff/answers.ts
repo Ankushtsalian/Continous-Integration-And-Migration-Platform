@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { TaskAnswer, TaskAnswers } from "../../models/taskAnswer";
 import { errorCode } from "../../utils/guards";
-import { hashText } from "../../utils/hash";
+import { hashBytes, hashText } from "../../utils/hash";
 
 /** The folder of the team folder that has one folder for each project. */
 export const PROJECTS_FOLDER = "projects";
@@ -19,6 +19,31 @@ const MAX_BYTES = 2_000_000;
 const UNSAFE = /["$`%!\p{Cc}]/u;
 
 export class HandoverFolderError extends Error {}
+
+/**
+ * What the source files contained when the check last said DONE, next to the task list.
+ * Without it, any file saved after the list counts as changed, even if only a formatter or a
+ * linter of the assistant touched it.
+ */
+export interface DoneSnapshot {
+  readonly files: Readonly<Record<string, string>>;
+}
+
+export function doneFile(listName: string): string {
+  return listName.replace(/.md$/, ".done.json");
+}
+
+/** The fingerprint of a source file, the same in the check and in CIMP. */
+export async function fingerprint(file: string): Promise<string | undefined> {
+  try {
+    return hashBytes(await readFile(file));
+  } catch (error) {
+    if (["ENOENT", "EISDIR", "EACCES", "EPERM"].includes(errorCode(error))) {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 /**
  * Where the work for an assistant lives: a folder of the team folder for each project,
@@ -44,12 +69,13 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
   if (folder === undefined) {
     return new Map();
   }
-  const lists: { text: string; writtenAt: number }[] = [];
+  const lists: { text: string; writtenAt: number; done?: DoneSnapshot }[] = [];
   for (const name of (await namesIn(folder)).filter((item) => LIST.test(item))) {
     const text = await readTaskFile(folder, name);
     const writtenAt = await changedAt(path.join(folder, name));
     if (text !== undefined && writtenAt !== undefined) {
-      lists.push({ text, writtenAt });
+      const done = readSnapshot(await readTaskFile(folder, doneFile(name)));
+      lists.push({ text, writtenAt, ...(done ? { done } : {}) });
     }
   }
   if (lists.length === 0) {
@@ -58,18 +84,36 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
   const times = await Promise.all(
     sourceFiles.map(async (file) => ({ file, time: (await changedAt(path.join(workspaceRoot, file))) ?? 0 })),
   );
-  const answers = new Map<string, TaskAnswer>();
-  // Newer answers replace older ones.
-  for (const { text, writtenAt } of lists.sort((left, right) => left.writtenAt - right.writtenAt)) {
+  const contents = new Map<string, Promise<string | undefined>>();
+  const contentOf = (file: string): Promise<string | undefined> => {
+    const known = contents.get(file) ?? fingerprint(path.join(workspaceRoot, file));
+    contents.set(file, known);
+    return known;
+  };
+  /** Compared with what the files contained at DONE, or else with the time of the list. */
+  const changedSince = async (writtenAt: number, done: DoneSnapshot | undefined): Promise<string[]> => {
+    const changed: string[] = [];
+    for (const { file, time } of times) {
+      const expected = done?.files[file];
+      if (expected === undefined ? time > writtenAt : (await contentOf(file)) !== expected) {
+        changed.push(file);
+      }
+    }
+    return changed;
+  };
+  const answers = new Map<string, TaskAnswer[]>();
+  // Newer answers come first, and replace older ones for the same versions.
+  for (const { text, writtenAt, done } of lists.sort((left, right) => left.writtenAt - right.writtenAt)) {
     const versions = HEADING.exec(text)?.[1];
     if (versions === undefined) {
       continue;
     }
-    const changedFiles = times.filter(({ time }) => time > writtenAt).map(({ file }) => file);
+    const changedFiles = await changedSince(writtenAt, done);
     for (const [, box, id, rest] of text.matchAll(ANSWER)) {
       if (id !== undefined) {
         const note = noteIn(rest ?? "");
-        answers.set(id, { mark: box === "!" ? "person" : "done", versions, changedFiles, ...(note === "" ? {} : { note }) });
+        const answer: TaskAnswer = { mark: box === "!" ? "person" : "done", versions, changedFiles, ...(note === "" ? {} : { note }) };
+        answers.set(id, [answer, ...(answers.get(id) ?? []).filter((item) => item.versions !== versions)]);
       }
     }
   }
@@ -91,6 +135,21 @@ export async function readTaskFile(folder: string, name: string): Promise<string
     }
     throw error;
   }
+}
+
+function readSnapshot(text: string | undefined): DoneSnapshot | undefined {
+  if (text === undefined) {
+    return undefined;
+  }
+  try {
+    const { files } = JSON.parse(text) as { files?: unknown };
+    if (files && typeof files === "object" && Object.values(files).every((value) => typeof value === "string")) {
+      return { files: files as Record<string, string> };
+    }
+  } catch {
+    // Somebody else can write into the team folder. A broken snapshot counts as none.
+  }
+  return undefined;
 }
 
 /** The words in parentheses after the id. They can contain parentheses themselves. */

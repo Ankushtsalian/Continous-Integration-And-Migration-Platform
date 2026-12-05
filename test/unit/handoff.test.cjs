@@ -97,26 +97,26 @@ test("the check says DONE only when the code agrees with the ticked boxes", asyn
   assert.deepEqual(fs.readdirSync(root).sort(), Object.keys(PROJECT).map((name) => name.split("/")[0]).filter((name, index, all) => all.indexOf(name) === index).sort(), "nothing is added to the project");
   assert.ok(list.content.includes(`node "${folder.replaceAll("\\", "/")}/check.cjs"`));
 
-  const start = runCheck(folder);
+  const start = runCheck(folder, list.file);
   assert.equal(start.status, 1);
   assert.match(start.stdout, /^NEXT T1 [^\n]+src\/manual\.js:2/);
 
   tick(folder, list.file, "x");
-  const tooEarly = runCheck(folder);
+  const tooEarly = runCheck(folder, list.file);
   assert.equal(tooEarly.status, 1);
   assert.match(tooEarly.stdout, /^STILL THERE T1 /);
 
   fs.writeFileSync(path.join(root, "src/manual.js"), "module.exports = (;\n");
-  assert.match(runCheck(folder).stdout, /^SYNTAX ERROR src\/manual\.js:1/);
+  assert.match(runCheck(folder, list.file).stdout, /^SYNTAX ERROR src\/manual\.js:1/);
 
   fs.writeFileSync(path.join(root, "src/manual.js"), "module.exports = () => undefined;\n");
-  const unwritten = runCheck(folder);
+  const unwritten = runCheck(folder, list.file);
   assert.equal(unwritten.status, 1);
   assert.match(unwritten.stdout, /^WRITE DOWN in .+\/projects\/[^/]+\/learned\.json, as .*: T1 DEP0091-removed\n$/);
   fs.writeFileSync(path.join(folder, "learned.json"), '[{ "rule": "DEP0091-removed", "match": {} }]');
-  assert.match(runCheck(folder).stdout, /^LESSON 1 /);
+  assert.match(runCheck(folder, list.file).stdout, /^LESSON 1 /);
   fs.writeFileSync(path.join(folder, "learned.json"), '[{ "rule": "DEP0091-removed", "skip": "The code was not used." }]');
-  const done = runCheck(folder);
+  const done = runCheck(folder, list.file);
   assert.equal(done.status, 0);
   assert.match(done.stdout, /^DONE\. /);
 
@@ -129,7 +129,7 @@ test("a task for a person does not stop the loop", async (context) => {
   await writeTaskFolder(folder, root, list, program(root));
   tick(folder, list.file, "!", /- \[ \](?= T1 )/);
   tick(folder, list.file, "x");
-  const { status, stdout } = runCheck(folder);
+  const { status, stdout } = runCheck(folder, list.file);
   assert.equal(status, 0);
   assert.match(stdout, /1 need a person: T1/);
 });
@@ -142,7 +142,7 @@ test("answers are kept until the code or the versions change", async (context) =
   const target = path.join(folder, list.file);
   fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace("`openssl-3`", "`openssl-3` (not used (really))"));
   await session.analyze(root);
-  assert.equal(session.state.answers.get("openssl-3").note, "not used (really)");
+  assert.equal(session.state.answers.get("openssl-3")[0].note, "not used (really)");
   const next = createTaskList(session.state);
   assert.ok(next.count < list.count);
   assert.match(next.content, /^- \[ \] T1 .*src\/manual\.js/m, "the code still has it");
@@ -153,7 +153,10 @@ test("answers are kept until the code or the versions change", async (context) =
   await session.analyze(root);
   assert.match(createTaskList(session.state).content, /changed since: src\/automatic\.js/);
   session.setTarget("22");
-  assert.doesNotMatch(createTaskList(session.state).content, /Answered before/, "other versions start over");
+  assert.match(createTaskList(session.state).content, /Answered before/, "what works on 24 also works on 22");
+  session.setTarget("25");
+  assert.doesNotMatch(createTaskList(session.state).content, /Answered before/, "a newer target starts over");
+  assert.ok(fs.existsSync(target), "a list for other versions keeps the answers of this one");
 });
 
 test("a fix that Claude wrote down becomes an automatic change, if its example works", async (context) => {
@@ -248,4 +251,68 @@ test("one fix for every stage of a deprecation is one pack, also when it was sav
   assert.deepEqual(await restarted.load(), []);
   assert.deepEqual(restarted.imported.map(({ id }) => id), [pack.id]);
   assert.equal(restarted.imported[0].pack.title, "`util.isObject()`");
+});
+
+test("files that a formatter only saves again after DONE do not reopen the answers, but a real change does", async (context) => {
+  const { root, session, folder } = await prepare(context);
+  const list = createTaskList(session.state);
+  await writeTaskFolder(folder, root, list, program(root));
+  fs.writeFileSync(path.join(root, "src/manual.js"), "module.exports = () => undefined;\n");
+  tick(folder, list.file, "x");
+  fs.writeFileSync(path.join(folder, "learned.json"), '[{ "rule": "DEP0091-removed", "skip": "The code was not used." }]');
+  assert.equal(runCheck(folder, list.file).status, 0);
+  assert.ok(fs.existsSync(path.join(folder, list.file.replace(".md", ".done.json"))), "DONE keeps what the files contained");
+
+  // As after `npm run lint -- --fix` that changed nothing: every file is saved again.
+  const later = new Date(Date.now() + 60_000);
+  for (const file of ["src/manual.js", "src/automatic.js"]) {
+    fs.utimesSync(path.join(root, file), later, later);
+  }
+  await session.analyze(root);
+  const [answer] = session.state.answers.get("DEP0091-removed");
+  assert.deepEqual(answer.changedFiles, []);
+  assert.ok(createTaskList(session.state) === undefined || !/DEP0091-removed/.test(createTaskList(session.state).content), "nothing goes to Claude again");
+
+  // A real change afterwards still counts.
+  fs.appendFileSync(path.join(root, "src/manual.js"), "// edited by a person\n");
+  await session.analyze(root);
+  assert.deepEqual(session.state.answers.get("DEP0091-removed")[0].changedFiles, ["src/manual.js"]);
+});
+
+test("lint errors from validation become tasks, and the check says DONE only when ESLint passes", async (context) => {
+  const eslint = fs.readFileSync(path.join(repositoryRoot, "test", "fixtures", "fake-eslint.cjs"), "utf8");
+  const { root, session, folder } = await prepare(context, {
+    "package.json": JSON.stringify({ name: "app", scripts: { lint: "eslint ." } }),
+    ".nvmrc": "14.21.3",
+    "src/a.js": "module.exports = (value) => value == null;\n",
+    "src/b.js": "module.exports = 1;\n",
+    // Changed before the list was made, and not named by it: the check still finds it.
+    "src/old.js": "module.exports = (x) => x == null;\n",
+    "node_modules/eslint/bin/eslint.js": eslint,
+  });
+  const validation = {
+    target: "24", finishedAt: new Date().toISOString(),
+    results: [{ id: "lint", title: "Lint", status: "failed", detail: "1 errors", problems: [{ code: "eqeqeq", file: "src/a.js", line: 1 }] }],
+  };
+  const list = createTaskList({ ...session.state, lint: validation.results });
+  assert.match(list.content, /## Lint[\s\S]+- \[ \] T\d+ `lint` eqeqeq at src\/a\.js:1\n/);
+  // Problems that were there before the migration are not the migration's work.
+  const before = { ...validation, results: [{ ...validation.results[0], comparison: "failed-before" }] };
+  assert.doesNotMatch(createTaskList({ ...session.state, lint: before.results }).content, /## Lint/);
+
+  await writeTaskFolder(folder, root, list, program(root));
+  assert.match(runCheck(folder, list.file).stdout, /^LINT src\/a\.js:1 eqeqeq\nLINT src\/old\.js:1 eqeqeq\n/);
+  fs.writeFileSync(path.join(root, "src/old.js"), "module.exports = 1;\n");
+  fs.writeFileSync(path.join(root, "src/a.js"), "module.exports = (value) => value === null || value === undefined;\n");
+  // In a file that was fixed, what ESLint can fix is fixed. The rest is for the assistant.
+  fs.writeFileSync(path.join(root, "src/b.js"), "let x = 1;\nmodule.exports = (y) => y == null || x;\n");
+  const other = runCheck(folder, list.file);
+  assert.equal(fs.readFileSync(path.join(root, "src/b.js"), "utf8"), "const x = 1;\nmodule.exports = (y) => y == null || x;\n");
+  assert.match(other.stdout, /^LINT src\/b\.js:2 eqeqeq\nNEXT /);
+  assert.doesNotMatch(other.stdout, /src\/a\.js/);
+  fs.writeFileSync(path.join(root, "src/b.js"), "module.exports = 1;\n");
+  tick(folder, list.file, "x");
+  const done = runCheck(folder, list.file);
+  assert.match(done.stdout, /^DONE\. /);
+  assert.equal(done.status, 0);
 });

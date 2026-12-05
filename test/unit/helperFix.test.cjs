@@ -47,7 +47,7 @@ test("possible matches inside an added helper are not reported again", async () 
   const both = new SourceCodeAnalyzer([rule(), possible]);
   const { result } = await fix("const crypto = require('crypto');\ncrypto.createCipher(1, 2);\n");
   assert.deepEqual((await both.analyzeText("a.js", result)).usages, []);
-  assert.equal((await both.analyzeText("a.js", result + "\nfunction other() { return crypto.createHash('md5'); }")).usages.length, 1);
+  assert.equal((await both.analyzeText("a.js", result + "\nfunction other() { return require('crypto').createHash('md5'); }")).usages.length, 1);
 });
 
 test("changes can be applied one after the other", async () => {

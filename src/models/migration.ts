@@ -1,4 +1,4 @@
-import type { MigrationRun, ValidationReport } from "./execution";
+import type { MigrationRun, ValidationReport, ValidationResult } from "./execution";
 import type { LocalRuntime, LocalRuntimeReport } from "./localRuntime";
 import type { PlanningState } from "./migrationPlan";
 import type { NodeVersion } from "./nodeVersion";
@@ -64,6 +64,11 @@ export interface MigrationSessionState {
   readonly handoverFolder?: string;
   /** Absent until the project was validated in its current state. */
   readonly validation?: ValidationReport;
+  /**
+   * The lint results of the last validation. Kept when the code changes, unlike `validation`,
+   * because the work for an assistant comes from them and its check runs ESLint again anyway.
+   */
+  readonly lint?: readonly ValidationResult[];
   /** What the project's own checks said before the first change for this target. */
   readonly baseline?: ValidationReport;
 }

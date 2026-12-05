@@ -28,6 +28,7 @@ import type { MigrationExecutor } from "../migration-executor/MigrationExecutor"
 import type { TargetAssessor, VersionInputResult } from "../version-management/TargetAssessor";
 import { decodeText } from "../workspace/textEncoding";
 import { readAnswers } from "../handoff/answers";
+import { isLintCheck } from "../handoff/claudeTasks";
 import { MAX_SNAPSHOT_BYTES, WorkspaceAccessError, WorkspaceReader } from "../workspace/WorkspaceReader";
 
 export interface MigrationSessionDependencies {
@@ -87,6 +88,7 @@ export class MigrationSession {
   private current: MigrationSessionState | undefined;
   private running: AbortController | undefined;
   private validation: MigrationSessionState["validation"];
+  private lint: MigrationSessionState["lint"];
   /** A check before the migration, until a run stores it. */
   private baseline: ValidationReport | undefined;
   /** Set while files are being written, or project tools run on them. */
@@ -153,6 +155,7 @@ export class MigrationSession {
         this.strategy = "direct";
         this.scope = PLAN_AREAS;
         this.decisions.clear();
+        this.lint = undefined;
       }
       this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs, answers, experience, ...(handoverFolder === undefined ? {} : { handoverFolder }) };
       this.validation = undefined;
@@ -432,6 +435,11 @@ export class MigrationSession {
       // The user may have chosen another target while the checks ran.
       if (this.validationStage().target?.text === report.target) {
         this.validation = report;
+        const lint = report.results.filter(({ id }) => isLintCheck(id));
+        // A validation without the lint check says nothing about lint.
+        if (lint.length > 0) {
+          this.lint = lint;
+        }
         await this.recordValidation(report);
       }
       const count = (status: string): number => report.results.filter((item) => item.status === status).length;
@@ -717,6 +725,7 @@ export class MigrationSession {
       planning,
       ...this.reviewChanges(analysis, planning),
       ...(this.validation ? { validation: this.validation } : {}),
+      ...(this.lint ? { lint: this.lint } : {}),
     };
     const { target } = this.validationStage(state);
     const baseline = target && this.currentBaseline(target.text);

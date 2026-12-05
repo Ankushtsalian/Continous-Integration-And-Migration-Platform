@@ -54,14 +54,15 @@ test("there are no circular imports", () => {
 
 test("only approved modules can start processes or write files", () => {
   const users = (specifier) => sources.filter(({ imports }) => imports.some((item) => item.endsWith(specifier))).map(({ name }) => name).sort();
-  assert.deepEqual(users("/atomicFile"), ["core/handoff/TaskFolder.ts", "core/workspace/WorkspaceWriter.ts", "rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts", "rules/imported/TeamFolder.ts"]);
+  // check.ts writes only next to the task list in the team folder, never into the project.
+  assert.deepEqual(users("/atomicFile"), ["check.ts", "core/handoff/TaskFolder.ts", "core/workspace/WorkspaceWriter.ts", "rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts", "rules/imported/TeamFolder.ts"]);
   assert.deepEqual(users("/WorkspaceWriter"), ["core/migration-executor/MigrationExecutor.ts"]);
   for (const { name, text, imports } of sources) {
     if (imports.includes("node:child_process")) {
       assert.match(name, /^(?:core\/version-management\/SystemRuntimeProbe|validation\/processRunner)\.ts$/);
     }
     if (imports.some((specifier) => /^(?:node:)?fs/.test(specifier)) && name !== "utils/atomicFile.ts") {
-      // Storage outside the project. The task folder in the project goes through atomicFile.
+      // Storage outside the project. The task folder in the team folder goes through atomicFile.
       const writes = ["rollback/SnapshotStore.ts", "rules/imported/ImportedPackStore.ts"].includes(name) ? text.replaceAll("mkdir", "") : text;
       assert.doesNotMatch(writes, /\b(?:writeFile|appendFile|createWriteStream|unlink|rm|rmdir|mkdir|rename|copyFile|truncate)\b/, name);
     }

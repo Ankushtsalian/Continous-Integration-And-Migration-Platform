@@ -1,4 +1,3 @@
-const api = require('module');
 legacyModuleDebug('text');
 
 function legacyModuleDebug(...values) {
