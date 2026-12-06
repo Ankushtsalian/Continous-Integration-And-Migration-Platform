@@ -49,6 +49,11 @@ The dashboard shows only the fixes of the current step, for example Node.js 16 t
 - The plan skips LTS versions where nothing needs fixing, so the next step starts at the next version that needs a fix.
 - Entries of a later step have no Claude button, and the editor quick fix explains why.
 - The plan remembers the version it moved the project to, so applying a step no longer makes an earlier stop come back.
+- **Continue** and **Switch to the direct plan** appear only once Auto-fix and Claude have nothing left in the step. Entries that only need your review do not hold the step.
+- Once every change of the step is approved, only **Apply** is offered, because Auto-fix would do the same. **Preview approved changes** shows only the changes of this step, as Apply writes them.
+- The note next to the Claude button names only what its list holds: fixes by hand, entries to review, or both.
+- **The handover to Claude ends by itself.** When Claude's check prints DONE, CIMP refreshes the analysis and ends the handover, keeping Claude's changes, and offers the next step. Nobody has to end it, also when Claude only answered and changed no file. The changes stay in the history, where they can be reviewed and rolled back. While Claude works, the Changes tab says so.
+- With a scanned path, the Changes tab says when the path is done and offers **Show the whole project**, where the next step is offered.
 
 #### Team folder: you decide what to share
 
@@ -58,6 +63,7 @@ The team folder is the source of truth. The team's rules still come in by themse
 - **The team wins on conflicts.** If the team changed a pack that you changed too, the team's version comes in.
 - **Sync status at a glance.** The dashboard shows when the folder was last checked and marks a failure, for example a folder that OneDrive has not synchronized.
 - **Get it now.** **CIMP: Get Team Rules Now** takes the team's rules over at once.
+- **Select the folder in OneDrive or by its link.** **CIMP: Select Team Rules Folder** asks how: pick a folder in one of the OneDrive folders or synchronized SharePoint libraries that CIMP finds on this computer, or paste the OneDrive or SharePoint link of the folder. CIMP finds where OneDrive keeps that link, also as a shortcut in My files. If the folder is not synchronized yet, CIMP opens the link in the browser to choose **Sync**, and finds it again afterwards. CIMP still opens no connection itself: it only reads where OneDrive notes its folders.
 
 #### A Claude button that says what it asks for
 
@@ -65,6 +71,19 @@ Changes that CIMP cannot check are searches, not fixes, and the button now tells
 
 - With open issues: "Fix 3 open issues with Claude", plus "Claude also checks 6 changes that CIMP cannot check".
 - With nothing to fix: "Ask Claude to check 6 changes that CIMP cannot check".
+
+#### A dashboard in tabs
+
+The dashboard no longer stacks 13 sections in one long page. The project, the versions and the progress stay at the top, and below them a tab bar, which stays in view while you scroll, shows one task at a time: **Overview** (compatibility, changes by release, plan), **Fix** (scan, changes, proposed changes by file), **Validate**, **History**, and **Evidence and rules**.
+
+- **Counts on the tabs.** Fix shows how many changes are open, Validate how many checks failed, History how many migrations there are. A tab with nothing in it is hidden.
+- **Steps open their tab.** Click a progress step, for example Review or Validate, to go where it is done.
+- **One set of buttons.** Auto-fix all, Approve and Apply are shown once, above the list of changes, and no longer again under Proposed changes.
+- The dashboard remembers the open tab, and a scan from the explorer opens the Fix tab.
+
+#### Clear the migration history at once
+
+- **Clear history** in the dashboard's Migration history, or **CIMP: Clear Migration History**, deletes all migrations of the workspace with their saved originals after one question. The project does not change. A migration that was interrupted, or whose changes from Claude still wait for review, stays until you decide about it.
 
 ### Fixed
 

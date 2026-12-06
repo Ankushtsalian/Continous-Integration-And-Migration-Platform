@@ -15,12 +15,14 @@ import {
   autoFix,
   checkBeforeMigration,
   compareWithSnapshot,
+  clearMigrationHistory,
   deleteMigration,
   recoverMigration,
   reviewHandover,
   rollbackMigration,
   validateProject,
   runChangedTests,
+  watchForClaudeDone,
   watchForInterruption,
 } from "./commands/execution";
 import { LessonKeeper } from "./commands/learn";
@@ -166,6 +168,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     vscode.workspace.registerTextDocumentContentProvider(ChangePreviewProvider.scheme, previews),
     vscode.workspace.registerTextDocumentContentProvider(SnapshotProvider.scheme, new SnapshotProvider(session)),
     watchForInterruption(session),
+    watchForClaudeDone(session),
     session.onDidChange((state) => {
       void vscode.commands.executeCommand("setContext", "cimp.hasAnalysis", state !== undefined);
       void vscode.commands.executeCommand("setContext", "cimp.hasSourceOverride", state?.source.origin === "override" || state?.source.origin === "migration");
@@ -230,6 +233,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.rollbackFile", (input?: unknown) => rollbackMigration(session, input)),
     registerCommand("cimp.recoverMigration", () => recoverMigration(session)),
     registerCommand("cimp.deleteMigration", (input?: unknown) => deleteMigration(session, input)),
+    registerCommand("cimp.clearMigrationHistory", () => clearMigrationHistory(session)),
     registerCommand("cimp.compareWithSnapshot", (input?: unknown) => compareWithSnapshot(session, input)),
     registerCommand("cimp.checkBeforeMigration", (input?: unknown) => checkBeforeMigration(session, toolOutput, input)),
     registerCommand("cimp.reviewClaudeChanges", () => reviewHandover(session)),

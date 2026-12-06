@@ -94,7 +94,7 @@ What CIMP cannot change safely can go to [Claude Code](https://claude.com/claude
 
 Entries marked **Needs your review** can be closed once you have read them: **Reviewed** on one entry, or **Mark N as reviewed** for all entries of the current stage. Closed entries no longer go to Claude, and **Open again** brings them back. Reviews are kept in the team folder, so the whole team sees the same decisions.
 
-The team folder is any folder that your team synchronizes, for example in OneDrive or SharePoint. Select it with **CIMP: Select Team Rules Folder**.
+The team folder is any folder that your team synchronizes, for example in OneDrive or SharePoint. Select it with **CIMP: Select Team Rules Folder**: pick it in your OneDrive, or paste its OneDrive or SharePoint link and CIMP finds the synchronized folder.
 
 ```text
 <team folder>/

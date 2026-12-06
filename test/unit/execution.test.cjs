@@ -143,6 +143,26 @@ test("migrations of the same file are rolled back in order", async (context) => 
   assert.deepEqual(await contents(root), before);
 });
 
+test("the whole history can be cleared at once, but an interrupted migration stays", async (context) => {
+  const { root, storage, session } = await setUp(context);
+  const first = session.state.codeChanges.find(({ change }) => change.file === "src/a.js").change.id;
+  session.decide([first], "approved");
+  await session.applyApproved([first]);
+  const mock = failRenames(context, root, (count) => count < 3);
+  const interrupted = await applyAll(session);
+  mock.mock.restore();
+  assert.equal(interrupted.status, "applying");
+  const changed = await contents(root);
+  assert.deepEqual(await session.clearHistory(), { deleted: 1, kept: 1 });
+  assert.deepEqual(session.state.runs.map(({ id }) => id), [interrupted.id]);
+  assert.deepEqual(await contents(root), changed, "clearing the history does not touch the project");
+  await session.rollback(interrupted.id);
+  assert.deepEqual(await session.clearHistory(), { deleted: 1, kept: 0 });
+  assert.deepEqual(session.state.runs, []);
+  const left = (await fs.readdir(storage, { recursive: true })).filter((name) => /\.original$|run\.json$/.test(name));
+  assert.deepEqual(left, [], "the saved originals are gone too");
+});
+
 test("nothing is written when one file changed since the analysis", async (context) => {
   const { root, session } = await setUp(context);
   await fs.appendFile(path.join(root, "src/c.js"), "// edited\n");

@@ -252,6 +252,7 @@ After CIMP changed your version files, **Source** still shows the old version, m
 - CIMP does not overwrite a file that you edited after the migration. It tells you which files it left alone.
 - After a sequential migration, undo the newest stage first.
 - **Delete from history** removes the saved originals. After that, CIMP can no longer undo that migration.
+- **Clear history**, at the top of Migration history, does that for all migrations at once. A migration that was interrupted, or whose changes from Claude wait for review, stays.
 
 ## Part 5: Work in the side bar
 

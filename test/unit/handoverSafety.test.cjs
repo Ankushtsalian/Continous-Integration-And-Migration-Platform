@@ -94,6 +94,30 @@ test("what CIMP changes does not count as the work of Claude", async (context) =
   assert.deepEqual([await read("src/a.js"), await read("src/c.js")], ["claude();\n", PROJECT["src/c.js"]]);
 });
 
+test("the handover ends by itself when Claude's check prints DONE, and not with an older DONE", async (context) => {
+  const team = await temporaryWorkspace(context, {});
+  const root = await temporaryWorkspace(context, PROJECT);
+  const storage = await temporaryWorkspace(context, {});
+  const { session } = await createSession({ storage, handoverFolder: () => team });
+  await session.analyze(root);
+  session.setTarget("24");
+  // A DONE of an earlier handover.
+  await fs.writeFile(path.join(team, "tasks.md"), "# Node.js 14.21.3 to 24: 1 task\n\n- [x] T1 `a`\n");
+  await fs.writeFile(path.join(team, "tasks.done.json"), JSON.stringify({ files: {} }));
+  const old = new Date(Date.now() - 60_000);
+  await fs.utimes(path.join(team, "tasks.done.json"), old, old);
+
+  await session.startHandover();
+  await fs.writeFile(path.join(root, "src/a.js"), "claude();\n");
+  await session.analyze(root);
+  assert.equal(session.state.runs[0].status, "open", "the older DONE does not end it");
+
+  await fs.writeFile(path.join(team, "tasks.done.json"), JSON.stringify({ files: {} }));
+  await session.analyze(root);
+  const [run] = session.state.runs;
+  assert.deepEqual([run.status, run.author, run.files.map((file) => file.path)], ["applied", "claude", ["src/a.js"]], "kept, and can still be rolled back");
+});
+
 test("a handover without changes leaves nothing behind, and one that stays open ends after a day", async (context) => {
   let now = new Date();
   const { root, session, write } = await setUp(context, () => now);

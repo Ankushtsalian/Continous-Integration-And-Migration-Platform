@@ -202,7 +202,11 @@ Set it up once:
 1. Create a folder in a SharePoint or Teams library. Give edit permission to those who share rules, and view permission to the others.
 2. Everyone opens the folder in SharePoint and selects **Sync** or **Add shortcut to OneDrive**.
 3. In the File Explorer, right-click the folder and select **Always keep on this device**.
-4. In VS Code, run **CIMP: Select Team Rules Folder**. The setting `cimp.teamRulesFolder` belongs to your computer, because the path is different for everyone.
+4. In VS Code, run **CIMP: Select Team Rules Folder** and choose one of two ways:
+   - **A folder in my OneDrive:** CIMP lists the OneDrive folders and synchronized libraries of this computer and opens the folder dialog there.
+   - **A OneDrive or SharePoint link:** paste the link of the folder, as the browser shows it or as **Copy link** gives it. CIMP finds where OneDrive keeps that folder on this computer. If OneDrive does not synchronize it yet, CIMP opens the link in the browser so that you can choose **Sync** or **Add shortcut to My files**, and then finds it again. A sharing link (`/:f:/s/...`) does not name the folder, so CIMP finds it only as a shortcut with the same name; otherwise select it yourself.
+
+   Either way CIMP uses the synchronized folder on your computer and opens no connection itself. The setting `cimp.teamRulesFolder` belongs to your computer, because the path is different for everyone.
 
 The team folder is the source of truth. Rules come **in** by themselves; your own go **out** only when you share them:
 

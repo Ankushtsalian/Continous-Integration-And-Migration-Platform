@@ -1,8 +1,10 @@
 import path from "node:path";
 import * as vscode from "vscode";
 import type { Logger } from "../core/contracts";
+import { isWithin } from "../core/workspace/WorkspaceReader";
 import { findShareable, type TeamMemory } from "../rules/imported/compareWithTeam";
 import type { KnowledgeBase } from "../rules/imported/KnowledgeBase";
+import { findOneDrive, parseTeamLink, resolveTeamLink, systemOneDriveEnvironment } from "../rules/imported/oneDriveFolders";
 import { learnedPackId } from "../rules/imported/lessons";
 import { syncWithTeam, type SyncOutcome, type SyncResult } from "../rules/imported/syncWithTeam";
 import { hashDocument, TeamFolder } from "../rules/imported/TeamFolder";
@@ -104,20 +106,14 @@ export class TeamRules implements vscode.Disposable {
     this.disposables.forEach((item) => item.dispose());
   }
 
-  /** `input` can be the path instead of the dialog. */
+  /** `input` can be the path or a OneDrive or SharePoint link instead of the questions. */
   public async selectFolder(input: unknown): Promise<void> {
     const folder =
-      typeof input === "string"
-        ? input
-        : (
-            await vscode.window.showOpenDialog({
-              title: "Select the Team Rules Folder",
-              openLabel: "Use This Folder",
-              canSelectFiles: false,
-              canSelectFolders: true,
-              ...(this.folder === undefined ? {} : { defaultUri: vscode.Uri.file(this.folder) }),
-            })
-          )?.[0]?.fsPath;
+      typeof input !== "string"
+        ? await this.chooseFolder()
+        : parseTeamLink(input)
+          ? await this.folderFromLink(input.trim())
+          : input;
     if (folder === undefined) {
       return;
     }
@@ -130,12 +126,113 @@ export class TeamRules implements vscode.Disposable {
         void vscode.window.showWarningMessage("The team folder cannot be opened. Select an existing folder with its full path.");
       } else {
         void vscode.window.showInformationMessage(
-          `The team folder is ready. Its rules come to you by itself${describe(result, ": ")}. Your own rules go into it only when you choose Share with Team${
+          `The team folder is ready (${folder}). Its rules come to you by itself${describe(result, ": ")}. Your own rules go into it only when you choose Share with Team${
             result.pending > 0 ? `: ${plural(result.pending)} ${result.pending === 1 ? "waits" : "wait"}` : ""
           }.`,
         );
       }
     });
+  }
+
+  /** Asks whether the folder is in OneDrive or behind a link, and finds it. */
+  private async chooseFolder(): Promise<string | undefined> {
+    const choice = await vscode.window.showQuickPick(
+      [
+        {
+          label: "$(cloud) A folder in my OneDrive",
+          detail: "Select the folder in OneDrive or in a SharePoint library that OneDrive synchronizes to this computer.",
+          way: "onedrive" as const,
+        },
+        {
+          label: "$(link) A OneDrive or SharePoint link",
+          detail: "Paste the link of the team folder. CIMP finds where OneDrive keeps it on this computer.",
+          way: "link" as const,
+        },
+      ],
+      { title: "Select the Team Rules Folder", placeHolder: "Where is the folder of your team?" },
+    );
+    if (choice?.way === "onedrive") {
+      return this.folderInOneDrive();
+    }
+    if (choice?.way === "link") {
+      const link = await vscode.window.showInputBox({
+        title: "Select the Team Rules Folder",
+        prompt: "Paste the link of the team folder, as the browser shows it or as Copy link gives it.",
+        placeHolder: "https://contoso.sharepoint.com/sites/Team/Shared Documents/CIMP Rules",
+        ignoreFocusOut: true,
+        validateInput: (value) => (parseTeamLink(value) ? undefined : "Paste a link that starts with https://"),
+      });
+      return link === undefined ? undefined : this.folderFromLink(link.trim());
+    }
+    return undefined;
+  }
+
+  /** The folder dialog, opened in OneDrive. With several OneDrive folders, asks which first. */
+  private async folderInOneDrive(): Promise<string | undefined> {
+    const { folders } = await findOneDrive(systemOneDriveEnvironment());
+    const current = this.folder;
+    let start = folders.find((folder) => current !== undefined && isWithin(folder, current)) === undefined ? undefined : current;
+    if (start === undefined && folders.length === 1) {
+      start = folders[0];
+    } else if (start === undefined && folders.length > 1) {
+      const picked = await vscode.window.showQuickPick(
+        folders.map((folder) => ({ label: path.basename(folder), description: folder, folder })),
+        { title: "Select the Team Rules Folder", placeHolder: "Which OneDrive has the team folder?" },
+      );
+      if (picked === undefined) {
+        return undefined;
+      }
+      start = picked.folder;
+    } else if (start === undefined) {
+      void vscode.window.showInformationMessage("CIMP found no OneDrive on this computer. Select the team folder yourself.");
+    }
+    return this.browse(start ?? current);
+  }
+
+  /**
+   * The folder where OneDrive keeps the folder of the link. CIMP itself opens no connection: if
+   * OneDrive does not synchronize the folder yet, the browser opens the link so that the person
+   * can choose Sync or Add shortcut to My files.
+   */
+  private async folderFromLink(link: string): Promise<string | undefined> {
+    for (;;) {
+      const locations = await findOneDrive(systemOneDriveEnvironment());
+      const found = await resolveTeamLink(link, locations);
+      if (found !== undefined) {
+        this.logger.log("info", "Team rules folder found from its link");
+        return found;
+      }
+      const answer = await vscode.window.showWarningMessage(
+        "OneDrive does not synchronize this folder to this computer yet.",
+        {
+          modal: true,
+          detail:
+            "Open the link, choose Sync or Add shortcut to My files, and wait until the folder appears in File Explorer. Then choose Find It Again. A sharing link does not name the folder: if CIMP still cannot find it, select it yourself.",
+        },
+        "Open Link",
+        "Find It Again",
+        "Select It Myself",
+      );
+      if (answer === "Open Link") {
+        await vscode.env.openExternal(vscode.Uri.parse(new URL(link).href));
+      } else if (answer === "Select It Myself") {
+        return this.browse(locations.folders[0] ?? this.folder);
+      } else if (answer === undefined) {
+        return undefined;
+      }
+    }
+  }
+
+  private async browse(start: string | undefined): Promise<string | undefined> {
+    return (
+      await vscode.window.showOpenDialog({
+        title: "Select the Team Rules Folder",
+        openLabel: "Use This Folder",
+        canSelectFiles: false,
+        canSelectFolders: true,
+        ...(start === undefined ? {} : { defaultUri: vscode.Uri.file(start) }),
+      })
+    )?.[0]?.fsPath;
   }
 
   /** Takes over the team's rules after the last of several changes. Never writes the folder. */
@@ -169,7 +266,7 @@ export class TeamRules implements vscode.Disposable {
   public async syncAndReport(outgoing: boolean): Promise<void> {
     if (this.folder === undefined) {
       const choice = await vscode.window.showInformationMessage(
-        "Select a folder that your team shares, for example in OneDrive or SharePoint.",
+        "Select a folder that your team shares in OneDrive or SharePoint, or paste its link.",
         "Select Folder",
       );
       if (choice) {

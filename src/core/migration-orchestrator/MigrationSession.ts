@@ -27,7 +27,7 @@ import type { HandoverTracker } from "../migration-executor/HandoverTracker";
 import type { MigrationExecutor } from "../migration-executor/MigrationExecutor";
 import type { TargetAssessor, VersionInputResult } from "../version-management/TargetAssessor";
 import { decodeText } from "../workspace/textEncoding";
-import { readAnswers } from "../handoff/answers";
+import { lastDone, readAnswers } from "../handoff/answers";
 import { isLintCheck } from "../handoff/claudeTasks";
 import { isChangedTestsCheck } from "../../validation/relatedTests";
 import { MAX_SNAPSHOT_BYTES, WorkspaceAccessError, WorkspaceReader } from "../workspace/WorkspaceReader";
@@ -82,8 +82,11 @@ export class MigrationSession {
   private sourceOverride: NodeVersion | undefined;
   /** The source version before CIMP changed the declarations. */
   private heldSource: NodeVersion | undefined;
-  /** The version that the current step changed the declarations to. */
-  private heldStop: NodeVersion | undefined;
+  /**
+   * The stop of the current step, from the source that the step started at. Once Auto-fix or
+   * Claude has fixed the step, the plan would skip the stop; it stays until the person continues.
+   */
+  private heldStop: { readonly stop: NodeVersion; readonly from: NodeVersion } | undefined;
   private target: NodeVersion | undefined;
   private strategy: MigrationStrategy = "direct";
   private scope: readonly PlanArea[] = PLAN_AREAS;
@@ -144,9 +147,9 @@ export class MigrationSession {
       for (const { file, reason } of sourceCode.skippedFiles) {
         logger.log("warn", "Source file not analyzed", { file, reason });
       }
-      const runs = await this.updateHandover(files, metadata);
-      const experience = await this.readExperience();
       const handoverFolder = this.handoverFolderOf(files.root);
+      const runs = await this.updateHandover(files, metadata, handoverFolder);
+      const experience = await this.readExperience();
       const answers = await readAnswers(handoverFolder, files.root, metadata.files.sourceFiles);
       combined.throwIfAborted();
 
@@ -154,7 +157,7 @@ export class MigrationSession {
         this.selectionRoot = files.root;
         this.sourceOverride = undefined;
         this.heldSource = undefined;
-      this.heldStop = undefined;
+        this.heldStop = undefined;
         this.target = undefined;
         this.baseline = undefined;
         this.strategy = "direct";
@@ -321,7 +324,7 @@ export class MigrationSession {
         this.sourceOverride = undefined;
       }
       if (run.status !== "failed") {
-        this.heldStop = target;
+        this.heldStop = { stop: target, from: source };
       }
       return run;
     });
@@ -344,7 +347,7 @@ export class MigrationSession {
       const result = await this.dependencies.executor.rollback(files, run, paths);
       if (result.run.status === "rolled-back") {
         this.heldSource = undefined;
-      this.heldStop = undefined;
+        this.heldStop = undefined;
       }
       return result;
     });
@@ -373,6 +376,10 @@ export class MigrationSession {
     try {
       const files = await WorkspaceReader.open(workspaceRoot);
       const run = await this.dependencies.handovers.start(files, this.origin(source.version, target), metadata);
+      // Claude works on this stop only. Once it is fixed, the plan must not skip it before the person continues.
+      if (this.requireState().planning.status === "ready" && target.text !== this.target?.text) {
+        this.heldStop = { stop: target, from: source.version };
+      }
       await this.refreshRuns(workspaceRoot);
       return run;
     } finally {
@@ -401,6 +408,26 @@ export class MigrationSession {
     await this.dependencies.runStore.remove(run);
     this.dependencies.logger.log("info", "Migration deleted from the history", { run: run.id });
     await this.refreshRuns(run.workspaceRoot);
+  }
+
+  /**
+   * Deletes every run of this workspace from the history, with its saved originals. An
+   * interrupted run and an open handover to Claude stay, because they still need a decision.
+   */
+  public async clearHistory(): Promise<{ readonly deleted: number; readonly kept: number }> {
+    this.requireIdle();
+    const { workspaceRoot, runs } = this.requireAnalysis();
+    const deletable = runs.filter((run) => run.status !== "applying" && run.status !== "open");
+    try {
+      for (const run of deletable) {
+        await this.dependencies.runStore.remove(run);
+      }
+    } finally {
+      // Also after a failure, so that the history shows what is left.
+      await this.refreshRuns(workspaceRoot);
+    }
+    this.dependencies.logger.log("info", "Migration history cleared", { runs: deletable.length });
+    return { deleted: deletable.length, kept: runs.length - deletable.length };
   }
 
   /** The file before a run and now. */
@@ -575,7 +602,12 @@ export class MigrationSession {
     return [this.baseline, ...stored].find((item) => item?.target === target);
   }
 
-  private async updateHandover(files: WorkspaceReader, metadata: ProjectMetadata): Promise<MigrationRun[]> {
+  /**
+   * Reads what changed since the handover. Once the check of Claude printed DONE after the
+   * handover started, Claude is done: the handover ends by itself and its changes are kept, as
+   * with "Keep Changes". They stay in the history, where they can be reviewed and rolled back.
+   */
+  private async updateHandover(files: WorkspaceReader, metadata: ProjectMetadata, folder: string | undefined): Promise<MigrationRun[]> {
     const { runStore, handovers, logger } = this.dependencies;
     const runs = await runStore.list(files.root);
     const open = openHandover({ runs });
@@ -583,7 +615,12 @@ export class MigrationSession {
       return runs;
     }
     try {
-      const updated = await handovers.update(files, open, metadata);
+      const done = await lastDone(folder);
+      const isDone = done !== undefined && done >= Date.parse(open.createdAt);
+      if (isDone) {
+        logger.log("info", "The handover ended, because the check of Claude printed DONE", { run: open.id });
+      }
+      const updated = isDone ? await handovers.finish(files, open, metadata) : await handovers.update(files, open, metadata);
       return runs.flatMap((run) => (run === open ? (updated ?? []) : run));
     } catch (error) {
       logger.log("error", "The changes since the handover could not be read", { run: open.id, reason: errorCode(error) });
@@ -767,7 +804,8 @@ export class MigrationSession {
       localRuntimes: analysis.localRuntimes,
       sourceCode: analysis.sourceCode,
       // The project was changed for this stop; it stays the first one until the person continues from it.
-      ...(source.origin === "migration" && this.heldStop ? { firstStop: this.heldStop } : {}),
+      // If Claude changed the declarations to the stop already, the plan starts there anyway.
+      ...(this.heldStop && source.version?.text === this.heldStop.from.text ? { firstStop: this.heldStop.stop } : {}),
     });
     const { experience: _, ...visible } = analysis;
     const state: MigrationSessionState = {

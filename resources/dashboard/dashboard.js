@@ -8,8 +8,9 @@
   const saved = vscode.getState() ?? {};
   const open = new Set(saved.open ?? []);
   let restoreScroll = saved.scroll;
+  let tab = saved.tab ?? "plan";
 
-  const save = () => vscode.setState({ open: [...open], scroll: window.scrollY });
+  const save = () => vscode.setState({ open: [...open], scroll: window.scrollY, tab });
   const keyOf = (element) =>
     element?.id || (element?.dataset?.action ? `${element.dataset.action} ${element.dataset.argument ?? ""}` : "");
 
@@ -24,7 +25,7 @@
       const input = section.querySelector("input:focus");
       const typed = input && { value: input.value, id: input.id };
       section.innerHTML = content;
-      section.hidden = content.trim() === "";
+      section.dataset.empty = String(content.trim() === "");
       for (const element of section.querySelectorAll("[data-grow]")) {
         element.style.flexGrow = element.dataset.grow;
       }
@@ -37,12 +38,53 @@
         next.focus();
       }
     }
+    showTab(tab);
     if (focused && document.activeElement === document.body) {
       [...document.querySelectorAll("button, input")].find((element) => keyOf(element) === focused)?.focus();
     }
     if (restoreScroll !== undefined) {
       window.scrollTo(0, restoreScroll);
       restoreScroll = undefined;
+    }
+  }
+
+  /**
+   * Shows the sections of one tab. A tab whose sections are all empty is hidden, and then the
+   * first tab with content is shown. Without the tab bar, before an analysis, all content shows.
+   */
+  function showTab(next) {
+    const sections = [...document.querySelectorAll("main > section")];
+    const hasContent = (id) => sections.some((section) => section.dataset.tab === id && section.dataset.empty !== "true");
+    const tabs = [...document.querySelectorAll("#nav [data-tab]")];
+    for (const button of tabs) {
+      button.hidden = !hasContent(button.dataset.tab);
+    }
+    const shown = tabs.filter((button) => !button.hidden);
+    if (shown.length > 0 && !shown.some((button) => button.dataset.tab === next)) {
+      next = shown[0].dataset.tab;
+    }
+    tab = next;
+    for (const section of sections) {
+      const empty = section.dataset.empty === "true";
+      section.hidden = empty || (shown.length > 0 && section.dataset.tab !== undefined && section.dataset.tab !== tab);
+    }
+    for (const button of document.querySelectorAll("[data-tab]:not(section)")) {
+      const current = button.dataset.tab === tab;
+      button.classList.toggle("selected", current);
+      if (button.classList.contains("tab")) {
+        button.setAttribute("aria-current", current ? "page" : "false");
+      }
+    }
+  }
+
+  function openTab(next) {
+    if (next !== tab) {
+      showTab(next);
+      save();
+    }
+    const nav = document.getElementById("nav");
+    if (nav && nav.getBoundingClientRect().top < 0) {
+      nav.scrollIntoView({ block: "start" });
     }
   }
 
@@ -57,8 +99,13 @@
   window.addEventListener("message", ({ data }) => {
     if (data.type === "update") {
       update(data.sections);
-      if (data.reveal) {
-        document.getElementById(data.reveal)?.scrollIntoView({ block: "start" });
+      const reveal = data.reveal && document.getElementById(data.reveal);
+      if (reveal) {
+        if (reveal.dataset.tab) {
+          showTab(reveal.dataset.tab);
+          save();
+        }
+        reveal.scrollIntoView({ block: "start" });
       }
     } else if (data.type === "idle") {
       busy.textContent = "";
@@ -67,6 +114,11 @@
   });
 
   document.addEventListener("click", (event) => {
+    const tabButton = event.target.closest("button[data-tab]");
+    if (tabButton) {
+      openTab(tabButton.dataset.tab);
+      return;
+    }
     const button = event.target.closest("button[data-action]");
     if (button) {
       send(button.dataset.action, JSON.parse(button.dataset.argument));

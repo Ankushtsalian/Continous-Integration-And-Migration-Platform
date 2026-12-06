@@ -65,6 +65,8 @@ export interface TaskList {
   readonly count: number;
   /** Of `count`: changes that CIMP has no check for. Claude searches for them, and most do not apply. */
   readonly searches: number;
+  /** Of `count`: entries that only need a review. Marking them as reviewed closes them too. */
+  readonly reviews: number;
   /** Short, because it stays in the context for the whole session. Free of characters that a shell or link changes. */
   readonly prompt: string;
 }
@@ -103,6 +105,8 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
   const used = sections.filter(({ tasks }) => tasks.length > 0);
   const count = used.reduce((sum, { tasks }) => sum + tasks.length, 0);
   const searches = used.reduce((sum, { tasks, search }) => sum + (search ? tasks.length : 0), 0);
+  const toReview = new Set(stage.findings.filter(({ status }) => status === "review").map(({ rule }) => rule.id));
+  const reviews = used.reduce((sum, { tasks, search }) => sum + (search ? 0 : tasks.filter(({ id }) => toReview.has(id)).length), 0);
   if (count === 0) {
     return undefined;
   }
@@ -149,6 +153,7 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
     content: lines.join("\n"),
     count,
     searches,
+    reviews,
     prompt: `Read ${folder}/${file} and follow it. Work through the tasks until its check prints DONE.`,
   };
 }

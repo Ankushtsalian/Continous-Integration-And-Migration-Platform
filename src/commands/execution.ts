@@ -276,6 +276,35 @@ export async function deleteMigration(session: MigrationSession, input: unknown)
   }
 }
 
+/** Deletes all migrations of the workspace from the history, after one question. */
+export async function clearMigrationHistory(session: MigrationSession): Promise<void> {
+  const runs = session.state?.runs ?? [];
+  const deletable = runs.filter((run) => run.status !== "applying" && run.status !== "open").length;
+  if (deletable === 0) {
+    void vscode.window.showInformationMessage(
+      runs.length === 0 ? "The migration history is empty." : "Only migrations that still need a decision are in the history: recover them or review Claude's changes first.",
+    );
+    return;
+  }
+  const kept = runs.length - deletable;
+  const choice = await vscode.window.showWarningMessage(
+    `Delete ${deletable === 1 ? "1 migration" : `all ${deletable} migrations`} from the history?`,
+    {
+      modal: true,
+      detail: `CIMP deletes the records and the saved original files. Your project does not change, but you can no longer roll these migrations back.${
+        kept > 0 ? ` ${kept === 1 ? "1 migration stays" : `${kept} migrations stay`}, because ${kept === 1 ? "it was" : "they were"} interrupted or Claude's changes wait for review.` : ""
+      }`,
+    },
+    "Delete All",
+  );
+  if (choice === "Delete All") {
+    await attempt("The migration history was not cleared.", async () => {
+      const { deleted } = await session.clearHistory();
+      void vscode.window.showInformationMessage(`Deleted ${deleted === 1 ? "1 migration" : `${deleted} migrations`} from the history.`);
+    });
+  }
+}
+
 /** Shows a file before the migration next to its current content. */
 export async function compareWithSnapshot(session: MigrationSession, input: unknown): Promise<void> {
   const selection = selectRun(session, input);
@@ -546,6 +575,49 @@ export function watchForInterruption(session: MigrationSession): vscode.Disposab
       }
     });
   });
+}
+
+/** A burst of writes, as a sync client makes them, needs one analysis. */
+const DONE_DELAY_MS = 1500;
+
+/**
+ * Refreshes the analysis when Claude's check prints DONE during a handover. The analysis then
+ * ends the handover by itself, so nobody has to end it. The team folder is outside the
+ * workspace, so it needs a watcher of its own.
+ */
+export function watchForClaudeDone(session: MigrationSession): vscode.Disposable {
+  let folder: string | undefined;
+  let watcher: vscode.Disposable | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const refresh = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      // Only an open handover waits for it. A busy session refreshes later, with the next DONE or by hand.
+      if (session.state && openHandover(session.state)) {
+        void vscode.commands.executeCommand("cimp.refreshAnalysis");
+      }
+    }, DONE_DELAY_MS);
+  };
+  const subscription = session.onDidChange((state) => {
+    if (state?.handoverFolder === folder) {
+      return;
+    }
+    watcher?.dispose();
+    watcher = undefined;
+    folder = state?.handoverFolder;
+    if (folder !== undefined) {
+      const files = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), "*.done.json"), false, false, true);
+      const events = [files.onDidCreate(refresh), files.onDidChange(refresh)];
+      watcher = { dispose: () => [...events, files].forEach((item) => item.dispose()) };
+    }
+  });
+  return {
+    dispose: () => {
+      clearTimeout(timer);
+      watcher?.dispose();
+      subscription.dispose();
+    },
+  };
 }
 
 /** Unsaved edits would be lost or would overwrite the result. */

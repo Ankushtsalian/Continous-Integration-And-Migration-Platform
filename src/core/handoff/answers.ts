@@ -139,6 +139,25 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
   return answers;
 }
 
+/**
+ * When the check of an assistant last printed DONE for any task list of the project, in
+ * milliseconds. Undefined if it never did. A DONE after a handover started means that the
+ * assistant has finished its work.
+ */
+export async function lastDone(folder: string | undefined): Promise<number | undefined> {
+  if (folder === undefined) {
+    return undefined;
+  }
+  let last: number | undefined;
+  for (const name of (await namesIn(folder)).filter((item) => LIST.test(item))) {
+    const at = await changedAt(path.join(folder, doneFile(name)));
+    if (at !== undefined && (last === undefined || at > last)) {
+      last = at;
+    }
+  }
+  return last;
+}
+
 /** The ids that a person closed in a file of `reviewedFile`. */
 export function reviewedIds(text: string): string[] {
   return taskLines(text).flatMap(({ box, ruleId }) => (box === "x" ? [ruleId] : []));

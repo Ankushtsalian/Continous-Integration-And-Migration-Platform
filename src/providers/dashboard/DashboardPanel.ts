@@ -7,7 +7,7 @@ import type { KnowledgeBase } from "../../rules/imported/KnowledgeBase";
 import { isLearned } from "../../rules/imported/lessons";
 import { isRecord } from "../../utils/guards";
 import { buildTargetChoices } from "../versionChoices";
-import { renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardInput, type DashboardSections } from "./dashboardView";
+import { DASHBOARD_TABS, DASHBOARD_TOP, renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardInput, type DashboardSections } from "./dashboardView";
 
 /**
  * What a button of the page can do. The page cannot name other commands, and each
@@ -41,6 +41,7 @@ const COMMANDS: Readonly<Record<string, string>> = {
   rollback: "cimp.rollbackMigration",
   compare: "cimp.compareWithSnapshot",
   deleteRun: "cimp.deleteMigration",
+  clearHistory: "cimp.clearMigrationHistory",
   showDiscovery: "cimp.showDiscoveryReport",
   showPlan: "cimp.showMigrationPlan",
   showComparison: "cimp.comparePlans",
@@ -198,8 +199,11 @@ export class DashboardPanel implements vscode.Disposable {
 
 /** Only the two bundled files can load. There is no inline code, and no connection is possible. */
 function createPage(source: string, style: string, script: string): string {
-  // Summary first, then the work in the order it is done (filter, review, apply, validate), then what is only looked up.
-  const sections = ["header", "scan", "progress", "overview", "impact", "changes", "findings", "tests", "validation", "plan", "history", "evidence", "rules"];
+  // The header, the progress, the overview and the tab bar stay on top. Below them, one tab at a time, in the order the work is done.
+  const sections = [
+    ...DASHBOARD_TOP.map((id) => `<section id="${id}"></section>`),
+    ...DASHBOARD_TABS.flatMap((tab) => tab.sections.map((id) => `<section id="${id}" data-tab="${tab.id}"></section>`)),
+  ];
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -211,7 +215,7 @@ function createPage(source: string, style: string, script: string): string {
 </head>
 <body>
 <div id="busy" role="status" aria-live="polite"></div>
-<main>${sections.map((id) => `<section id="${id}"></section>`).join("")}</main>
+<main>${sections.join("")}</main>
 <div id="tip" aria-hidden="true" hidden></div>
 <script src="${script}"></script>
 </body>

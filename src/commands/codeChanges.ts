@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import type { MigrationSession } from "../core/migration-orchestrator/MigrationSession";
-import { approvableChanges, reviewedChanges } from "../models/migration";
+import { applicableChanges, approvableChanges, reviewedChanges } from "../models/migration";
 import type { CodeChange, ReviewedChange } from "../models/sourceAnalysis";
 import { ChangePreviewProvider, changeIdsOf, previewUri } from "../providers/preview/ChangePreviewProvider";
 import { isRecord } from "../utils/guards";
@@ -25,16 +25,21 @@ export async function previewChange(session: MigrationSession, input: unknown): 
   );
 }
 
-/** Shows all approved changes together, one diff per file. */
+/**
+ * Shows the approved changes that Apply would write, one diff per file. In a sequential plan
+ * those of a later step are left out, as Apply leaves them out.
+ */
 export async function previewApprovedChanges(session: MigrationSession): Promise<void> {
   const files = new Map<string, CodeChange[]>();
-  for (const { change, decision } of reviewed(session)) {
-    if (decision === "approved") {
-      files.set(change.file, [...(files.get(change.file) ?? []), change]);
-    }
+  const applicable = session.state ? applicableChanges(session.state) : [];
+  for (const { change } of applicable) {
+    files.set(change.file, [...(files.get(change.file) ?? []), change]);
   }
   if (files.size === 0) {
-    void vscode.window.showInformationMessage("No change is approved yet.");
+    const waiting = reviewed(session).some(({ decision }) => decision === "approved");
+    void vscode.window.showInformationMessage(
+      waiting ? "The approved changes wait for a later step of the sequential plan. Nothing is approved for this step yet." : "No change is approved yet.",
+    );
     return;
   }
   const resources: [vscode.Uri, vscode.Uri, vscode.Uri][] = [];

@@ -59,7 +59,8 @@ test("only approved modules can start processes or write files", () => {
   assert.deepEqual(users("/WorkspaceWriter"), ["core/migration-executor/MigrationExecutor.ts"]);
   for (const { name, text, imports } of sources) {
     if (imports.includes("node:child_process")) {
-      assert.match(name, /^(?:core\/version-management\/SystemRuntimeProbe|validation\/processRunner)\.ts$/);
+      // oneDriveFolders only reads the registry, where OneDrive notes the folders it synchronizes.
+      assert.match(name, /^(?:core\/version-management\/SystemRuntimeProbe|validation\/processRunner|rules\/imported\/oneDriveFolders)\.ts$/);
     }
     if (imports.some((specifier) => /^(?:node:)?fs/.test(specifier)) && name !== "utils/atomicFile.ts") {
       // Storage outside the project. The task folder in the team folder goes through atomicFile.

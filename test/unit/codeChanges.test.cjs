@@ -330,11 +330,115 @@ test("a sequential step that is fixed asks to continue with the next version tha
   assert.match(page(), /data-action="clearSource"/, ".nvmrc names 18 now, so continuing uses it");
   assert.match(page(), /Claude can still check 1 change/, "the search for v is offered, not required");
   const changes = renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } }).changes;
-  assert.ok(changes.includes("Continue: Node.js 18 to 22"), "the proposed changes are empty, so they offer the next step too");
+  assert.ok(!changes.includes("Continue: Node.js 18 to 22"), "the list above, in the same tab, offers the next step once");
 
   session.clearSourceOverride();
   assert.deepEqual(stops(), ["22", "24"], "the next step starts at the version that needs a fix");
   assert.match(page(), /finding-x/);
+});
+
+test("a sequential step that Claude fixed stays until the person continues", async (context) => {
+  // Both need a fix by hand: "w" at 18, "x" at 22.
+  const packs = [
+    parseRulePack(
+      createPack("a", [
+        { id: "w", effectiveIn: ["18.0.0"], detection: { kind: "source-code", target: "old" } },
+        { id: "x", effectiveIn: ["22.0.0"], detection: { kind: "source-code", target: "older" } },
+      ]),
+    ),
+  ];
+  const sources = [
+    parseSourceRulePack(
+      sourcePack([
+        { id: "find-w", appliesTo: ["w"], patterns: [{ match: member }] },
+        { id: "find-x", appliesTo: ["x"], patterns: [{ match: { ...member, names: ["older"] } }] },
+      ]),
+    ),
+  ];
+  const { planner } = await createPlanner(packs, sources);
+  const { root, session } = await open(context, { "a.js": "require('util').old();\nrequire('util').older();\n" }, { planner, sourceAnalyzer: new SourceCodeAnalyzer(sources[0].rules) });
+  session.setTarget("24");
+  session.setStrategy("sequential");
+  const stops = () => session.state.planning.plans.sequential.stages.map(({ to }) => to.text);
+  const page = () => renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } });
+  assert.deepEqual(stops(), ["18", "22", "24"]);
+
+  // As Claude does: it fixes the code of this step and leaves the version file to Auto-fix.
+  await session.startHandover();
+  await fs.writeFile(path.join(root, "a.js"), "require('util').newer();\nrequire('util').older();\n");
+  await session.finishHandover();
+  assert.deepEqual(stops(), ["18", "22", "24"], "nothing is left to fix at 18, but the project is not there yet");
+  assert.deepEqual(session.state.configurationChanges.map(({ change }) => change.title), ["Change Node.js 14.21.3 to 18"]);
+  assert.doesNotMatch(page().findings, /Step 1 is done/, "the version file still names 14");
+  assert.ok(!page().findings.includes("Continue: Node.js 18 to 22"), "Auto-fix can still change the version file, so that comes first");
+  assert.ok(!page().findings.includes("Switch to the direct plan"), "the way on comes with Continue, once the step is done");
+  assert.match(page().findings, /Auto-fix this step \(1\)/);
+  assert.doesNotMatch(page().findings, /Apply 1 approved change|Preview approved changes/, "nothing is approved yet");
+
+  const ids = session.state.configurationChanges.map(({ change }) => change.id);
+  session.decide(ids, "approved", ids);
+  // Apply now does what Auto-fix would do, so only Apply is offered.
+  assert.doesNotMatch(page().findings, /Auto-fix this step/);
+  assert.match(page().findings, /Preview approved changes of this step/);
+  assert.match(page().findings, /Apply 1 approved change of this step/);
+  assert.equal((await session.applyApproved(ids)).status, "applied");
+  assert.deepEqual(stops(), ["18", "22", "24"]);
+  assert.match(page().findings, /Step 1 is done/);
+  assert.ok(page().findings.includes("Continue: Node.js 18 to 22"));
+  assert.ok(!page().changes.includes("Continue: Node.js 18 to 22"), "offered once, in the list above");
+  session.clearSourceOverride();
+  assert.deepEqual(stops(), ["22", "24"]);
+});
+
+test("a sequential step with only entries to review left still offers the next step", async (context) => {
+  // "r" can only be reviewed at 18; "x" needs a fix by hand at 22.
+  const packs = [
+    parseRulePack(
+      createPack("a", [
+        { id: "r", effectiveIn: ["18.0.0"], detection: { kind: "manual", target: "Check the servers" } },
+        { id: "x", effectiveIn: ["22.0.0"], detection: { kind: "source-code", target: "older" } },
+      ]),
+    ),
+  ];
+  const sources = [parseSourceRulePack(sourcePack([{ id: "find-x", appliesTo: ["x"], patterns: [{ match: { ...member, names: ["older"] } }] }]))];
+  const { planner } = await createPlanner(packs, sources);
+  // Its own team folder, because Claude's DONE is written into it below.
+  const team = await temporaryWorkspace(context, {});
+  const { root, session } = await open(
+    context,
+    { "a.js": "require('util').older();\n" },
+    { planner, sourceAnalyzer: new SourceCodeAnalyzer(sources[0].rules), handoverFolder: () => path.join(team, "project") },
+  );
+  session.setTarget("24");
+  session.setStrategy("sequential");
+  const stops = () => session.state.planning.plans.sequential.stages.map(({ to }) => to.text);
+  const page = () => renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } }).findings;
+  assert.deepEqual(stops(), ["18", "22", "24"]);
+  assert.equal(statusOf(session, "r"), "review");
+  assert.match(page(), /What needs your review\. You start it in Claude Code/, "the Claude button names only what its list holds");
+  assert.doesNotMatch(page(), /Everything marked By hand/);
+
+  // Auto-fix changes the version file; then only "Mark 1 as reviewed" is left.
+  const ids = [...session.state.codeChanges, ...session.state.configurationChanges].filter((item) => item.waitsForStage === undefined).map(({ change }) => change.id);
+  session.decide(ids, "approved", ids);
+  assert.equal((await session.applyApproved(ids)).status, "applied");
+  assert.match(page(), /Mark 1 as reviewed/);
+  assert.match(page(), /Step 1 is done/);
+  assert.match(page(), /1 entry still waits for your review/);
+  assert.ok(page().includes("Continue: Node.js 18 to 22"));
+
+  // While Claude works the step waits. Its check printing DONE ends the handover by itself: nobody has to end it.
+  await session.startHandover();
+  assert.ok(!page().includes("Continue: Node.js 18 to 22"));
+  assert.match(page(), /Claude is working on this step/);
+  assert.doesNotMatch(page(), /End handover/);
+  const folder = session.state.handoverFolder;
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, "tasks.md"), "# Node.js 14.21.3 to 18: 1 task\n\n- [x] T1 `r` (checked)\n");
+  await fs.writeFile(path.join(folder, "tasks.done.json"), JSON.stringify({ files: {} }));
+  await session.analyze(root);
+  assert.equal(session.state.runs.some(({ status }) => status === "open"), false, "DONE ended the handover");
+  assert.ok(page().includes("Continue: Node.js 18 to 22"));
 });
 
 test("invalid source rules are rejected with the rule that is wrong", () => {

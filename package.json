@@ -223,6 +223,12 @@
         "icon": "$(trash)"
       },
       {
+        "command": "cimp.clearMigrationHistory",
+        "title": "Clear Migration History",
+        "category": "CIMP",
+        "icon": "$(clear-all)"
+      },
+      {
         "command": "cimp.showValidationOutput",
         "title": "Show Validation Output",
         "category": "CIMP"
@@ -278,7 +284,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Full path of a folder that your team shares, for example a synchronized OneDrive or SharePoint folder. CIMP keeps your rule packs and this folder the same in both directions, by itself. Leave it empty to share nothing."
+          "markdownDescription": "Full path of a folder that your team shares, for example a synchronized OneDrive or SharePoint folder. Run **CIMP: Select Team Rules Folder** to pick it in OneDrive or to find it from its link. CIMP keeps your rule packs and this folder the same in both directions, by itself. Leave it empty to share nothing."
         }
       }
     },

@@ -67,6 +67,23 @@ const VALIDATION_LOOK: Readonly<Record<ValidationStatus, { icon: string; tone: s
 /** The sections of the page, by the id of the element they fill. */
 export type DashboardSections = Readonly<Record<string, string>>;
 
+/**
+ * The page is split into tabs, so that one task is on screen at a time. The header, the
+ * progress, the overview and the tab bar stay above them. Each tab lists its sections in the order of the page.
+ */
+export const DASHBOARD_TABS = [
+  { id: "plan", label: "Impact and plan", sections: ["impact", "plan"] },
+  { id: "fix", label: "Fix", sections: ["scan", "findings", "changes"] },
+  { id: "validate", label: "Validate", sections: ["tests", "validation"] },
+  { id: "history", label: "History", sections: ["history"] },
+  { id: "setup", label: "Evidence and rules", sections: ["evidence", "rules"] },
+] as const;
+
+export type DashboardTab = (typeof DASHBOARD_TABS)[number]["id"];
+
+/** Always shown, above the tabs. */
+export const DASHBOARD_TOP = ["header", "progress", "overview", "nav"] as const;
+
 export function renderDashboard(input: DashboardInput): DashboardSections {
   const { state, filter, importedPacks } = input;
   const empty = html``;
@@ -77,6 +94,7 @@ export function renderDashboard(input: DashboardInput): DashboardSections {
   const sections: Record<string, Markup> = {
     header: renderHeader(input),
     progress: state ? renderProgress(state) : empty,
+    nav: state ? renderNav(state, shownPlan) : empty,
     overview: state ? renderOverview(state, plan) : empty,
     scan: renderScan(state, scan),
     impact: shownPlan ? renderImpact(shownPlan, filter) : empty,
@@ -228,7 +246,7 @@ function renderHandover(state: MigrationSessionState): Markup | false {
   return html`<p class="notice">Handed over to Claude on ${new Date(run.createdAt).toLocaleString()}. Changed since then: ${plural(run.files.length, "file")}${created > 0 && `, and ${created} new`}. ${
     run.files.length + created > 0
       ? button("Review Claude's changes", "reviewClaude", undefined, { primary: true })
-      : "Refresh the analysis when Claude is done."
+      : "The handover ends by itself when Claude's check prints DONE."
   }</p>`;
 }
 
@@ -239,25 +257,29 @@ function renderProgress(state: MigrationSessionState): Markup {
   const results = state.validation?.results;
   const failed = results?.filter((item) => item.status === "failed").length;
   const added = results?.filter((item) => item.comparison === "new-failure").length ?? 0;
-  const steps: readonly { title: string; detail: string; done: boolean; failed?: boolean }[] = [
-    { title: "Analyze", detail: `${plural(state.metadata.scannedFileCount, "file")} seen`, done: true },
+  const steps: readonly { title: string; detail: string; done: boolean; failed?: boolean; tab: DashboardTab }[] = [
+    { title: "Analyze", detail: `${plural(state.metadata.scannedFileCount, "file")} seen`, done: true, tab: "setup" },
     {
       title: "Plan",
+      tab: "plan",
       detail: state.planning.status === "ready" ? "ready" : "needs a source and a target",
       done: state.planning.status === "ready",
     },
     {
       title: "Review",
+      tab: "fix",
       detail: changes.length === 0 ? "nothing to review" : `${decided} of ${changes.length} decided`,
       done: state.planning.status === "ready" && decided === changes.length,
     },
     {
       title: "Apply",
+      tab: "fix",
       detail: applied ? `${plural(applied.files.length, "file")} changed` : "nothing applied",
       done: applied !== undefined,
     },
     {
       title: "Validate",
+      tab: "validate",
       detail: failed === undefined ? "not validated" : failed > 0 ? `${failed} failed${state.validation?.comparedWith === undefined ? "" : `, ${added} new`}` : "no check failed",
       done: failed === 0,
       failed: failed !== undefined && failed > 0,
@@ -275,10 +297,35 @@ function renderProgress(state: MigrationSessionState): Markup {
           : { tone: "open", mark: String(index + 1), text: "to do" };
   return html`<h2 class="hidden">Progress</h2><ol class="steps">${steps.map((step, index) => {
     const { tone, mark, text } = stateOf(step, index);
-    return html`<li class="${tone}"><span class="mark" aria-hidden="true">${mark}</span><span><strong>${step.title}</strong>${
+    // A step opens the tab where it is done.
+    return html`<li class="${tone}"><button type="button" class="step" data-tab="${step.tab}" title="Go to ${tabLabel(step.tab)}"><span class="mark" aria-hidden="true">${mark}</span><span><strong>${step.title}</strong>${
       tone === "current" ? html` <span class="step-tag">next</span>` : html`<span class="hidden"> (${text})</span>`
-    }<br><span class="muted">${step.detail}</span></span></li>`;
+    }<br><span class="muted">${step.detail}</span></span></button></li>`;
   })}</ol>`;
+}
+
+function tabLabel(id: DashboardTab): string {
+  return DASHBOARD_TABS.find((tab) => tab.id === id)?.label ?? id;
+}
+
+/**
+ * The tab bar. It works in the page alone: a tab sends nothing to the extension. A count says
+ * what is open in a tab; the page hides a tab whose sections are all empty.
+ */
+function renderNav(state: MigrationSessionState, plan: MigrationPlan | undefined): Markup {
+  const open = plan ? currentFindings(plan).filter(({ status }) => status === "affected" || status === "review").length : 0;
+  const failed = state.validation?.results.filter((item) => item.status === "failed").length ?? 0;
+  const counts: Partial<Record<DashboardTab, { value: number; tone: string; title: string }>> = {
+    ...(open > 0 ? { fix: { value: open, tone: "review", title: `${plural(open, "change")} to fix or review` } } : {}),
+    ...(failed > 0 ? { validate: { value: failed, tone: "affected", title: `${plural(failed, "check")} failed` } } : {}),
+    ...(state.runs.length > 0 ? { history: { value: state.runs.length, tone: "neutral", title: plural(state.runs.length, "migration") } } : {}),
+  };
+  return html`<nav class="tabs" aria-label="Dashboard pages">${DASHBOARD_TABS.map(({ id, label }) => {
+    const count = counts[id];
+    return html`<button type="button" class="tab" data-tab="${id}">${label}${
+      count && html` <span class="count-badge ${count.tone}" title="${count.title}">${count.value}</span><span class="hidden"> (${count.title})</span>`
+    }</button>`;
+  })}</nav>`;
 }
 
 /** Colors that go with the overall risk. The pill always says it in words too. */
@@ -403,7 +450,7 @@ function renderFindings(
           }</p>`
     }
     ${renderStageScope(state)}
-    ${path === undefined && renderStageDone(state)}
+    ${renderStageDone(state, path)}
     ${waiting > 0 && html`<p class="buttons">${button(`Save ${waiting === 1 ? "1 fix" : `${waiting} fixes`} from Claude`, "saveFixes", undefined, { primary: true })}<span class="muted">Not saved yet. Auto-fix can use them only after this</span></p>`}
     ${changes.length > 0 && renderReviewButtons(state, path !== undefined)}
     ${renderClaudeButton(state, path)}
@@ -455,27 +502,45 @@ function renderStageScope(state: MigrationSessionState): Markup | false {
  * When Auto-fix and Claude have done everything for the current step, the next step is one
  * click away. It starts at the next version that needs a fix, because the plan skips the others.
  */
-function renderStageDone(state: MigrationSessionState): Markup | false {
+function renderStageDone(state: MigrationSessionState, path: string | undefined): Markup | false {
   const first = sequentialStage(state);
-  if (!first || state.planning.status !== "ready" || openHandover(state) || fixableChanges(currentChanges(state)).length > 0) {
+  if (!first || state.planning.status !== "ready") {
     return false;
   }
-  // Searches for changes that CIMP cannot check are optional and most do not apply, so they do not hold the step.
-  const tasks = createTaskList(state);
-  if (tasks && tasks.count > tasks.searches) {
-    return false;
+  // While Claude works on this step, the next one waits. Claude's DONE ends the handover by itself.
+  if (openHandover(state)) {
+    return html`<p class="notice">Claude is working on this step. When its check prints DONE, CIMP ends the handover by itself and offers the next step.</p>`;
   }
   const next = state.planning.plans[state.planning.selected].stages[1];
   if (!next) {
     return false;
   }
+  // While Auto-fix or Claude can still fix something in this step, that comes first.
+  if (fixableChanges(currentChanges(state)).length > 0) {
+    return false;
+  }
+  // Searches for changes that CIMP cannot check are optional and most do not apply, so they do not hold the step.
+  // An entry that only needs a review does not hold it either: the person reads it, and may continue.
+  const tasks = createTaskList(state);
+  if (tasks && tasks.count - tasks.searches - tasks.reviews > 0) {
+    return false;
+  }
+  // The next step is planned for the whole project, not for the scanned path.
+  if (path !== undefined) {
+    return html`<p class="notice">Nothing is left to fix in this path for Node.js ${first.to.text}. The next step is offered for the whole project. ${button("Show the whole project", "clearScan")}</p>`;
+  }
+  const reviews = first.findings.filter((finding) => finding.status === "review" && answerFor(state, finding)?.mark !== "reviewed").length;
   const open = next.findings.filter(({ status }) => status === "affected" || status === "review").length;
   // After Auto-fix the version files name the new version; otherwise the plan is told where it stands.
   const isApplied = state.source.origin === "migration" && state.detection.version?.text === first.to.text;
   const label = `Continue: Node.js ${first.to.text} to ${next.to.text}`;
-  return html`<p class="notice">Step 1 is done: nothing is left to fix for Node.js ${first.to.text}. Test the project on that version, then continue. The next step${
+  const status =
+    reviews > 0
+      ? `Step 1 is done: nothing is left to fix for Node.js ${first.to.text}. ${reviews === 1 ? "1 entry" : `${reviews} entries`} still ${reviews === 1 ? "waits" : "wait"} for your review: read ${reviews === 1 ? "it" : "them"} and mark ${reviews === 1 ? "it" : "them"} as reviewed, or continue now. Test the project on that version first.`
+      : `Step 1 is done: nothing is left to fix for Node.js ${first.to.text}. Test the project on that version, then continue.`;
+  return html`<p class="notice">${status} The next step${
     open > 0 ? ` has ${plural(open, "change")} to fix` : " has nothing to fix"
-  }.${tasks ? ` Claude can still check ${plural(tasks.searches, "change")} that CIMP cannot check, but most do not apply.` : ""}</p>
+  }.${tasks && tasks.searches > 0 ? ` Claude can still check ${plural(tasks.searches, "change")} that CIMP cannot check, but most do not apply.` : ""}</p>
     <p class="buttons">${
       isApplied
         ? button(label, "clearSource", undefined, { primary: true, title: `Plan from Node.js ${first.to.text}, which the version files name now` })
@@ -497,10 +562,15 @@ function renderClaudeButton(state: MigrationSessionState, path: string | undefin
       ? `Ask Claude to check ${plural(tasks.searches, "change")}${scope} that CIMP cannot check`
       : `Fix ${plural(fixes, "open issue")}${scope} with Claude`;
   const where = path === undefined ? "" : " in the scanned path";
+  // Names only what the list holds: entries to fix by hand, entries to review, or both.
+  const byHand = fixes - tasks.reviews;
+  const holds = [byHand > 0 && `Everything marked By hand${where}`, tasks.reviews > 0 && (byHand > 0 ? "what needs your review" : `What needs your review${where}`)]
+    .filter((item): item is string => typeof item === "string")
+    .join(", and ");
   const detail =
     fixes === 0
       ? `They are under Not checked by CIMP. Claude searches the code for them, and most do not apply`
-      : `Everything marked By hand${where}, and what needs your review${tasks.searches > 0 ? `. Claude also checks ${plural(tasks.searches, "change")} that CIMP cannot check` : ""}`;
+      : `${holds}${tasks.searches > 0 ? `. Claude also checks ${plural(tasks.searches, "change")} that CIMP cannot check` : ""}`;
   return html`<p class="buttons">${button(label, "claude", path === undefined ? undefined : { path }, { primary: true, title: `Prepare everything${scope} that needs attention for Claude Code` })}<span class="muted">${detail}. You start it in Claude Code.</span></p>`;
 }
 
@@ -540,12 +610,15 @@ function renderReviewButtons(state: MigrationSessionState, isLimited: boolean): 
   const open = approvableChanges(changes).length;
   const applicable = applicableChanges(state).length;
   const scope = sequentialStage(state) ? " of this step" : "";
+  // Once everything that Auto-fix would change is approved, Apply does the same, so only Apply is offered.
+  const isAllApproved = fixable > 0 && applicable >= fixable;
   return html`<p class="buttons">${
     fixable > 0 &&
+    !isAllApproved &&
     button(scope ? `Auto-fix this step (${fixable})` : `Auto-fix all (${fixable})`, "autoFix", undefined, { primary: true, title: `Auto-fix all changes${scope}, of every risk` })
   }${open > 0 && button(`Only approve low and medium risk${scope} (${open})`, "approveAll")}${
-    changes.some((item) => item.decision === "approved") && button("Preview approved changes", "previewApproved")
-  }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}${scope}`, "apply")}</p>`;
+    applicable > 0 && button(`Preview approved changes${scope}`, "previewApproved")
+  }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}${scope}`, "apply", undefined, { primary: isAllApproved })}</p>`;
 }
 
 function renderFixButton(title: string, proposed: readonly ReviewedChange[]): Markup | false {
@@ -702,12 +775,12 @@ function renderChanges(state: MigrationSessionState, isLimited: boolean): Markup
   }
   const changes = currentChanges(state);
   const files = unique(changes.map((item) => item.change.file));
-  return html`<h2>Proposed changes (${changes.length})</h2>
+  // The buttons for all changes, and the next step, are above it in the same tab.
+  return html`<h2>Proposed changes by file (${changes.length})</h2>
     ${
       changes.length === 0
-        ? html`<p>CIMP has no automatic change for this plan. The changes above say what to do by hand.</p>${!isLimited && renderStageDone(state)}`
-        : html`${renderReviewButtons(state, isLimited)}
-          <p class="muted">Auto-fix approves and changes the files in one step, for every risk. It asks once and saves the original files first.</p>`
+        ? html`<p>CIMP has no automatic change for this plan. The changes above say what to do by hand.</p>`
+        : html`<p class="muted">Auto-fix${isLimited ? "" : " all"}, above, approves and changes the files in one step, for every risk. It asks once and saves the original files first. Or decide here change by change.</p>`
     }
     ${files.slice(0, MAX_FILES).map((file) => renderFile(file, changes.filter((item) => item.change.file === file)))}
     ${files.length > MAX_FILES && html`<p>${files.length - MAX_FILES} more files are in the CIMP sidebar.</p>`}`;
@@ -882,6 +955,7 @@ function renderResult({ title, status, detail, command, durationMs, comparison, 
 function renderHistory(runs: readonly MigrationRun[]): Markup {
   return html`<h2>Migration history (${runs.length})</h2>
     ${runs.length === 0 && html`<p>No migration was applied in this workspace yet.</p>`}
+    ${runs.some((run) => run.status !== "applying" && run.status !== "open") && html`<p class="buttons">${button("Clear history", "clearHistory", undefined, { title: "Delete all finished migrations from the history" })}</p>`}
     ${runs.map((run) => {
       const restored = run.files.filter((file) => file.restored).length;
       const status = run.status === "applying" ? "interrupted" : run.status.replace("-", " ");

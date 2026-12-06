@@ -705,16 +705,41 @@ dt {
   color: var(--on-tint);
 }
 
+/*
+ * Section titles sit on a light band in the theme's accent color, so they are easy to find:
+ * light on light themes, subtle on dark ones. The left bar stays for high contrast themes,
+ * where the band is not drawn.
+ */
 main > section > h2:not(.hidden),
 .card-head h2 {
-  border-left: 4px solid var(--vscode-focusBorder, #0078d4);
+  --accent: var(--vscode-focusBorder, #0078d4);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-left: 4px solid var(--accent);
+  border-radius: 0 6px 6px 0;
   letter-spacing: 0.01em;
   line-height: 1.3;
-  padding-left: 10px;
+  padding: 6px 12px 6px 10px;
+}
+
+/* In the compatibility card the band would hide the card's own tint, so only the bar stays there. */
+.card-head h2 {
+  background: none;
+  padding: 0 0 0 10px;
 }
 
 h3 {
+  --accent: var(--vscode-focusBorder, #0078d4);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  border-radius: 4px;
   font-size: 1.05em;
+  padding: 3px 8px;
+}
+
+body.vscode-high-contrast main > section > h2:not(.hidden),
+body.vscode-high-contrast-light main > section > h2:not(.hidden),
+body.vscode-high-contrast h3,
+body.vscode-high-contrast-light h3 {
+  background: none;
 }
 
 th {
@@ -724,4 +749,167 @@ th {
 /* "info, since 18.7.0" stays on one line next to the title. */
 summary .meta {
   white-space: nowrap;
+}
+
+/* Tabs: the bar stays at the top of the window while the page scrolls. */
+
+#nav {
+  background: var(--surface);
+  border-top: 0;
+  padding: 0;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+/*
+ * The selected tab is told apart by more than colour (WCAG 1.4.1): a filled background, a thick
+ * accent bar, bolder text and a border joining it to the page. Colours come from the theme's
+ * panel tab tokens, so they read in dark, light and high-contrast themes alike.
+ */
+.tabs {
+  --tab-accent: var(--vscode-panelTitle-activeBorder, var(--vscode-focusBorder, #0078d4));
+  border-bottom: 2px solid var(--tab-accent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 10px;
+}
+
+button.tab {
+  align-items: center;
+  background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--surface));
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  box-shadow: inset 0 3px 0 transparent;
+  color: var(--vscode-panelTitle-inactiveForeground, var(--vscode-foreground));
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 1.1em;
+  font-weight: 500;
+  gap: 8px;
+  margin-bottom: -2px;
+  min-height: 36px;
+  padding: 8px 18px;
+}
+
+button.tab:hover:not(.selected) {
+  background: color-mix(in srgb, var(--vscode-foreground) 22%, var(--surface));
+  color: var(--vscode-foreground);
+}
+
+button.tab:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, #0078d4);
+  outline-offset: -2px;
+}
+
+button.tab.selected {
+  background: color-mix(in srgb, var(--tab-accent) 35%, var(--surface));
+  border-color: var(--tab-accent);
+  /* An accent strip across the top, like an editor tab, and the bottom edge opened onto the page. */
+  box-shadow: inset 0 3px 0 var(--tab-accent), 0 2px 0 color-mix(in srgb, var(--tab-accent) 35%, var(--surface));
+  color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground));
+  font-weight: 700;
+  position: relative;
+  z-index: 1;
+}
+
+/* High-contrast themes: the outline token is the theme's own signal. */
+body.vscode-high-contrast button.tab.selected,
+body.vscode-high-contrast-light button.tab.selected {
+  outline: 2px solid var(--vscode-contrastActiveBorder, var(--tab-accent));
+  outline-offset: -2px;
+}
+
+button.tab[hidden] {
+  display: none;
+}
+
+.count-badge {
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  min-width: 1.5em;
+  padding: 0 6px;
+  text-align: center;
+}
+
+.count-badge.affected {
+  color: #fff;
+}
+
+.count-badge.neutral {
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
+  color: var(--vscode-foreground);
+}
+
+/* Within a tab, the heading bands separate the sections. */
+section[data-tab] {
+  border-top: 0;
+  padding: 16px 0 8px;
+}
+
+/* Header and progress: compact, so that the tab content starts high on the screen. */
+
+#header {
+  padding-bottom: 12px;
+}
+
+#header h1 {
+  font-size: 1.45em;
+  margin-bottom: 8px;
+}
+
+#header .versions {
+  background: var(--vscode-editorWidget-background, color-mix(in srgb, var(--line) 15%, var(--surface)));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+
+#progress {
+  border-top: 0;
+  padding: 0 0 12px;
+}
+
+/* A progress step is a button that opens its tab. */
+button.step {
+  align-items: flex-start;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  display: flex;
+  gap: 10px;
+  height: 100%;
+  padding: 0;
+  text-align: left;
+  width: 100%;
+}
+
+button.step:hover {
+  background: none;
+}
+
+.steps li:has(button.step:hover) {
+  background: color-mix(in srgb, var(--tone) 18%, var(--surface));
+}
+
+.steps li {
+  padding: 0;
+}
+
+.steps li button.step {
+  padding: 10px 12px;
+}
+
+/* The scan form is a filter of the Fix tab, not a task of its own. */
+#scan h2 {
+  font-size: 1.05em;
+}
+
+#scan {
+  padding-bottom: 8px;
 }
