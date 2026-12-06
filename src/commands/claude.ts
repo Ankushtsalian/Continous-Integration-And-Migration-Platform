@@ -97,7 +97,9 @@ export async function fixWithClaude(
     );
   }
   try {
-    await writeTaskFolder(folder, state.workspaceRoot, tasks, program);
+    // Tests count only on the target version, as in validation.
+    const testRuntime = state.planning.status === "ready" ? state.planning.plans[state.planning.selected].stages[0]?.localRuntimes[0]?.executable : undefined;
+    await writeTaskFolder(folder, state.workspaceRoot, tasks, testRuntime === undefined ? program : { ...program, testRuntime });
     await lessons.keeper.startHandover();
   } catch (error) {
     logger.log("error", "The task list could not be written", { error: error instanceof Error ? error.message : "unknown error" });

@@ -1,4 +1,4 @@
-import { answerFor, createTaskList, isOutdated } from "../../core/handoff/claudeTasks";
+import { answerFor, createTaskList, failedTestFiles, isOutdated } from "../../core/handoff/claudeTasks";
 import { scanPath, type PathScan } from "../../core/path-scan/pathScan";
 import { describeEvidenceUse } from "../../core/reporting/discoveryReport";
 import { isWebLink } from "../../core/reporting/markdown";
@@ -7,12 +7,13 @@ import { releaseImpact, uniqueFindings } from "../../core/reporting/releaseImpac
 import { COMPARISON_TEXT, STATUS_TEXT } from "../../core/reporting/validationReport";
 import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
 import type { MigrationRun, ValidationResult, ValidationStatus } from "../../models/execution";
-import { applicableChanges, canCheckBefore, fixableChanges, openHandover, reviewedChanges, type MigrationSessionState } from "../../models/migration";
+import { applicableChanges, canCheckBefore, changedSourceFiles, fixableChanges, openHandover, reviewedChanges, type MigrationSessionState } from "../../models/migration";
 import { PLAN_AREAS, type Finding, type FindingStatus, type MigrationPlan } from "../../models/migrationPlan";
 import type { RuleSeverity } from "../../models/migrationRule";
 import type { ReviewedChange } from "../../models/sourceAnalysis";
 import type { TaskAnswer } from "../../models/taskAnswer";
 import { unique } from "../../utils/guards";
+import { relatedTests } from "../../validation/relatedTests";
 import type { VersionChoice } from "../versionChoices";
 import { html, type Markup } from "./html";
 
@@ -80,6 +81,7 @@ export function renderDashboard(input: DashboardInput): DashboardSections {
     changes: shown ? renderChanges(shown, scan !== undefined) : empty,
     plan: state ? renderPlan(state, plan) : empty,
     evidence: state ? renderEvidence(state) : empty,
+    tests: state?.target ? renderChangedTests(state) : empty,
     validation: state?.target ? renderValidation(state) : empty,
     history: state ? renderHistory(state.runs) : empty,
     rules: renderRules(importedPacks, input.teamFolder),
@@ -706,6 +708,60 @@ function renderValidation(state: MigrationSessionState): Markup {
     <table><thead><tr><th>Check</th><th>Result</th><th>Detail</th><th class="number">Time</th></tr></thead><tbody>${results.map(renderResult)}</tbody></table>
     <p class="muted">Passed checks do not prove that the application works on the target version. Do the manual checks too.</p>
     <p class="buttons">${run}${button("Open the report", "showValidation")}${button("Tool output", "showToolOutput")}</p>`;
+}
+
+/**
+ * The tests that load what Auto-fix or Claude changed. They run on their own, faster than a
+ * whole validation, and what fails goes to Claude, whose check runs them again.
+ */
+function renderChangedTests(state: MigrationSessionState): Markup {
+  const changed = changedSourceFiles(state);
+  const heading = html`<h2>Tests of changed files</h2>`;
+  if (changed.length === 0) {
+    return html`${heading}<p>No source file was changed by Auto-fix or Claude yet. Afterwards, CIMP runs here only the tests that load the changed files.</p>`;
+  }
+  const tests = relatedTests(changed, state.sourceCode.links);
+  const files = (list: readonly string[]): Markup =>
+    html`${list.slice(0, MAX_FILES).map((file, index) => html`${index > 0 && ", "}${fileLink(file)}`)}${list.length > MAX_FILES && ` and ${list.length - MAX_FILES} more`}`;
+  const last = state.changedTests;
+  const failed = failedTestFiles(state);
+  // Tests count only on the version that the project moves to first, as in validation.
+  const stages = state.planning.status === "ready" ? state.planning.plans[state.planning.selected].stages : [];
+  const stop = stages[0]?.to ?? state.target?.version;
+  const canRun = (stages[0]?.localRuntimes ?? state.target?.localRuntimes ?? []).length > 0;
+  const installed = state.localRuntimes.runtimes.map(({ version }) => version.text);
+  const missing =
+    tests.length > 0 &&
+    !canRun &&
+    html`<p class="notice">These tests run only on Node.js ${stop?.text ?? "of the target"}, ${
+      stages.length > 1 ? "the first stop of the sequential plan" : "the target version"
+    }, and it is not installed on this machine. ${
+      installed.length > 0 ? `Installed: Node.js ${installed.join(", ")}. ` : ""
+    }Install it, for example with <code>nvm install ${stop?.major ?? ""}</code>, then refresh the analysis.${
+      stages.length > 1 && html` Or upgrade in one step, so that they run on the target. ${button("Switch to the direct plan", "setStrategy", "direct")}`
+    }</p>`;
+  return html`${heading}
+    <p>${plural(changed.length, "file")} changed by Auto-fix or Claude. ${
+      tests.length === 0
+        ? "No test file loads them, directly or through other files. Test them by hand."
+        : html`${plural(tests.length, "test file")} ${tests.length === 1 ? "loads" : "load"} them.`
+    }</p>
+    <details data-key="changed-files"><summary>Changed files</summary><p>${files(changed)}</p></details>
+    ${tests.length > 0 && html`<details data-key="related-tests"><summary>Test files to run</summary><p>${files(tests)}</p></details>`}
+    ${missing}
+    ${
+      last &&
+      html`<p class="muted">Last run ${new Date(last.finishedAt).toLocaleString()}. Files changed since then are not covered by it.</p>
+        <table><thead><tr><th>Check</th><th>Result</th><th>Detail</th><th class="number">Time</th></tr></thead><tbody>${last.results.map(renderResult)}</tbody></table>`
+    }
+    <p class="buttons">${
+      tests.length > 0 &&
+      canRun &&
+      button(last ? "Run again" : "Run tests of changed files", "testChanged", undefined, { primary: !last || failed.length === 0, title: "Run only the tests that load the changed files, on the target version" })
+    }${
+      failed.length > 0 &&
+      html`${button(`Fix ${plural(failed.length, "failing test file")} with Claude`, "claude", undefined, { primary: true })}<span class="muted">Claude's check runs them again until they pass</span>`
+    }${last && button("Tool output", "showToolOutput")}</p>`;
 }
 
 function renderResult({ title, status, detail, command, durationMs, comparison, problems = [] }: ValidationResult): Markup {

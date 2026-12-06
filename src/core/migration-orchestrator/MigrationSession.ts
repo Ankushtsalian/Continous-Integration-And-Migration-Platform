@@ -1,11 +1,11 @@
 import { applyChanges } from "../../codemod/generator/textEdits";
 import { DELETED, type FileConflict, type MigrationRun, type RollbackResult, type ValidationReport } from "../../models/execution";
-import { applicableChanges, canCheckBefore, openHandover, reviewedChanges, type MigrationSessionState, type SourceSelection } from "../../models/migration";
+import { applicableChanges, canCheckBefore, changedSourceFiles, openHandover, reviewedChanges, type MigrationSessionState, type SourceSelection } from "../../models/migration";
 import { PLAN_AREAS, type MigrationStrategy, type PlanArea, type PlanningState } from "../../models/migrationPlan";
 import type { NodeVersion } from "../../models/nodeVersion";
 import type { ProjectMetadata } from "../../models/projectMetadata";
 import type { ChangeDecision, CodeChange, ReviewedChange } from "../../models/sourceAnalysis";
-import { byText, errorCode, unique } from "../../utils/guards";
+import { byText, errorCode } from "../../utils/guards";
 import { hashBytes, hashText } from "../../utils/hash";
 import { assessChange, readExperience, recordOutcomes, type Experience } from "../confidence/assessChange";
 import { compareWithBaseline, toBaseline } from "../confidence/compareWithBaseline";
@@ -29,6 +29,7 @@ import type { TargetAssessor, VersionInputResult } from "../version-management/T
 import { decodeText } from "../workspace/textEncoding";
 import { readAnswers } from "../handoff/answers";
 import { isLintCheck } from "../handoff/claudeTasks";
+import { isChangedTestsCheck } from "../../validation/relatedTests";
 import { MAX_SNAPSHOT_BYTES, WorkspaceAccessError, WorkspaceReader } from "../workspace/WorkspaceReader";
 
 export interface MigrationSessionDependencies {
@@ -89,6 +90,7 @@ export class MigrationSession {
   private running: AbortController | undefined;
   private validation: MigrationSessionState["validation"];
   private lint: MigrationSessionState["lint"];
+  private changedTests: MigrationSessionState["changedTests"];
   /** A check before the migration, until a run stores it. */
   private baseline: ValidationReport | undefined;
   /** Set while files are being written, or project tools run on them. */
@@ -156,6 +158,7 @@ export class MigrationSession {
         this.scope = PLAN_AREAS;
         this.decisions.clear();
         this.lint = undefined;
+        this.changedTests = undefined;
       }
       this.analysis = { workspaceRoot: files.root, metadata, detection, localRuntimes, sourceCode, runs, answers, experience, ...(handoverFolder === undefined ? {} : { handoverFolder }) };
       this.validation = undefined;
@@ -440,6 +443,7 @@ export class MigrationSession {
         if (lint.length > 0) {
           this.lint = lint;
         }
+        this.keepChangedTests(report);
         await this.recordValidation(report);
       }
       const count = (status: string): number => report.results.filter((item) => item.status === status).length;
@@ -453,6 +457,46 @@ export class MigrationSession {
       return this.publish({ ...analysis, runs, experience });
     } finally {
       this.exclusive = undefined;
+    }
+  }
+
+  /**
+   * Runs only the tests of the files that Auto-fix or Claude changed. The last full
+   * validation stays as it is, because these results say nothing about the other checks.
+   */
+  public async runChangedTests(hooks: ValidationHooks = {}): Promise<MigrationSessionState> {
+    this.requireIdle();
+    const analysis = this.requireAnalysis();
+    this.exclusive = "validating";
+    try {
+      const request = { ...(await this.createValidationRequest("now")), changedTestsOnly: true };
+      const checks = await this.dependencies.validator.listChecks(request);
+      const report = await this.dependencies.validator.validate(
+        request,
+        checks.filter((check) => check.selectable).map((check) => check.id),
+        hooks,
+      );
+      if (this.validationStage().target?.text === report.target) {
+        this.keepChangedTests(report);
+      }
+      this.dependencies.logger.log("info", "Tests of changed files finished", {
+        target: report.target,
+        failed: report.results.filter((item) => item.status === "failed").length,
+      });
+      return this.publish(analysis);
+    } finally {
+      this.exclusive = undefined;
+    }
+  }
+
+  /**
+   * Kept only if tests ran. A check that could not run, for example without the target
+   * runtime, must not look like a run, nor hide the result of an earlier one.
+   */
+  private keepChangedTests(report: ValidationReport): void {
+    const results = report.results.filter(({ id }) => isChangedTestsCheck(id));
+    if (results.some(({ durationMs, status }) => durationMs !== undefined && status !== "manual")) {
+      this.changedTests = { finishedAt: report.finishedAt, results };
     }
   }
 
@@ -637,10 +681,6 @@ export class MigrationSession {
       moment === "before" && source && sourceRuntimes.length > 0
         ? { target: source, targetRuntimes: sourceRuntimes }
         : { target: now.target, targetRuntimes: now.targetRuntimes };
-    const sources = new Set(metadata.files.sourceFiles);
-    const changed = runs
-      .filter((run) => run.status === "applied")
-      .flatMap((run) => run.files.filter((file) => !file.restored && sources.has(file.path)).map((file) => file.path));
     return {
       files: await WorkspaceReader.open(workspaceRoot),
       metadata,
@@ -650,7 +690,8 @@ export class MigrationSession {
       otherRuntimes: localRuntimes.runtimes.filter((runtime) => !targetRuntimes.includes(runtime)),
       ...(stage ? { stage } : {}),
       ...(moment === "before" ? { toolsOnly: true } : {}),
-      changedFiles: unique(changed).sort(byText),
+      // An open handover counts too: what Claude changed so far is tested before it is kept.
+      changedFiles: changedSourceFiles({ runs, metadata }),
     };
   }
 
@@ -726,6 +767,7 @@ export class MigrationSession {
       ...this.reviewChanges(analysis, planning),
       ...(this.validation ? { validation: this.validation } : {}),
       ...(this.lint ? { lint: this.lint } : {}),
+      ...(this.changedTests ? { changedTests: this.changedTests } : {}),
     };
     const { target } = this.validationStage(state);
     const baseline = target && this.currentBaseline(target.text);

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Tests of changed files.** CIMP can now run only the tests that load the files that Auto-fix or Claude changed, instead of the whole test suite:
+  - A new dashboard section, **Tests of changed files**, lists the changed files and the test files that load them, directly or through other files, and runs them with **Run tests of changed files**. The full validation report stays as it was.
+  - CIMP runs single files with Jest, Vitest, Mocha or the Node.js test runner, whichever the package's `test` script names or has installed. Tests run on the target Node.js version only.
+  - After Auto-fix and in **Review Claude's Changes**, a **Test Changed Files** button runs them right away. The command is also in the Command Palette as **CIMP: Run Tests of Changed Files**, and in **Validate Project** as an optional check.
+  - Failing test files go to Claude: the task list gets a **Failing tests** section. Before it prints DONE, Claude's check runs those tests again, together with the tests of every file Claude changed. It prints a `TEST FAILED` line with the command that shows why, until they pass.
+
+### Fixed
+
+- Project tools no longer inherit `NODE_TEST_CONTEXT`, which made the Node.js test runner skip every test and report a pass when CIMP itself was started from a test run.
+
 ## 0.17.9 (2026-12-06)
 
 ### New

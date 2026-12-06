@@ -140,6 +140,12 @@
         "icon": "$(beaker)"
       },
       {
+        "command": "cimp.runChangedTests",
+        "title": "Run Tests of Changed Files",
+        "category": "CIMP",
+        "icon": "$(beaker)"
+      },
+      {
         "command": "cimp.checkBeforeMigration",
         "title": "Check Before Migration",
         "category": "CIMP",
@@ -374,6 +380,10 @@
         },
         {
           "command": "cimp.validateProject",
+          "when": "cimp.hasTarget"
+        },
+        {
+          "command": "cimp.runChangedTests",
           "when": "cimp.hasTarget"
         },
         {

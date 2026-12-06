@@ -17,6 +17,7 @@ import { asRecord, unique } from "../utils/guards";
 import { findInstalled, findNpm } from "./localTools";
 import { dependencyProblems, lintProblems, typeProblems } from "./problems";
 import { runProcess, type ProcessResult, type ProcessRunner } from "./processRunner";
+import { CHANGED_TESTS, findTestRunner, isChangedTestsCheck, MAX_TEST_FILES, relatedTests, runTests } from "./relatedTests";
 
 const MINUTE = 60_000;
 const MAX_SYNTAX_FILES = 200;
@@ -101,7 +102,10 @@ export class ProjectValidator implements ProjectValidation {
       metadata.analyzedPackages.map(async (directory) => ({ directory, checks: await this.packageChecks(request, directory) })),
     );
     if (request.toolsOnly === true) {
-      return combine(packages);
+      return combine(packages).filter(({ id }) => !isChangedTestsCheck(id));
+    }
+    if (request.changedTestsOnly === true) {
+      return combine(packages).filter(({ id }) => isChangedTestsCheck(id));
     }
     return [
       {
@@ -264,9 +268,78 @@ export class ProjectValidator implements ProjectValidation {
         "eslint .",
       ),
       script("build", "Build", "build", true),
+      await this.changedTests(request, directory, scripts.get("test")),
       script("test", "Tests", "test", true),
       script("integration", "Integration tests", integration, false),
     ];
+  }
+
+  /**
+   * Runs only the test files that load a file that CIMP or Claude changed, so that a failure
+   * points at the change. Like the test script, it counts only on the target runtime.
+   */
+  private async changedTests(request: ValidationRequest, directory: string, testScript: string | undefined): Promise<Check> {
+    const { files, metadata, changedFiles, sourceCode, target, targetRuntimes } = request;
+    const [runtime] = targetRuntimes;
+    // Not picked in a full validation, which runs all tests anyway.
+    const base = { id: CHANGED_TESTS, title: "Tests of changed files", startsProjectCode: true, recommended: false };
+    const unavailable = (outcome: Outcome): Check => ({ ...base, selectable: false, outcome });
+    const own = (file: string): boolean => owningPackage(file, metadata.analyzedPackages) === directory;
+    const changed = changedFiles.filter(own);
+    if (changed.length === 0) {
+      return unavailable({ status: "not-available", detail: "Neither Auto-fix nor Claude has changed a source file of this package." });
+    }
+    const tests = relatedTests(changed, sourceCode.links).filter(own);
+    if (tests.length === 0) {
+      return unavailable({
+        status: "not-available",
+        detail: `No test file loads the ${changed.length} changed files, directly or through others. Test them by hand.`,
+      });
+    }
+    if (!runtime) {
+      return unavailable(missingRuntime(target.text));
+    }
+    const runner = await findTestRunner(files.root, directory, testScript);
+    if (!runner) {
+      return unavailable({
+        status: "not-available",
+        detail: "CIMP can run single test files with Jest, Vitest, Mocha or the Node.js test runner, and found none of them installed. Run the Tests check.",
+      });
+    }
+    const selected = tests.slice(0, MAX_TEST_FILES);
+    const left = tests.length - selected.length;
+    return {
+      ...base,
+      selectable: true,
+      command: runner.command,
+      run: async (hooks) => {
+        const result = await runTests({
+          root: files.root,
+          directory,
+          files: selected,
+          runner,
+          executable: runtime.executable,
+          run: this.run,
+          signal: hooks.signal,
+          onOutput: hooks.onOutput,
+        });
+        const where = `${runner.name} on Node.js ${runtime.version.text}.${left > 0 ? ` ${left} more test files were not run.` : ""}`;
+        if (result.problem === "timeout") {
+          return { status: "failed", detail: `It did not finish in time and was stopped. ${where}`, problems: testProblems(result.failed) };
+        }
+        if (result.passed) {
+          return {
+            status: left > 0 ? "warning" : "passed",
+            detail: `${selected.length} test files that load the ${changed.length} changed files passed. ${where}`,
+          };
+        }
+        return {
+          status: "failed",
+          detail: `${result.failed.length} of ${selected.length} test files failed. ${where} The CIMP Validation output has the details.`,
+          problems: testProblems(result.failed),
+        };
+      },
+    };
   }
 
   private async readScripts({ files, metadata }: ValidationRequest, directory: string): Promise<Map<string, string>> {
@@ -455,6 +528,10 @@ function describeExit({ exitCode, problem }: ProcessResult, where: string): Outc
   return exitCode === 0
     ? { status: "passed", detail: where }
     : { status: "failed", detail: `Exit code ${exitCode}. ${where} The CIMP Validation output has the details.` };
+}
+
+function testProblems(files: readonly string[]): ValidationProblem[] {
+  return files.map((file) => ({ code: "test failed", file }));
 }
 
 function withProblems(outcome: Outcome, problems: readonly ValidationProblem[]): Outcome {

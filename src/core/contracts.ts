@@ -81,6 +81,8 @@ export interface ValidationRequest {
   readonly changedFiles: readonly string[];
   /** Leaves out everything except the tools and scripts of the project. */
   readonly toolsOnly?: boolean;
+  /** Leaves out everything except the tests of the changed files. */
+  readonly changedTestsOnly?: boolean;
 }
 
 export interface ValidationCheck {

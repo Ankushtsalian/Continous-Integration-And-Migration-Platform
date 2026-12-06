@@ -69,6 +69,11 @@ export interface MigrationSessionState {
    * because the work for an assistant comes from them and its check runs ESLint again anyway.
    */
   readonly lint?: readonly ValidationResult[];
+  /**
+   * The last run of the tests that load files that Auto-fix or Claude changed. Kept when the
+   * code changes, like `lint`, because the work for an assistant comes from it.
+   */
+  readonly changedTests?: { readonly finishedAt: string; readonly results: readonly ValidationResult[] };
   /** What the project's own checks said before the first change for this target. */
   readonly baseline?: ValidationReport;
 }
@@ -100,4 +105,16 @@ export function applicableChanges(
   state: Pick<MigrationSessionState, "codeChanges" | "configurationChanges">,
 ): readonly ReviewedChange[] {
   return reviewedChanges(state).filter((item) => item.decision === "approved" && item.waitsForStage === undefined);
+}
+
+/**
+ * Source files that Auto-fix or an assistant changed and that were not restored, including
+ * what an open handover changed so far.
+ */
+export function changedSourceFiles({ runs, metadata }: Pick<MigrationSessionState, "runs" | "metadata">): string[] {
+  const sources = new Set(metadata.files.sourceFiles);
+  const changed = runs
+    .filter((run) => run.status === "applied" || run.status === "open")
+    .flatMap((run) => run.files.filter((file) => !file.restored && sources.has(file.path)).map((file) => file.path));
+  return [...new Set(changed)].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
 }

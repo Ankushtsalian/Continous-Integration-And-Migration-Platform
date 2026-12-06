@@ -9,6 +9,7 @@ import { isRecord } from "../utils/guards";
 
 const VIEW = { viewId: "cimp.projectAnalysis" };
 const CHECK_FIRST = "Check First";
+const TEST_CHANGED = "Test Changed Files";
 const CHECK_FIRST_NOTE = `"${CHECK_FIRST}" runs the project's own tests before anything changes. CIMP can then tell you what the changes broke, and what was broken already.`;
 
 /** Asks once more with the exact extent, and then writes the approved changes. */
@@ -76,10 +77,13 @@ async function apply(
     if (run.status === "applied") {
       const next = await vscode.window.showInformationMessage(
         `CIMP changed ${run.files.length} files.`,
+        TEST_CHANGED,
         "Validate Project",
         "Roll Back",
       );
-      if (next === "Validate Project") {
+      if (next === TEST_CHANGED) {
+        await vscode.commands.executeCommand("cimp.runChangedTests");
+      } else if (next === "Validate Project") {
         await vscode.commands.executeCommand("cimp.validateProject");
       } else if (next === "Roll Back") {
         await vscode.commands.executeCommand("cimp.rollbackMigration", { runId: run.id });
@@ -321,11 +325,14 @@ export async function reviewHandover(session: MigrationSession): Promise<void> {
   ]);
   const choice = await vscode.window.showInformationMessage(
     `${run.files.length} files changed and ${created.length} are new since the handover to Claude.`,
+    TEST_CHANGED,
     "Validate Project",
     ...(run.status === "open" ? ["Keep Changes"] : []),
     "Roll Back",
   );
-  if (choice === "Validate Project") {
+  if (choice === TEST_CHANGED) {
+    await vscode.commands.executeCommand("cimp.runChangedTests");
+  } else if (choice === "Validate Project") {
     await vscode.commands.executeCommand("cimp.validateProject");
   } else if (choice === "Keep Changes") {
     await attempt("The handover was not ended.", () => session.finishHandover());
@@ -393,6 +400,64 @@ export async function validateProject(
       output.show();
     } else if (choice === "Roll Back" && run) {
       await rollbackMigration(session, { runId: run.id });
+    }
+  });
+}
+
+/**
+ * Runs the tests that load the files that Auto-fix or Claude changed. What fails can go to
+ * Claude, whose check then runs those tests again until they pass.
+ */
+export async function runChangedTests(session: MigrationSession, output: vscode.OutputChannel): Promise<void> {
+  const root = session.state?.workspaceRoot;
+  if (root === undefined || !vscode.workspace.isTrusted) {
+    void vscode.window.showInformationMessage("Analyze a trusted workspace first.");
+    return;
+  }
+  await attempt("The tests did not run.", async () => {
+    // Finds what Claude changed so far, and test files that it added.
+    await session.analyze(root);
+    output.clear();
+    const state = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "Testing changed files", cancellable: true },
+      (progress, token) => {
+        const controller = new AbortController();
+        token.onCancellationRequested(() => controller.abort());
+        return session.runChangedTests({
+          signal: controller.signal,
+          onProgress: (title) => {
+            progress.report({ message: title });
+            output.appendLine(`
+=== ${title} ===`);
+          },
+          onOutput: (text) => output.append(text),
+        });
+      },
+    );
+    const results = state.changedTests?.results ?? [];
+    const ran = results.filter((item) => item.durationMs !== undefined);
+    if (ran.length === 0) {
+      const [first] = results;
+      void vscode.window.showInformationMessage(`No test ran. ${first?.detail ?? "Select a target version first."}`);
+      return;
+    }
+    const failed = ran.flatMap((item) => (item.status === "failed" ? (item.problems ?? []) : []));
+    if (failed.length === 0) {
+      void vscode.window.showInformationMessage(ran.map((item) => item.detail).join(" "));
+      return;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      `${failed.length} test ${failed.length === 1 ? "file fails" : "files fail"} after the changes: ${failed
+        .slice(0, 5)
+        .map((item) => item.file)
+        .join(", ")}${failed.length > 5 ? " and others" : ""}.`,
+      "Fix with Claude",
+      "Show Output",
+    );
+    if (choice === "Fix with Claude") {
+      await vscode.commands.executeCommand("cimp.fixWithClaude");
+    } else if (choice === "Show Output") {
+      output.show();
     }
   });
 }

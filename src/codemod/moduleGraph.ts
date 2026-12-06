@@ -33,6 +33,11 @@ const SPECIFIER = /\b(?:from|import|require)\s*\(?\s*["'`](\.\.?(?:\/[^"'`\r\n]*
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs?|e2e)\/|(?:^|[/._-])(?:test|spec)\.[cm]?[jt]sx?$/i;
 const MAX_STEPS = 20;
 
+/** A file that test runners pick up by its name or folder. */
+export function isTestFile(file: string): boolean {
+  return TEST_FILE.test(file);
+}
+
 export function readSpecifiers(text: string): string[] {
   return [...new Set([...text.matchAll(SPECIFIER)].map(([, specifier = ""]) => specifier))];
 }
@@ -78,7 +83,7 @@ export class ModuleGraph {
   }
 
   public describe(): ProjectLinks {
-    const tested = new Set([...this.files.keys()].filter((file) => TEST_FILE.test(file)));
+    const tested = new Set([...this.files.keys()].filter(isTestFile));
     for (const file of tested) {
       // The set grows while it is visited, so this reaches everything that tests load.
       for (const specifier of this.files.get(file)?.specifiers ?? []) {

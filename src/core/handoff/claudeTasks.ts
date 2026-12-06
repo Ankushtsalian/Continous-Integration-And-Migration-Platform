@@ -7,6 +7,38 @@ import { hashText } from "../../utils/hash";
 import { uniqueFindings } from "../reporting/releaseImpact";
 import { GUIDE_FILE, LEARNED_FILE, shownPath } from "./answers";
 
+/** The id of tasks for test files that fail after files that they load were changed. */
+export const TEST_TASK = "test";
+/** The second line of a task list names the failing test files, so that its check runs them again. */
+const TESTS_LINE = "<!-- cimp-tests ";
+
+/** The failing test files that a task list names. Not trusted further than as relative paths. */
+export function readTestFiles(taskFile: string): string[] {
+  const line = taskFile.split(/\r?\n/, 3).find((item) => item.startsWith(TESTS_LINE) && item.endsWith(" -->"));
+  try {
+    const files: unknown = JSON.parse(decodeURIComponent(line?.slice(TESTS_LINE.length, -" -->".length) ?? "[]"));
+    // Only paths inside the project: the check runs these files.
+    return Array.isArray(files)
+      ? files.filter(
+          (file): file is string =>
+            typeof file === "string" && file !== "" && !/^[/\\]|:|\\/.test(file) && !file.split("/").includes(".."),
+        )
+      : [];
+  } catch {
+    // Somebody else can write into the team folder. A broken line names no files.
+    return [];
+  }
+}
+
+/** Test files that failed in the last run of the tests of changed files. */
+export function failedTestFiles({ changedTests }: Pick<MigrationSessionState, "changedTests">): string[] {
+  return unique(
+    (changedTests?.results ?? []).flatMap(({ status, problems = [] }) =>
+      status === "failed" ? problems.flatMap(({ file }) => (file === undefined ? [] : [file])) : [],
+    ),
+  );
+}
+
 export const CHECK_FILE = "check.cjs";
 /** The id of lint tasks, and of the lint check in validation. */
 export const LINT_TASK = "lint";
@@ -75,6 +107,7 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
   // Quoted, because the team folder often has spaces, as in "OneDrive - Company".
   const check = `node "${folder}/${CHECK_FILE}" ${file}`;
   let number = 0;
+  const tests = single ? [] : failedTestFiles(state);
   const answered = single
     ? []
     : stage.findings.flatMap((finding) => {
@@ -86,6 +119,7 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
       });
   const lines = [
     `<!-- cimp-tasks scope=${single ? "all" : "manual"}${path === undefined ? "" : ` path=${encodeURIComponent(path)}`} -->`,
+    ...(tests.length > 0 ? [`${TESTS_LINE}${encodeURIComponent(JSON.stringify(tests))} -->`] : []),
     `# ${versionsOf(stage)}: ${count === 1 ? "1 task" : `${count} tasks`}`,
     "",
     ...instructions(state, stage, check, folder),
@@ -225,6 +259,11 @@ function bulkSections(state: MigrationSessionState, stage: Stage): Section[] {
       tasks: open.filter(isOutside).map((item) => findingTask(item, false)),
     },
     {
+      title: "Failing tests",
+      note: "These test files fail after Auto-fix or Claude changed files that they load. Run each one alone to see why, and fix the cause in the changed code. Change a test only if it checks behavior that the target version changed on purpose, and say so in the note. Never skip, delete or weaken a test. The check runs these tests again, and the tests of every file that you change.",
+      tasks: failedTestFiles(state).map((file) => ({ id: TEST_TASK, text: `${oneLine(file)} fails after the changes` })),
+    },
+    {
       title: "Lint",
       note: "ESLint failed in the last validation. Fix the code, not the ESLint configuration, and do not add disable comments. The check runs ESLint on these files and on every file you change.",
       tasks: lintTasks(state),
@@ -263,7 +302,7 @@ function instructions({ metadata }: MigrationSessionState, stage: Stage, check: 
     "4. Change the box to `[x]` and add a few words in parentheses right after the id: `(not used)`, or what you changed.",
     `5. Run \`${check}\`. It is fast and prints what is left and the next task. It lets the project's ESLint fix what it can in the files you changed, then lints as the Lint check of CIMP does: fix each \`LINT\` line it prints in the code, without disabling the rule.`,
     "6. If it still reports the task, try another way. After 3 attempts use `[!]` and write why.",
-    "7. Repeat until it prints DONE. Do not stop between tasks to report.",
+    "7. Repeat until it prints DONE. Do not stop between tasks to report. Before DONE, it runs the tests that load the files you changed: fix each `TEST FAILED` line it prints, starting with the command it names.",
     "",
     scripts.length > 0
       ? `Then run the scripts ${scripts.join(", ")} where they exist (packages: ${folders.join(", ")}). Fix what your changes broke. At most 3 rounds. If a script changed files, for example a formatter, run the check again until it prints DONE.`

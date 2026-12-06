@@ -87,8 +87,9 @@ export function createEnvironment(
   for (const [name, value] of Object.entries(base)) {
     if (name.toUpperCase() === "PATH") {
       searchPath = value ?? "";
-    } else if (!/^(?:NODE_OPTIONS|NODE_PATH|ELECTRON_.*|VSCODE_.*)$/i.test(name)) {
-      // The dropped ones could load extra code or come from VS Code itself.
+    } else if (!/^(?:NODE_OPTIONS|NODE_PATH|NODE_TEST_CONTEXT|ELECTRON_.*|VSCODE_.*)$/i.test(name)) {
+      // The dropped ones could load extra code, come from VS Code itself, or make the test runner of
+      // Node.js think it runs inside another one, so that it skips the tests.
       env[name] = value;
     }
   }

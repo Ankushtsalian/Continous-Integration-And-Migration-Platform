@@ -11,6 +11,8 @@ export interface CheckProgram {
   readonly runtime: string;
   readonly script: string;
   readonly storage: string;
+  /** The Node.js of the target version, on which the check runs tests. Absent if it is not installed. */
+  readonly testRuntime?: string;
 }
 
 /**
@@ -40,14 +42,14 @@ export async function writeTaskFolder(folder: string, workspaceRoot: string, tas
 }
 
 /** Uses only syntax and functions that old Node.js versions have. */
-function createCheckFile({ runtime, script, storage }: CheckProgram, workspaceRoot: string): string {
-  return `// Written by CIMP. Compares the task list with the source code. Changes nothing and uses no network.
+function createCheckFile({ runtime, script, storage, testRuntime = "" }: CheckProgram, workspaceRoot: string): string {
+  return `// Written by CIMP. Compares the task list with the source code, then runs the tests of changed files. Uses no network.
 var spawnSync = require("child_process").spawnSync;
 var path = require("path");
 var isNew = Number(process.versions.node.split(".")[0]) >= 20;
 var result = spawnSync(
   isNew ? process.execPath : ${JSON.stringify(runtime)},
-  [${JSON.stringify(script)}, ${JSON.stringify(workspaceRoot)}, path.join(__dirname, process.argv[2] || "tasks.md"), ${JSON.stringify(storage)}],
+  [${JSON.stringify(script)}, ${JSON.stringify(workspaceRoot)}, path.join(__dirname, process.argv[2] || "tasks.md"), ${JSON.stringify(storage)}, ${JSON.stringify(testRuntime)}],
   { stdio: "inherit", env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: "1" }) }
 );
 if (result.error) {

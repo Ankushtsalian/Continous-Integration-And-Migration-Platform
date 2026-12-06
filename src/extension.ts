@@ -20,6 +20,7 @@ import {
   reviewHandover,
   rollbackMigration,
   validateProject,
+  runChangedTests,
   watchForInterruption,
 } from "./commands/execution";
 import { LessonKeeper } from "./commands/learn";
@@ -233,6 +234,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.checkBeforeMigration", (input?: unknown) => checkBeforeMigration(session, toolOutput, input)),
     registerCommand("cimp.reviewClaudeChanges", () => reviewHandover(session)),
     registerCommand("cimp.validateProject", (input?: unknown) => validateProject(session, toolOutput, input)),
+    registerCommand("cimp.runChangedTests", () => runChangedTests(session, toolOutput)),
     registerCommand("cimp.showValidationReport", () => reports.show("validation")),
     registerCommand("cimp.showMigrationPlan", () => reports.show("plan")),
     registerCommand("cimp.comparePlans", () => reports.show("comparison")),
