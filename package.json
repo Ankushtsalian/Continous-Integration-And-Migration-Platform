@@ -2,7 +2,7 @@
   "name": "cimp",
   "displayName": "CIMP - Node.js Runtime Modernization",
   "description": "Continuous Intelligence & Modernization Platform: fully offline Node.js version detection, migration planning, reviewed changes, validation, rollback and dashboard.",
-  "version": "0.17.8",
+  "version": "0.17.9",
   "private": true,
   "publisher": "cimp",
   "engines": {

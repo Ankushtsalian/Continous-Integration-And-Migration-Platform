@@ -8,3 +8,4 @@
 !dist/check.js
 !resources/**
 !migration-rules/**
+!CHANGELOG.md
