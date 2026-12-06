@@ -7,7 +7,7 @@ import type { KnowledgeBase } from "../../rules/imported/KnowledgeBase";
 import { isLearned } from "../../rules/imported/lessons";
 import { isRecord } from "../../utils/guards";
 import { buildTargetChoices } from "../versionChoices";
-import { DASHBOARD_TABS, DASHBOARD_TOP, renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardInput, type DashboardSections } from "./dashboardView";
+import { DASHBOARD_BOTTOM, DASHBOARD_TABS, DASHBOARD_TOP,renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardInput, type DashboardSections } from "./dashboardView";
 
 /**
  * What a button of the page can do. The page cannot name other commands, and each
@@ -199,10 +199,12 @@ export class DashboardPanel implements vscode.Disposable {
 
 /** Only the two bundled files can load. There is no inline code, and no connection is possible. */
 function createPage(source: string, style: string, script: string): string {
-  // The header, the progress, the overview and the tab bar stay on top. Below them, one tab at a time, in the order the work is done.
+  // The header, the progress, the overview, the changes by release and the tab bar stay on top. Below them, one tab at a
+  // time, in the order the work is done. The rule packs and the team folder come last, whatever the tab.
   const sections = [
     ...DASHBOARD_TOP.map((id) => `<section id="${id}"></section>`),
     ...DASHBOARD_TABS.flatMap((tab) => tab.sections.map((id) => `<section id="${id}" data-tab="${tab.id}"></section>`)),
+    ...DASHBOARD_BOTTOM.map((id) => `<section id="${id}"></section>`),
   ];
   return `<!DOCTYPE html>
 <html lang="en">

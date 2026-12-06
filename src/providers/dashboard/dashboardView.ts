@@ -69,20 +69,24 @@ export type DashboardSections = Readonly<Record<string, string>>;
 
 /**
  * The page is split into tabs, so that one task is on screen at a time. The header, the
- * progress, the overview and the tab bar stay above them. Each tab lists its sections in the order of the page.
+ * progress, the overview, the changes by release and the tab bar stay above them, and the
+ * rule packs and the team folder below them. Each tab lists its sections in the order of the page.
  */
 export const DASHBOARD_TABS = [
-  { id: "plan", label: "Impact and plan", sections: ["impact", "plan"] },
+  { id: "plan", label: "Plan", sections: ["plan"] },
   { id: "fix", label: "Fix", sections: ["scan", "findings", "changes"] },
   { id: "validate", label: "Validate", sections: ["tests", "validation"] },
   { id: "history", label: "History", sections: ["history"] },
-  { id: "setup", label: "Evidence and rules", sections: ["evidence", "rules"] },
+  { id: "setup", label: "Evidence", sections: ["evidence"] },
 ] as const;
 
 export type DashboardTab = (typeof DASHBOARD_TABS)[number]["id"];
 
 /** Always shown, above the tabs. */
-export const DASHBOARD_TOP = ["header", "progress", "overview", "nav"] as const;
+export const DASHBOARD_TOP = ["header", "progress", "overview", "impact", "nav"] as const;
+
+/** Always shown, below the tabs. */
+export const DASHBOARD_BOTTOM = ["rules"] as const;
 
 export function renderDashboard(input: DashboardInput): DashboardSections {
   const { state, filter, importedPacks } = input;

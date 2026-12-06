@@ -74,7 +74,7 @@ Changes that CIMP cannot check are searches, not fixes, and the button now tells
 
 #### A dashboard in tabs
 
-The dashboard no longer stacks 13 sections in one long page. The project, the versions and the progress stay at the top, and below them a tab bar, which stays in view while you scroll, shows one task at a time: **Overview** (compatibility, changes by release, plan), **Fix** (scan, changes, proposed changes by file), **Validate**, **History**, and **Evidence and rules**.
+The dashboard no longer stacks 13 sections in one long page. The project, the versions, the progress and the changes by release stay at the top, and below them a tab bar, which stays in view while you scroll, shows one task at a time: **Plan**, **Fix** (scan, changes, proposed changes by file), **Validate**, **History**, and **Evidence**. Rule packs and the team folder are always shown below the tabs.
 
 - **Counts on the tabs.** Fix shows how many changes are open, Validate how many checks failed, History how many migrations there are. A tab with nothing in it is hidden.
 - **Steps open their tab.** Click a progress step, for example Review or Validate, to go where it is done.
