@@ -1,7 +1,7 @@
 /** What an assistant such as Claude Code wrote into a task list about one rule. */
 export interface TaskAnswer {
-  /** `person`: the assistant left the decision to a person. */
-  readonly mark: "done" | "person";
+  /** `person`: the assistant left the decision to a person. `reviewed`: a person looked at it and closed it. */
+  readonly mark: "done" | "person" | "reviewed";
   readonly note?: string;
   /** The versions that the list was about, such as `Node.js 14.21.3 to 24`. */
   readonly versions: string;

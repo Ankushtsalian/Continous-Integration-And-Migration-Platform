@@ -1,120 +1,243 @@
-# CIMP Architecture Overview
+<div align="center">
 
-## 1. Purpose
+# 🧠 CIMP Architecture
 
-CIMP (Continuous Intelligence & Modernization Platform) is a fully offline VS Code extension for moving Node.js applications from one Node.js runtime version to any other. Framework migrations (React, Next.js, Express) are out of scope.
+### Continuous Intelligence & Modernization Platform
 
-Sections 2, 3, 5 and 6 describe the complete target design. Sections 4 and 8 describe what is implemented; section 9 lists the phases.
+**Node.js runtime modernization, fully offline**
 
-The architecture separates:
+![Version](https://img.shields.io/badge/version-0.17.8-blue?style=for-the-badge)
+![Phase](https://img.shields.io/badge/phase-5.13-purple?style=for-the-badge)
+![Node.js](https://img.shields.io/badge/Node.js-4_→_26-339933?style=for-the-badge&logo=node.js&logoColor=white)
+![Offline](https://img.shields.io/badge/network-none-critical?style=for-the-badge)
+![VS Code](https://img.shields.io/badge/VS_Code-1.90+-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white)
 
-- **VS Code presentation**: Commands, sidebar, and dashboard
-- **Migration orchestration**: Project discovery, planning, execution, and reporting
-- **Independent migration services**: Detection, AST transformation, dependency analysis, validation, and rollback
-- **Local data**: Project files and bundled/imported migration rules
+[README](README.md) · [Getting Started](GETTING-STARTED.md) · [Rule Packs](RULE-PACKS.md) · [Executive Brief](CIMP-Executive-Brief.md)
 
-The core migration engine must not import VS Code APIs so it can later be reused by a CLI.
+</div>
 
-## 2. High-Level Architecture
+---
 
-```mermaid
-flowchart TB
-    subgraph VS["VS Code Extension"]
-        CMD["Commands"]
-        SID["Activity Bar and Sidebar"]
-        WV["Migration Dashboard Webview"]
-        PV["Preview and Confirmation UI"]
-    end
+| 📄 Document type | 👥 Audience | 🚦 Status |
+| :--- | :--- | :--- |
+| Solution architecture (as built) | Enterprise and solution architects, security reviewers, engineering leads | Phases 1 to 5 implemented. Sections marked *target* describe the intended direction |
 
-    subgraph AD["VS Code Adapters"]
-        CP["Command Providers"]
-        TP["Tree/Provider Services"]
-        WP["Webview Provider"]
-    end
+<details>
+<summary><b>📑 Table of Contents</b></summary>
 
-    subgraph CORE["Core Migration Engine"]
-        DA["Project Discovery"]
-        VD["Version Detection"]
-        MP["Migration Planner"]
-        ME["Migration Executor"]
-        VA["Validation Engine"]
-        RM["Rollback Manager"]
-    end
+1. [🎯 Executive Summary](#1--executive-summary)
+2. [🧭 Architecture Drivers](#2--architecture-drivers)
+3. [🌐 System Context](#3--system-context)
+4. [🏗️ Logical Architecture](#4-️-logical-architecture)
+5. [🔄 End-to-End Migration Flow](#5--end-to-end-migration-flow)
+6. [🔍 Analysis and Planning](#6--analysis-and-planning)
+7. [🛠️ Source Analysis and Code Transformation](#7-️-source-analysis-and-code-transformation)
+8. [⚖️ Change Governance](#8-️-change-governance)
+9. [💾 Execution, Recovery and Rollback](#9--execution-recovery-and-rollback)
+10. [✅ Validation](#10--validation)
+11. [🤖 AI-Assisted Handover and the Learning Loop](#11--ai-assisted-handover-and-the-learning-loop)
+12. [📚 Knowledge Management and Team Sync](#12--knowledge-management-and-team-sync)
+13. [🖥️ Presentation Layer](#13-️-presentation-layer)
+14. [🔐 Security Architecture](#14--security-architecture)
+15. [📦 Deployment View](#15--deployment-view)
+16. [🗂️ Codebase Structure](#16-️-codebase-structure)
+17. [🧪 Quality Assurance and Fitness Functions](#17--quality-assurance-and-fitness-functions)
+18. [📌 Key Architecture Decisions](#18--key-architecture-decisions)
+19. [⚠️ Risks and Known Limits](#19-️-risks-and-known-limits)
+20. [🗺️ Roadmap](#20-️-roadmap)
+21. [📖 Glossary](#21--glossary)
 
-    subgraph SERVICES["Supporting Services"]
-        AST["AST Codemod Engine"]
-        DR["Migration Rule Registry"]
-        DP["Dependency Analyzer"]
-        SM["Snapshot Manager"]
-        CT["Change Tracker"]
-        LOG["Structured Logger"]
-    end
+</details>
 
-    subgraph LOCAL["Local Resources"]
-        WS["Authorized Workspace"]
-        RF["Bundled/Imported Rule Packs"]
-        TL["Installed Project Tools"]
-    end
+---
 
-    CMD --> CP
-    SID --> TP
-    WV --> WP
-    PV --> WP
+## 1. 🎯 Executive Summary
 
-    CP --> ME
-    TP --> DA
-    WP --> MP
-    WP --> ME
+CIMP is a **VS Code extension** that moves a Node.js application from one Node.js runtime version to any other (**Node.js 4 → 26**). It runs **fully offline**. It:
 
-    ME --> DA
-    ME --> VD
-    ME --> MP
-    ME --> AST
-    ME --> DP
-    ME --> VA
-    ME --> RM
+> 🔎 **detects** the real source version → 🗺️ **plans** the migration → ✏️ **changes** code and configuration through reviewed edits → ✅ **validates** with the project's own tools → ⏪ can **roll everything back**.
 
-    DR --> MP
-    DR --> AST
-    SM --> RM
-    CT --> RM
+> [!IMPORTANT]
+> **The central idea is a closed learning loop.** Work that CIMP cannot do safely is handed to Claude Code as a task list with an offline check program. Each fix that Claude finds once is tested, stored as a data-only rule pack, and shared through a team folder. **From then on every project gets it as an automatic, offline fix.**
 
-    DA --> WS
-    AST --> WS
-    VA --> WS
-    VA --> TL
-    DR --> RF
-```
+### 📊 At a glance
 
-## 3. Module Responsibilities
+| | Key figure | Value |
+| :---: | :--- | :--- |
+| 📜 | Bundled migration rules | **496** (deprecations, removals, behavior changes, removed flags, native ABI) |
+| 🌳 | Source rules (AST-precise detection) | **166**, of which **75** have automatic fixes |
+| 🟢 | Runtime range | **Node.js 4 to 26**, every release line in between |
+| 🧩 | Code base | ~**18,000** lines of TypeScript in **136** modules, **39** commands |
+| 📵 | Network access | **None.** No telemetry, no downloads, no installs |
 
-| Module | Responsibility |
-|---|---|
-| VS Code commands | Start analysis, migration, preview, apply, and rollback actions |
-| Sidebar and webview | Display project information, plans, diffs, progress, validation, and history |
-| Project discovery | Read project structure and configuration without modifying files |
-| Version detection | Detect versions and preserve evidence or report conflicts |
-| Migration planner | Match rules and calculate sequential migration steps |
-| Rule registry | Load, validate, find, and execute local migration rules |
-| AST codemod engine | Parse source, transform syntax/APIs, and generate code |
-| Dependency analyzer | Inspect manifests and lockfiles using local information |
-| Validation engine | Run locally available syntax, type, lint, test, and build checks |
-| Snapshot manager | Preserve original file state before migration |
-| Change tracker | Record individual approved modifications |
-| Rollback manager | Restore all or selected migrated files safely |
+> [!NOTE]
+> **Out of scope:** framework migrations (React, Next.js, Express), CommonJS → ES module conversion, and package installation.
 
-## 4. Core Interfaces (implemented)
+---
 
-User interfaces depend on one class, `MigrationSession`. It depends on ports declared in `src/core/contracts.ts`.
+## 2. 🧭 Architecture Drivers
+
+### 2.1 Business goals
+
+| 🎯 Goal | 🏛️ Architectural response |
+| :--- | :--- |
+| Keep every service on a supported Node.js LTS | Any-to-any planning, direct and sequential strategies, complete release catalog |
+| Reduce the cost of each upgrade | Automatic code and configuration changes; AI used only for what rules cannot do |
+| Make knowledge permanent and shared | Learned fixes become tested rule packs in a team folder that syncs both ways |
+| Usable on sensitive and air-gapped code | No network, secrets never read, rule packs are data and never executed |
+
+### 2.2 Quality attributes
+
+| Attribute | Scenario | Mechanism |
+| :--- | :--- | :--- |
+| 🛡️ **Security** | A rule pack, project file or dashboard message tries to run code | Packs are parsed as literals only; the webview can only select commands from a fixed table; no shell |
+| 🤫 **Confidentiality** | A project contains `.env`, keys or credential folders | `WorkspaceFiles` refuses them by name; reports and task lists quote no source code |
+| 🔗 **Integrity** | A file changes between review and apply | Every change carries the hash of the file it was made for; the executor refuses on mismatch |
+| ♻️ **Recoverability** | VS Code crashes during apply | Run record with status `applying`; file state is derived from content hashes, not a journal |
+| ✔️ **Correctness** | An edit produces invalid code | The combined result is parsed again; on failure every proposal for that file becomes a manual task |
+| 🙋 **Honesty** | A breaking change has no source rule | Reported as `not-checked` or a stated coverage gap, never as a clean result |
+| ⚡ **Performance** | The developer changes the target version | Analysis is version-independent and cached; only the planner, a pure function, runs again |
+| 🚚 **Portability** | The engine must run as a CLI or in CI | The core imports no VS Code API; enforced by an architecture test |
+| 🧱 **Extensibility** | A team adds rules for its own libraries | Rules are declarative JSON/JS/TS data; a new rule needs no engine change |
+
+### 2.3 Constraints
+
+> [!CAUTION]
+> - 📵 **Offline only:** no HTTP requests, telemetry, remote code, package downloads or installs.
+> - 🧩 Runs in the VS Code extension host (`extensionKind: workspace`, VS Code 1.90+). Not active in untrusted or virtual workspaces.
+> - 🚫 Project code is **never run during analysis**. Project tools run only during validation, after the developer selects them.
+> - ✍️ Nothing is written into the project except approved changes (and ESLint auto-fixes made by the handover check on files the assistant changed).
+
+---
+
+## 3. 🌐 System Context
 
 ```mermaid
 flowchart LR
-    UI["Dashboard, sidebar, commands, reports"] --> MS["MigrationSession"]
+    DEV(["👤 Developer"])
+    subgraph Machine["💻 Developer machine (offline)"]
+        CIMP["🧠 CIMP<br/>VS Code extension"]
+        WS[("📁 Project workspace")]
+        TOOLS["🔧 Project tools<br/>tsc, ESLint, npm scripts"]
+        RT["🟢 Installed Node.js runtimes"]
+        CC["🤖 Claude Code<br/>(optional)"]
+    end
+    TEAM[("☁️ Team folder<br/>OneDrive / SharePoint / network share")]
+
+    DEV -->|reviews, approves, rolls back| CIMP
+    CIMP -->|reads; writes approved changes| WS
+    CIMP -->|starts directly, no shell| TOOLS
+    CIMP -->|probes versions| RT
+    CIMP -->|writes task list, opens prompt| CC
+    CC -->|edits code; writes learned fixes| WS
+    CIMP <-->|syncs rule packs both ways| TEAM
+
+    classDef core fill:#4f46e5,stroke:#312e81,color:#fff
+    classDef ai fill:#d97706,stroke:#78350f,color:#fff
+    classDef store fill:#0f766e,stroke:#134e4a,color:#fff
+    class CIMP core
+    class CC ai
+    class WS,TEAM store
+```
+
+> [!TIP]
+> CIMP itself **never talks to a network**. The team folder is a local path; any synchronization is done by the organization's own sync client. Claude Code is optional and is started only by the developer, who sends the prompt.
+
+---
+
+## 4. 🏗️ Logical Architecture
+
+### 4.1 Layers
+
+```mermaid
+flowchart TB
+    subgraph L1["🖥️ Presentation (may import vscode)"]
+        CMD["Commands (39)"]
+        SB["Sidebar tree"]
+        DB["Dashboard webview"]
+        ED["Editor assistant<br/>diagnostics, Quick Fix, fix-on-save"]
+        PV["Diff preview, reports"]
+    end
+
+    subgraph L2["⚙️ Application"]
+        MS["MigrationSession<br/>immutable state, decisions, cache"]
+    end
+
+    subgraph L3["🧠 Domain core (no vscode)"]
+        DISC["Project discovery"]
+        VER["Version detection and release catalog"]
+        PLAN["Migration planner"]
+        SRC["Source analysis and codemods"]
+        CONF["Configuration changes"]
+        DEP["Dependency analysis"]
+        CNF["Confidence and experience"]
+        EXE["Executor and rollback"]
+        VAL["Validation and baseline"]
+        HO["Claude handover and check"]
+    end
+
+    subgraph L4["📚 Knowledge"]
+        RR["RuleRegistry"]
+        KB["KnowledgeBase<br/>bundled + imported + learned"]
+        TF["Team folder sync"]
+    end
+
+    subgraph L5["🛡️ Infrastructure guards"]
+        WF["WorkspaceFiles (read guard)"]
+        WW["WorkspaceWriter (write guard)"]
+        RS["RunStore (snapshots outside the project)"]
+        PR["Process runner (no shell)"]
+    end
+
+    L1 --> L2 --> L3
+    L3 --> L4
+    L3 --> L5
+
+    style L1 fill:#eef2ff,stroke:#4f46e5
+    style L2 fill:#f5f3ff,stroke:#7c3aed
+    style L3 fill:#ecfdf5,stroke:#059669
+    style L4 fill:#fffbeb,stroke:#d97706
+    style L5 fill:#fef2f2,stroke:#dc2626
+```
+
+| Layer | Rule |
+| :--- | :--- |
+| 🖥️ **Presentation** | Only `commands/`, `providers/` and `extension.ts` may import `vscode`. They hold no migration logic |
+| ⚙️ **Application** | `MigrationSession` is the only dependency of every user interface. It owns state, decisions and caching |
+| 🧠 **Domain core** | Pure where possible (planner, configuration parsers, dashboard view). Depends on ports in `src/core/contracts.ts` |
+| 📚 **Knowledge** | Rules are data. Loading validates ids, references, cycles and conflicts before anything is used |
+| 🛡️ **Infrastructure** | The only modules allowed to read, write or start processes, each with its own guard |
+
+### 4.2 Module responsibilities
+
+| Module | Responsibility | Key types |
+| :--- | :--- | :--- |
+| Project discovery | Read structure, packages, tools and flags without modifying anything | `ProjectDiscoverer` |
+| Version detection | Compare declarations as semver ranges, report evidence and conflicts | `SourceVersionDetector`, configuration parsers |
+| Release catalog | Annotate versions with release facts; list lines between source and target | `ReleaseCatalog` |
+| Planner | Pure function from analysis and version pair to direct and sequential plans | `MigrationPlanner` |
+| Rule registry | Load, validate, order and de-duplicate rules; report conflicts | `RuleRegistry` |
+| Source analysis | Parse, resolve Node.js APIs across files, match rules, propose edits | `SourceCodeAnalyzer`, `NodeApiResolver`, `ModuleGraph` |
+| Configuration changes | Locate and rewrite version declarations, proven by re-parsing | `locateVersions` |
+| Dependency analysis | Lockfiles (npm v1 to v3, pnpm), `engines`, native ABI | `dependency/` |
+| Confidence | Final risk and confidence per change from match kind, test coverage and history | `assessChange`, `readExperience` |
+| Executor and rollback | All-or-nothing apply, crash recovery, conflict-safe rollback | `MigrationExecutor`, `RunStore` |
+| Validation | Syntax, remaining APIs, dependencies, types, lint, build and tests; baseline comparison | `ProjectValidator`, `compareWithBaseline` |
+| Editor assistant | Live hints and Quick Fixes in open editors | `MigrationAssistant`, `createHints` |
+| Path scan | Limit the state to one file or folder | `scanPath`, `toScanPath` |
+| Handover | Task lists, check program, answers, learned fixes | `createTaskList`, `check.ts`, `readAnswers`, `LessonKeeper` |
+| Team knowledge | Three-way sync of rule packs with the team folder | `TeamFolder`, `planSync`, `syncWithTeam`, `TeamRules` |
+
+### 4.3 Core interfaces
+
+```mermaid
+flowchart LR
+    UI["🖥️ Dashboard, sidebar, commands, editor, reports"] --> MS["⚙️ MigrationSession"]
     MS --> PD["ProjectDiscoverer"]
     MS --> VD["SourceVersionDetector"]
     MS --> RP["LocalRuntimeProbe"]
     MS --> TA["TargetAssessor"]
-    PD --> WF["WorkspaceFiles (read guard)"]
+    PD --> WF["🛡️ WorkspaceFiles (read guard)"]
     VD --> WF
     VD --> CP["Configuration parsers"]
     VD --> RC["ReleaseCatalog"]
@@ -126,295 +249,690 @@ flowchart LR
     PL --> DE["Project detectors"]
     PL --> CC["Configuration and dependency analysis"]
     RR --> PACKS["Rule packs and source rule packs"]
-    KB["KnowledgeBase"] --> RR
-    KB --> IP["Imported packs"]
+    KB["📚 KnowledgeBase"] --> RR
+    KB --> IP["Imported and learned packs"]
+    TR["TeamRules"] --> KB
+    TR --> TFD["TeamFolder"]
     MS --> SA["SourceAnalyzer"]
     SA --> WF
     SA --> RR
+    MS --> AC["assessChange"]
     MS --> EX["MigrationExecutor"]
-    EX --> WW["WorkspaceWriter (write guard)"]
+    EX --> WW["🛡️ WorkspaceWriter (write guard)"]
     EX --> ST["RunStore (snapshots outside the project)"]
     MS --> PV["ProjectValidation"]
     PV --> PR["Process runner"]
+    MS --> HO["🤖 Handover (task lists, answers)"]
+
+    classDef hub fill:#7c3aed,stroke:#4c1d95,color:#fff
+    classDef guard fill:#dc2626,stroke:#7f1d1d,color:#fff
+    class MS hub
+    class WF,WW guard
 ```
 
-- **`MigrationSession`** publishes immutable state. It caches the analysis, so changing versions, strategy or scope never rescans the project.
-- **`WorkspaceFiles`** is the only way the core reads file content. It enforces the workspace boundary, secret-file exclusion and size limits.
-- **Configuration parsers** are pure functions from text to version declarations. They know file formats, not version rules.
-- **`SourceVersionDetector`** compares declarations as semver ranges. Two that cannot both be true are a conflict, and then no version is chosen. Hints (`@types/node`, the local runtime) never decide.
-- **`ReleaseCatalog`** annotates versions with release facts. It does not limit which source and target can be combined.
+| Component | Contract |
+| :--- | :--- |
+| **`MigrationSession`** | Publishes immutable state. Caches the analysis, so changing versions, strategy or scope **never rescans** the project |
+| **`WorkspaceFiles`** | The only way the core reads file content. Enforces the workspace boundary, secret-file exclusion and size limits |
+| **Configuration parsers** | Pure functions from text to version declarations. They know file formats, not version rules |
+| **`SourceVersionDetector`** | Compares declarations as semver ranges. Two that cannot both be true are a conflict, and then **no version is chosen**. Hints (`@types/node`, the local runtime) never decide |
+| **`ReleaseCatalog`** | Annotates versions with release facts. Does not limit which source and target can be combined |
+| **`MigrationPlanner`** | Pure function from an analysis and a version pair to both plans and their comparison |
+| **`RuleRegistry`** | Rejects duplicate ids, unknown references and circular requirements on load. Returns applicable rules in order, without superseded ones, and reports conflicts |
+| **Project detectors** | Decide whether a rule affects the project, one detector per detection kind. Rules choose a kind, so a new rule needs no code |
 
-- **`MigrationPlanner`** is a pure function from an analysis and a version pair to both plans and their comparison.
-- **`RuleRegistry`** holds all rules. It rejects duplicate ids, unknown references and circular requirements when it loads. It returns the applicable rules in order, without superseded ones, and reports conflicts.
-- **Project detectors** decide whether a rule affects the project, with one detector per detection kind. Rules choose a kind, so a new rule needs no code.
+---
 
-### Source analysis
-
-`SourceCodeAnalyzer` runs once per analysis, for every source rule. Its result does not depend on the selected versions, so changing the target needs no new scan. For each file:
-
-1. **Filter.** A file that contains none of the words the rules look for is not parsed. For a member of a module, it must contain both names. Results are kept in memory for files whose content did not change.
-2. **Parse.** The TypeScript compiler parses the file and binds its names, in memory, without type libraries or other files.
-3. **Resolve.** `NodeApiResolver` follows a name to the built-in module it comes from. It handles shadowing, aliases, destructuring and both module systems. It gives up on anything that is reassigned or computed.
-4. **Match and fix.** A rule names an API, optional conditions on the call, and one of a fixed set of fix actions. Rules contain no code, so a new rule needs no change to the engine. A fix that cannot be proven safe returns a reason, which becomes a manual task.
-5. **Verify.** Edits replace only the changed text. The combined result is parsed again, and if it is not valid, every proposal for that file becomes a manual task.
-
-### APIs that pass through several files
-
-`readExports` lists what a file only passes on, such as `exports.isArray = util.isArray`, `module.exports = require("util")` or `export * from "util"`. It gives up on exports that only running the code would show. `ModuleGraph` connects relative imports and follows a name through any number of files to the Node.js module.
-
-- If a file names the API to export it, that file is reported and changed, and the usage lists the places that use it (`usedIn`). If files pass on only the module, the place that names the API is changed.
-- Such a change lists the files it relies on with their hashes. The executor refuses it if one of them differs.
-- Results for files that use passed-on APIs are kept only while no exporting file changes.
-
-The same graph says which files a test file loads, and which files use a place that Claude has to fix.
-
-A `CodeChange` holds text edits, the hash of the file it was made for, risk, confidence, and the releases that first had the replacement. The planner offers it in the first stage whose release has the replacement. Configuration changes have the same form, so review, preview and execution treat both alike.
-
-`MigrationSession` holds the decisions. A change starts as pending. A high-risk change is approved only if the caller confirms it by id, which the core enforces and not only the user interface. Auto-fix approves and applies in one step: one dialog lists all files and names each high-risk change (up to 15). The id of a change contains the file hash, so a decision never carries over to edited code. A preview reads the file again and refuses if the hash differs.
-
-A file that cannot be read or parsed is reported, and while one exists, or the scan was incomplete, no source rule is reported as `not-found`.
-
-### Workspaces with several packages
-
-All packages are analyzed together, except those in folders for tests, fixtures, examples and templates. Findings, code changes, configuration changes and dependencies cover all of them, and validation runs each package's scripts in its own folder. The root decides the source version. Only if it declares none do the packages decide, and they can conflict. If a package declares an older version than the source version, the plan says so.
-
-An npm 5 or 6 lockfile holds only names and versions. The installed manifests in `node_modules` supply the rest, and the inventory counts as complete only if every required package is installed in the locked version.
-
-### Hints in the editor
-
-`TeamFolder` reads and writes a folder that another program synchronizes, with one rule pack in each file. `planSync` compares it with the packs of this computer and with the last version that both sides had in common, so it can tell which side changed or removed a pack. If both changed, the newer one wins. `syncWithTeam` carries the plan out, and `TeamRules` runs it at the start, after an analysis, after a change on either side (a folder watcher and `KnowledgeBase.onDidChange`) and every 5 minutes, one run at a time. While the session must not change rules, only the folder changes. An empty, missing or partly unreadable folder never counts as removed rules. `KnowledgeBase.inspectShared` checks each pack on its own and tests learned fixes on their example again. The setting has the scope `machine`, so a project cannot choose the folder.
-
-`scanPath` limits the state to the findings and changes of one file or folder, and the dashboard shows them in its usual lists. It reads nothing itself: the command `cimp.scanPath` refreshes the project analysis first, because versions and cross-file links decide what one file needs, and unchanged files come from the cache. `toScanPath` accepts only paths inside the open folder. The dashboard keeps the path and renders the result from the state, so it follows every Auto-fix and rollback. A handover to Claude can be limited in the same way. The first line of its task list names the path, so the check looks only there. These lists are called `path-*.md`, and `readAnswers` does not read them, because an answer about one path says nothing about the rest of the project.
-
-`MigrationAssistant` analyzes the text of open files with the same rules as the project analysis. `createHints` keeps the uses that matter for the selected plan and offers a change only if its result works at the current stage. A Quick Fix is an edit of the open editor: the developer starts it, can undo it, and saves it. It is the only place that creates a `WorkspaceEdit`. Only files that the project analysis reads are checked, so secret files and other folders stay out. `source.fixAll.cimp` leaves out high-risk changes, because it can run on every save.
-
-A match that is only possible can have an automatic change if the change is high risk. Auto-fix then names it in its question.
-
-### Confidence
-
-`assessChange` decides how far a change can be trusted in this project: how it was matched, whether a test file loads the file, and how the same fix did before. It returns the change with its final risk and confidence, so everything that depends on the risk, such as separate approval, follows from it.
-
-`recordOutcomes` adds the result of a validation to each applied change. `verified` needs passing tests on the target runtime that load the file, and a file with exactly the content that CIMP wrote. `failed` means that types, build or tests fail that did not fail before. All unverified changes of a run are then suspects, and a later validation clears the innocent ones. `readExperience` counts the outcomes of all workspaces by `fixKey`, which contains a hash of the rule, so experience never carries over to another fix. There is no second store: experience is read from the run records.
-
-Only learned fixes can lose their high risk, because theirs is a default. For a bundled or imported rule, a person chose it.
-
-### Handover to Claude Code
-
-`cimp.fixWithClaude` hands over what CIMP cannot change: known places without an automatic change, and every change without a check. Warnings and notes come last and have shorter texts. CIMP makes no request. It writes the task list into `handoverFolder(teamFolder, workspaceRoot)`, a folder for each project in the team folder, and opens Claude Code with a prompt that the developer sends. Nothing is written into the project, and a handover needs a team folder. The check program receives the project root and the full path of the task list.
-
-- `createTaskList` writes one line for each task, with places and without source code. Only the first stage of the plan is included. The prompt only points to the file, so progress is in the file and survives a shortened conversation.
-- `check.cjs` starts `dist/check.js`, which analyzes the source again with the same rules. It prints the next task, ticked tasks whose certain matches are still in the code, and syntax errors in edited files. It ends with `DONE`. For tasks without a source rule it can only trust the ticked box.
-- On a Node.js version before 20, the check runs on the runtime of VS Code.
-- `TaskFolder` is the only code that creates files in a project.
-- `readAnswers` reads the ticked boxes of earlier lists during each analysis. An answer counts for the same versions only, and not if the code still has a certain match. Source files that are newer than the list make an answer outdated, and the next list names them. This uses file times, so an edit made before the last change of the list is not noticed.
-
-`HandoverTracker` saves the known files before a handover as a run with the status `open`. Each analysis compares them with the disk and updates the list of changed, deleted and new files. The run becomes `applied` when the developer keeps the changes, when CIMP writes files itself, or after a day. From then on the normal conflict rules protect later edits. Originals of unchanged files are then deleted.
-
-### Learned fixes
-
-Claude can write reusable fixes to `learned.json` next to the task list. After `LessonKeeper` saves them, `TeamRules.publish` writes them into the team folder without a question, unless the folder has another version of the pack, so the team folder is the one source of learned fixes. The local copy only keeps them working while the folder is not synchronized. `lessonGuide.ts` describes the format. `readLessons` turns each one into a source rule pack with an id that starts with `learned/`, and the normal parser checks it.
-
-- `testExample` runs a rule on its `before` code. The result must be exactly `after`, and the rule must not match `after`. The check program reports failures, so Claude can correct them. This tests the edit, and not whether the program still works.
-- The check does not print `DONE` until every finished task with a known place has a lesson or a reason to skip it.
-- The action `helper` uses a function that is added to the file, so that a fix of several lines can also be automatic. `parseHelper` accepts one plain function that loads only modules of Node.js, and none that start processes or run text as code. The function is an `addition` of the change: several changes can need it, and it is inserted once. Files with `import` get imports instead of `require`. TypeScript files are left out, because the function has no types.
-- The risk of the rule is always high, whatever the file says. See Confidence for when a proven fix counts as medium.
-- A fix that no action can express is kept as text in `solutions` and appears in later task lists.
-- A learned change takes the place of a bundled rule without a change, if it stands for at least the same migration rules.
-- `LessonKeeper` saves by itself in a workspace from which the developer handed work over, after agreeing to it. A `learned.json` that came with a project waits for a review. It never waits for a message without a modal dialog, because such a message can stay open for ever. The packs are in the storage of imported packs, outside every project. Each lesson is a separate pack, so one that no longer fits after an update does not affect the others.
-
-### Package manager work
-
-CIMP never installs packages. For findings that only npm can resolve, `cimp.preparePackageTask` types one of two fixed commands, `npm install` or `npm rebuild`, into a terminal without starting it.
-
-### Intermediate releases
-
-`ReleaseCatalog.linesBetween(source, target)` returns every known release line after the source, up to and including the target, in order.
-
-A rule names the exact releases in which a change first appeared (`effectiveIn`), one per release line if it was backported, and the releases in which it was taken back (`until`). A release contains the change if its own line lists it and the release is not older, or if its line is newer than every listed line. A rule applies to a migration when the target contains the change and the source does not.
-
-A direct plan compares source and target once. A sequential plan does the same between its stops: the latest release of each LTS line in between, then the target. An imprecise source means its earliest release and an imprecise target its latest, and the plan states this.
-
-### Finding status
-
-| Status | Meaning |
-| --- | --- |
-| `affected` | Project files or source code contain evidence |
-| `not-found` | Project files or source code were checked and contain none |
-| `review` | Only a person can decide, or the evidence is incomplete |
-| `not-checked` | No source rule covers it, or not every source file could be analyzed |
-
-Each rule pack declares which release lines it covers. The planner turns missing coverage into stated gaps, so absent knowledge never looks like a clean result.
-
-### Configuration changes
-
-`locateVersions` finds the characters that state a version. It replaces a candidate with a version that nothing declares and parses the file again. The candidate counts only if exactly the intended declarations changed. The detection parsers therefore also prove the edits, and no second description of each file format is needed. One place can decide several declarations, such as a Dockerfile `ARG`. It is changed only if all of them should get the same version.
-
-### Execution and rollback
-
-`MigrationExecutor` applies changes in this order:
-
-1. Read every file, compare it with the hash that was reviewed, compute the new content in memory, and parse it. Any problem stops here, before the first write.
-2. Save the original bytes and a run record with the status `applying`.
-3. Replace each file through a temporary file and a rename. The content is compared again just before the rename.
-4. Set the status to `applied`. If a write fails, put back what was written and set `failed`.
-
-A record holds the hash of each file before and after. The state of a file always follows from its current content: it is the original, the migrated version, or someone else's edit. This needs no journal that could be wrong after a crash. A run that is still `applying` when an analysis finds it was interrupted, and blocks new runs until it is restored or kept.
-
-A rollback writes only where the current content is exactly what CIMP wrote. Everything else is a conflict, which is reported and left alone.
-
-After a run that changes version declarations, the session keeps the old source version (`origin: "migration"`). Otherwise the source would equal the target, and the remaining work would disappear from the plan.
-
-### Validation
-
-`ProjectValidator` builds a list of checks, and the developer selects those that run project code. Tools are started directly with a Node.js executable and a file from the workspace's `node_modules`, without a shell. npm comes from the same installation as the runtime. Build and test scripts run only on the target version. Type check and lint may use another runtime, and the result says so. Anything that could not run is `not-available`, and a tool that breaks is `failed`.
-
-`checkBefore` runs only the tools and scripts of the project, before the first change for a target. It uses the source runtime if it is installed. The result is stored in the run records, so it survives a reload. `compareWithBaseline` compares each check by its id, and problems by code and file without the line, because edits move code. If a list of problems is missing or was cut off, the result says that the reasons may differ.
-
-### Imported rule packs
-
-`KnowledgeBase` combines the bundled packs with imported ones. An import checks the complete new set first: the format, references between rules, conflicts with bundled ids, and fix templates. Only then does it store normalized copies in VS Code's storage folder. A stored pack that no longer loads, for example after an update of CIMP, is skipped with a warning.
-
-JavaScript and TypeScript packs are parsed, and `readRuleModule` computes the value of the exported literal. Functions, calls and imported values are refused. No code from a pack is ever run.
-
-New rules need a new planner and analyzer. `MigrationSession.changeRules` takes both, drops the old result, and keeps the selections and decisions for the next analysis.
-
-### Dashboard
-
-The extension renders the page from the same `MigrationSessionState` as the sidebar. `dashboardView.ts` is a pure function from state to HTML sections, and the `html` template escapes every inserted value. `DashboardPanel` sends only the sections that changed. The script in the page puts them in place, keeps focus, open sections and typed text, and reports clicks.
-
-The content security policy allows the bundled script and style sheet, and nothing else. A message from the page can only select an entry from a fixed table of commands. These check their arguments and ask for confirmation like everywhere else, so the page cannot approve or apply anything on its own.
-
-Each rule counts once in the chart, at the first release line on the path that has the change.
-
-## 5. Migration Workflow
+## 5. 🔄 End-to-End Migration Flow
 
 ```mermaid
 sequenceDiagram
-    actor User
-    participant UI as VS Code UI
-    participant Core as Migration Engine
-    participant Rules as Local Rules
-    participant AST as AST Engine
-    participant Files as Workspace Files
-    participant Tools as Local Validators
+    autonumber
+    actor Dev as 👤 Developer
+    participant UI as 🖥️ VS Code UI
+    participant S as ⚙️ MigrationSession
+    participant A as 🔍 Analysis
+    participant P as 🗺️ Planner
+    participant X as 💾 Executor
+    participant V as ✅ Validation
+    participant C as 🤖 Claude Code
 
-    User->>UI: Open project
-    UI->>Core: Analyze workspace
-    Core->>Files: Read project configuration
-    Core-->>UI: Detected technologies and conflicts
+    rect rgb(238, 242, 255)
+    Note over Dev,A: Analyze
+    Dev->>UI: Open project / dashboard
+    UI->>S: analyze()
+    S->>A: discover, detect versions, analyze source once
+    A-->>S: evidence, conflicts, usages, code changes
+    end
 
-    User->>UI: Select source and target versions
-    UI->>Core: Create migration plan
-    Core->>Rules: Match local migration rules
-    Rules-->>Core: Applicable rules and risks
-    Core-->>UI: Migration plan
+    rect rgb(245, 243, 255)
+    Note over Dev,P: Plan
+    Dev->>UI: Select target and strategy
+    S->>P: plan(analysis, source, target)
+    P-->>S: direct + sequential plans, findings, stages
+    Dev->>UI: Check before migration
+    S->>V: baseline with source runtime
+    end
 
-    UI->>Core: Generate previews
-    Core->>AST: Find and transform affected syntax
-    AST-->>Core: Original and proposed text
-    Core-->>UI: Transformation previews
+    rect rgb(236, 253, 245)
+    Note over Dev,X: Apply
+    Dev->>UI: Review, approve (high risk by id) or Auto-fix
+    S->>X: apply approved changes
+    X->>X: verify hashes, snapshot, atomic writes
+    end
 
-    User->>UI: Approve or reject changes
-    UI->>Core: Apply approved changes
-    Core->>Files: Create snapshot
-    Core->>Files: Apply approved edits
+    rect rgb(255, 251, 235)
+    Note over Dev,V: Validate
+    Dev->>UI: Validate project
+    S->>V: checks on target runtime, compare with baseline
+    V-->>S: new vs. as-before problems, outcomes per change
+    end
 
-    Core->>Tools: Run local validation
-    Tools-->>Core: Pass, fail, warning, or manual results
-    Core-->>UI: Final migration report
+    rect rgb(254, 243, 199)
+    Note over Dev,C: Hand over & learn
+    Dev->>UI: Fix open issues with Claude
+    S->>C: task list + check program in team folder
+    C-->>S: edits, ticked tasks, learned fixes
+    S->>S: next analysis reads answers, saves and shares lessons
+    end
 ```
 
-## 6. State and Safety Model
+### 5.1 Session state model
 
 ```mermaid
 stateDiagram-v2
     [*] --> Discovered
-    Discovered --> Analyzed: Versions detected
-    Analyzed --> Planned: Target selected
-    Planned --> Previewing: Generate transformations
-    Previewing --> Approved: User approves changes
-    Previewing --> Planned: User rejects changes
-    Approved --> Applying: Create snapshot
-    Applying --> Validating: Approved edits applied
-    Validating --> Completed: Validation finished
-    Validating --> Failed: Validation or execution error
-    Completed --> RolledBack: User requests rollback
-    Failed --> RolledBack: Safe rollback available
-    RolledBack --> [*]
-    Completed --> [*]
+    Discovered --> Analyzed: versions detected (or conflict reported)
+    Analyzed --> Planned: target selected
+    Planned --> Reviewing: changes proposed
+    Reviewing --> Applying: approved changes applied
+    Applying --> Applied: all files written
+    Applying --> Failed: write failed, files restored
+    Applying --> Interrupted: crash found by next analysis
+    Interrupted --> Applied: kept by developer
+    Interrupted --> RolledBack: restored
+    Applied --> Validated: validation finished
+    Validated --> HandedOver: open tasks to Claude
+    HandedOver --> Analyzed: next analysis reads answers
+    Applied --> RolledBack: rollback (all or per file)
+    Validated --> RolledBack
+    RolledBack --> Analyzed
+
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    classDef good fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class Failed,Interrupted bad
+    class Applied,Validated good
 ```
 
-Before modifications:
+**Run record statuses:** `open` (assistant working) · `applying` · `applied` · `failed` · `rolled-back`
 
-1. Confirm the workspace boundary.
-2. Detect conflicting external file changes.
-3. Create a snapshot.
-4. Record each proposed transformation.
-5. Require approval for every change and explicit approval for high-risk rules.
+---
 
-## 7. Offline and Security Boundaries
+## 6. 🔍 Analysis and Planning
+
+### 6.1 Version detection
+
+All version sources are read:
+
+| Category | Sources |
+| :--- | :--- |
+| 📦 Package | `package.json` (`engines`, `devEngines`, `volta`) |
+| 🔧 Version managers | `.nvmrc`, `.node-version`, `.tool-versions` |
+| 🐳 Containers | Dockerfile and Compose |
+| 🚀 CI/CD | GitHub Actions, GitLab, Azure Pipelines, CircleCI, Bitbucket, Travis |
+| ☁️ Deployment | Serverless, AWS SAM, App Engine |
+
+> [!IMPORTANT]
+> Conflicting declarations are shown with evidence and **the developer decides; CIMP does not guess.**
+
+In a workspace with several packages, the **root decides** the source version. Only if it declares none do the packages decide, and they can conflict. Packages in folders for tests, fixtures, examples and templates are excluded.
+
+### 6.2 Intermediate releases
+
+`ReleaseCatalog.linesBetween(source, target)` returns every known release line after the source, up to and including the target.
+
+A rule names the exact releases in which a change first appeared (`effectiveIn`, one per release line if backported) and in which it was taken back (`until`). A rule applies when **the target contains the change and the source does not**.
+
+| Strategy | Behavior |
+| :--- | :--- |
+| ➡️ **Direct** | Compares source and target once |
+| 🪜 **Sequential** | Stops at the latest release of each LTS line in between, then the target |
+
+> [!NOTE]
+> An imprecise source means its **earliest** release and an imprecise target its **latest**, and the plan states this.
+
+### 6.3 Finding status
+
+| Status | Meaning |
+| :--- | :--- |
+| 🔴 `affected` | Project files or source code contain evidence |
+| 🟢 `not-found` | Project files or source code were checked and contain none |
+| 🟡 `review` | Only a person can decide, or the evidence is incomplete |
+| ⚪ `not-checked` | No source rule covers it, or not every source file could be analyzed |
+
+Each rule pack declares which release lines it covers. Missing coverage becomes a stated gap, so **absent knowledge never looks like a clean result**.
+
+---
+
+## 7. 🛠️ Source Analysis and Code Transformation
+
+### 7.1 Pipeline
+
+`SourceCodeAnalyzer` runs once per analysis for every source rule. Its result does not depend on the selected versions.
 
 ```mermaid
 flowchart LR
-    EXT["CIMP Extension"] -->|Read only| WS["Workspace"]
-    EXT -->|Read| BR["Bundled Rules"]
-    EXT -->|Optional local import| IR["User-Selected Local Rule Pack"]
-    EXT -->|Process only| TL["Existing Local Tools"]
+    F["1️⃣ Filter<br/>skip files without rule keywords"] --> P["2️⃣ Parse<br/>TypeScript compiler, in memory"]
+    P --> R["3️⃣ Resolve<br/>NodeApiResolver: aliases,<br/>destructuring, CJS + ESM"]
+    R --> M["4️⃣ Match and fix<br/>declarative rule + fix action"]
+    M --> V["5️⃣ Verify<br/>re-parse combined result"]
+    V -->|valid| CH["✅ CodeChange"]
+    V -->|invalid| MT["📝 Manual task"]
 
-    WS -. prohibited .-> NET["Internet"]
-    TL -. prohibited .-> NET
-    EXT -. prohibited .-> NET
-    EXT -. prohibited .-> ENV["Environment Secrets"]
+    classDef ok fill:#16a34a,stroke:#14532d,color:#fff
+    classDef manual fill:#d97706,stroke:#78350f,color:#fff
+    class CH ok
+    class MT manual
 ```
 
-The extension must not read `.env` values, make HTTP requests, execute remote code, send telemetry, download packages, or install dependencies.
+| Step | What happens |
+| :--- | :--- |
+| 1️⃣ **Filter** | A file that contains none of the words the rules look for is not parsed. Results are cached for files whose content did not change |
+| 2️⃣ **Parse** | The TypeScript compiler parses and binds names, without type libraries or other files. Loaded on the first analysis, not at activation |
+| 3️⃣ **Resolve** | `NodeApiResolver` follows a name to its built-in module across shadowing, aliases, destructuring and both module systems. It gives up on anything reassigned or computed |
+| 4️⃣ **Match and fix** | A rule names an API, optional call conditions and one of a fixed set of fix actions. **Rules contain no code.** A fix that cannot be proven safe returns a reason, which becomes a manual task |
+| 5️⃣ **Verify** | Edits replace only the changed text. The combined result is parsed again; if invalid, every proposal for that file becomes a manual task |
 
-## 8. Folder Structure (implemented)
+### 7.2 Edit generation
+
+- ✂️ **Minimal edits.** Only the affected expression changes; formatting and comments stay.
+- 🧹 **Import tidying** <kbd>new in 5.13</kbd> When a change replaces the last use of a built-in module object (`import util from "node:util"`, `import * as util`, `const util = require("util")`), the import is removed too, so linters do not report an unused binding. Such a removal is marked `onlyWhole`: it happens only when every use is gone, and never when another change edits the same import. Imports of project files are never removed, because loading them can have side effects.
+- 📏 **Blank-line tidying.** Removing whole lines between two blank lines also removes one blank line, so no double gaps remain.
+- 🧰 **Helpers.** The fix action `helper` inserts one plain function (Node.js modules only, no process start or `eval`-like code) once per file, as an `import` or `require` matching the file. Not used in TypeScript files.
+- 🧩 **Any subset is valid.** `combineChanges` resolves any selection of a file's changes into ordered, non-overlapping edits.
+
+### 7.3 APIs that pass through several files
+
+`readExports` lists what a file only passes on (`exports.isArray = util.isArray`, `module.exports = require("util")`, `export * from "util"`). `ModuleGraph` connects relative imports and follows a name through any number of files.
+
+- If a file names the API to export it, **that file is changed**, and the usage lists where it is used (`usedIn`).
+- Such a change lists the files it relies on with their hashes; the executor refuses it if one differs.
+- The same graph tells which files a test file loads, used by the confidence model.
+
+### 7.4 Configuration changes
+
+`locateVersions` finds the characters that state a version by **replacing a candidate with an undeclared version and parsing the file again**. The candidate counts only if exactly the intended declarations changed.
+
+> [!TIP]
+> Detection parsers therefore also **prove** the edits, with no second description of each file format. A shared place such as a Dockerfile `ARG` is changed only if all its declarations should get the same version.
+
+Configuration changes have the same `CodeChange` form as source changes, so review, preview and execution treat both alike.
+
+### 7.5 Dependencies
+
+Lockfiles npm v1 to v3 and pnpm are read. An npm 5 or 6 lockfile holds only names and versions; installed manifests in `node_modules` supply the rest, and the inventory is complete only if every required package is installed in the locked version.
+
+> [!WARNING]
+> CIMP **never installs packages**: `cimp.preparePackageTask` types `npm install` or `npm rebuild` into a terminal **without starting it**.
+
+---
+
+## 8. ⚖️ Change Governance
+
+### 8.1 Review and approval
+
+A `CodeChange` holds text edits, the hash of the file it was made for, risk, confidence and the releases that introduced the replacement. The planner offers it in the first stage whose release has the replacement.
+
+| Control | Enforcement |
+| :--- | :--- |
+| ⏳ Every change starts as pending | `MigrationSession` |
+| 🔴 High-risk changes need approval by id | Enforced **in the core**, not only in the UI |
+| 🔗 Decisions never carry over to edited code | The change id contains the file hash |
+| 👁️ Preview refuses stale content | Preview reads the file again and compares the hash |
+| ⚡ Auto-fix | One modal dialog lists all files and names each high-risk change (up to 15) |
+| 💾 Fix-on-save (`source.fixAll.cimp`) | Excludes high-risk changes |
+
+### 8.2 Confidence model
+
+`assessChange` decides how far a change can be trusted **in this project**: how it was matched, whether a test file loads the file, and how the same fix did before. Everything that depends on risk follows from its result.
+
+`recordOutcomes` adds validation results to each applied change:
+
+| Outcome | Condition |
+| :--- | :--- |
+| ✅ `verified` | Passing tests on the target runtime that load the file, **and** a file with exactly the content CIMP wrote |
+| ❌ `failed` | Types, build or tests fail that did not fail before. All unverified changes of the run become suspects; a later validation clears the innocent ones |
+
+`readExperience` counts outcomes across all workspaces by `fixKey`, which includes a hash of the rule, so experience never carries over to another fix. It is read from the run records; there is no second store.
+
+> [!NOTE]
+> Only **learned** fixes can lose their high risk (for example after three passing migrations with test coverage and no failure), because for bundled and imported rules a person chose the risk.
+
+---
+
+## 9. 💾 Execution, Recovery and Rollback
+
+`MigrationExecutor` applies changes **all-or-nothing**:
+
+```mermaid
+flowchart LR
+    A["1️⃣ Read & verify<br/>hash · compute · parse<br/><i>stop before first write</i>"] --> B["2️⃣ Snapshot<br/>original bytes + run record<br/>status <code>applying</code>"]
+    B --> C["3️⃣ Atomic write<br/>temp file + rename<br/>re-compare before rename"]
+    C -->|success| D["4️⃣ ✅ <code>applied</code>"]
+    C -->|write fails| E["↩️ restore written files<br/>❌ <code>failed</code>"]
+
+    classDef ok fill:#16a34a,stroke:#14532d,color:#fff
+    classDef bad fill:#dc2626,stroke:#7f1d1d,color:#fff
+    class D ok
+    class E bad
+```
+
+1. Read every file, compare it with the reviewed hash, compute the new content in memory and parse it. Any problem stops here, before the first write.
+2. Save the original bytes and a run record with status `applying` in `RunStore`, **outside the project**.
+3. Replace each file through a temporary file and a rename, comparing the content again just before the rename.
+4. Set status `applied`. If a write fails, restore what was written and set `failed`.
+
+> [!IMPORTANT]
+> The state of each file follows from **its content alone**: original, migrated, or someone else's edit. No journal can become wrong after a crash. A run still `applying` at the next analysis was interrupted and blocks new runs until it is restored or kept.
+
+**⏪ Rollback** writes only where the current content is exactly what CIMP wrote. Anything else is a conflict, reported and left alone. Rollback works for the whole migration or single files.
+
+After a run that changes version declarations, the session keeps the old source version (`origin: "migration"`), so the remaining work does not disappear from the plan.
+
+---
+
+## 10. ✅ Validation
+
+`ProjectValidator` builds a list of checks, and the developer selects those that run project code.
+
+| Check | Runtime |
+| :--- | :--- |
+| 🧾 Syntax, remaining APIs, dependencies | In-process, no project code |
+| 🔤 Type check, lint | May use another runtime; the result says so |
+| 🏗️ Build and test scripts | Target version only |
+
+- 🚫🐚 Tools start directly with a Node.js executable and a file from the workspace's `node_modules`, **without a shell**. npm comes from the same installation as the runtime.
+- 🧹 Lint runs `eslint .` in each package that has ESLint installed (`lintPackages`). Errors are recorded by file, line and rule, **without messages**, which can quote code.
+- ⚪ Anything that could not run is `not-available`; a tool that breaks is `failed`.
+- 📐 **Baseline.** `checkBefore` runs the project's tools before the first change for a target, on the source runtime if installed, and stores the result in the run records. `compareWithBaseline` compares checks by id and problems by code and file (not line, because edits move code), so a failure is marked **new** or **as before**.
+- 💾 **Lint results persist** <kbd>new in 5.13</kbd> The session keeps the last lint results (`state.lint`) even after the code changes, because the Claude handover builds lint tasks from them.
+
+---
+
+## 11. 🤖 AI-Assisted Handover and the Learning Loop
+
+### 11.1 Concept
+
+```mermaid
+flowchart LR
+    A["🚧 CIMP cannot fix safely"] --> B["📋 Task list + check program<br/>in team folder"]
+    B --> C["🤖 Claude Code fixes,<br/>runs check until DONE"]
+    C --> D["📝 learned.json"]
+    D --> E["🧪 testExample:<br/>before → after exactly"]
+    E --> F["📦 Learned rule pack<br/>(high risk by default)"]
+    F --> G["☁️ Team folder sync"]
+    G --> H["⚡ Next project:<br/>automatic offline fix"]
+    H -.-> A
+
+    classDef ai fill:#d97706,stroke:#78350f,color:#fff
+    classDef win fill:#16a34a,stroke:#14532d,color:#fff
+    class C ai
+    class H win
+```
+
+> [!TIP]
+> 💡 **AI is paid for once per problem, not once per project.** CIMP makes no request itself: it writes the task list and opens Claude Code with a prompt that the developer sends.
+
+### 11.2 Task lists
+
+`cimp.fixWithClaude` hands over known places without an automatic change, every change without a check, and **lint errors** from the last validation. Warnings and notes come last with shorter texts.
+
+- 📁 Task lists live in `handoverFolder(teamFolder, workspaceRoot)`, one folder per project in the team folder. Nothing is written into the project, and a handover requires a team folder.
+- 📝 `createTaskList` writes one line per task, with places and **without source code**. Only the first stage of the plan is included.
+- 🔢 **One list per version pair** <kbd>new in 5.13</kbd> Files are named `tasks-[<rule>-]<from>-to-<to>.md` or `path-<hash>.md`, so a list for other versions never overwrites the answers of this one.
+- 🧹 **Lint tasks** <kbd>new in 5.13</kbd> One task per failed ESLint rule: only new problems if a baseline exists, otherwise all. The instruction is to fix the code, not the ESLint configuration, and to add no disable comments.
+- 🎯 `scanPath` handovers name the path in the first line; their answers are not read for the whole project.
+
+### 11.3 The check program
+
+`check.cjs` starts `dist/check.js`, which runs **without VS Code and without network**:
+
+| # | Step |
+| :---: | :--- |
+| 1 | Lets the project's own ESLint fix what it can, **only in source files changed since the list was made** <kbd>new in 5.13</kbd> |
+| 2 | Analyzes the source again with the same rules, then lints as CIMP's Lint check does and prints up to 15 `LINT file:line rule` lines |
+| 3 | Prints the next task, ticked tasks whose certain matches remain, and syntax errors in edited files |
+| 4 | Prints **`DONE`** only when all of this is clear and every finished task with a known place has a lesson or a reason to skip it |
+| 5 | **At `DONE`, writes `<list>.done.json`** <kbd>new in 5.13</kbd>, a content fingerprint of every source file. CIMP then tells real changes from files that a formatter or linter merely saved again |
+
+> [!NOTE]
+> On a Node.js version before 20, the check runs on VS Code's runtime.
+
+### 11.4 Reading answers
+
+`readAnswers` reads the ticked boxes of earlier lists during each analysis.
+
+- 🗂️ Answers are kept per version pair, newest first. A list that covered a wider range answers a narrower stage (work done up to Node.js 25 also covers the stop at 16).
+- 🚫 An answer does not count if the code still has a certain match.
+- 🕒 A source file counts as changed after the answer if its content differs from the `DONE` snapshot, or, without a snapshot, if it is newer than the list. The next list names those files.
+- 🧯 A broken snapshot in the shared folder is treated as absent.
+
+### 11.5 Tracking assistant edits
+
+`HandoverTracker` saves the known files before a handover as a run with status `open`. Each analysis compares them with the disk and lists **changed, deleted and new** files. The run becomes `applied` when the developer keeps the changes, when CIMP writes files itself, or after a day; from then on normal conflict rules protect later edits.
+
+### 11.6 Learned fixes
+
+Claude can write reusable fixes to `learned.json` next to the task list (format in `lessonGuide.ts`).
+
+- 🏷️ `readLessons` turns each into a source rule pack with an id starting `learned/`, checked by the normal parser.
+- 🧪 `testExample` runs the rule on its `before` code; the result must equal `after`, and the rule must not match `after`.
+- 🔴 Learned rules are **always high risk at first**, whatever the file says (see [8.2](#82-confidence-model)).
+- 📝 A fix that no action can express is kept as text in `solutions` and appears in later task lists.
+- 🔁 A learned change replaces a bundled rule without a change if it covers at least the same migration rules.
+- 🛂 `LessonKeeper` saves automatically in a workspace from which the developer handed work over. A `learned.json` that arrived with a project **waits for a review** in a modal dialog.
+- 📦 Each lesson is a separate pack in the extension's storage, so one that no longer fits after an update does not affect the others.
+
+---
+
+## 12. 📚 Knowledge Management and Team Sync
+
+### 12.1 Rule sources
+
+| Source | Location | Trust |
+| :--- | :--- | :--- |
+| 📦 **Bundled** | `migration-rules/node/` in the extension | Generated from release data or maintained by hand, tested per rule |
+| 📥 **Imported** | Extension storage (normalized copies) | Validated as a complete set before storing |
+| 🧠 **Learned** | Extension storage, published to team folder | Tested on its example; high risk until proven |
+| 👥 **Team** | Team folder, one pack per file | Checked pack by pack on read; learned fixes re-tested |
+
+> [!CAUTION]
+> JavaScript and TypeScript packs are parsed, and `readRuleModule` computes the exported literal. Functions, calls and imported values are refused. **No code from a pack is ever run.**
+
+An import checks format, references, conflicts with bundled ids and fix templates for the complete new set first. `MigrationSession.changeRules` swaps in a new planner and analyzer, drops the old result and keeps selections and decisions.
+
+### 12.2 Two-way sync
+
+```mermaid
+flowchart LR
+    L["💻 Local packs"] --> PS["🔀 planSync<br/>three-way compare"]
+    T["☁️ Team folder packs"] --> PS
+    B["🕓 Last common version"] --> PS
+    PS --> SY["🔄 syncWithTeam"]
+    SY --> L
+    SY --> T
+
+    classDef sync fill:#0f766e,stroke:#134e4a,color:#fff
+    class PS,SY sync
+```
+
+- 🔀 `planSync` compares the team folder with local packs and the last common version, so it can tell which side changed or removed a pack. If both changed, **the newer one wins**.
+- ⏱️ `TeamRules` runs the sync at start, after an analysis, after a change on either side (folder watcher and `KnowledgeBase.onDidChange`) and every **5 minutes**, one run at a time.
+- 🔒 While the session must not change rules, only the folder is updated.
+- 🧯 An empty, missing or partly unreadable folder **never counts as removed rules**.
+- 📤 `TeamRules.publish` writes learned fixes to the team folder without a question unless the folder has another version of the pack. The **team folder is the single source** of learned fixes; the local copy keeps them working while the folder is not synchronized.
+- 🖥️ The setting `cimp.teamRulesFolder` has scope `machine`, so a project cannot choose the folder.
+
+---
+
+## 13. 🖥️ Presentation Layer
+
+### 13.1 Dashboard
+
+`dashboardView.ts` is a pure function from `MigrationSessionState` to HTML sections; the `html` template escapes every inserted value. `DashboardPanel` sends only changed sections; the page script keeps focus, open sections and typed text.
+
+- 🔒 The content security policy allows only the bundled script and style sheet.
+- 🎛️ A message from the page can only select an entry from a **fixed command table**. Commands check their arguments and ask for confirmation as everywhere else, so the page cannot approve or apply anything by itself.
+- 📊 Each rule counts once in the chart, at the first release line on the path that has the change.
+
+### 13.2 Editor assistant
+
+`MigrationAssistant` analyzes open files with the same rules as the project analysis. `createHints` keeps the uses that matter for the selected plan and offers a change only if its result works at the current stage.
+
+> [!NOTE]
+> A **Quick Fix** is an edit of the open editor that the developer starts, can undo and saves; it is the only place that creates a `WorkspaceEdit`. Only files that the project analysis reads are checked, so secret files and other folders stay out.
+
+### 13.3 Path scan
+
+`cimp.scanPath` (right-click a file or folder) refreshes the project analysis first, because versions and cross-file links decide what one file needs; unchanged files come from the cache. `scanPath` then limits findings and changes to that path. `toScanPath` accepts only paths inside the open folder. A handover can be limited the same way.
+
+---
+
+## 14. 🔐 Security Architecture
+
+### 14.1 Trust boundaries
+
+```mermaid
+flowchart LR
+    subgraph EXT["🧩 CIMP extension host"]
+        CORE["🧠 Core engine"]
+        WV["🖥️ Dashboard webview<br/>(CSP locked)"]
+    end
+    WS[("📁 Workspace")]
+    SEC[("🔑 Secret files<br/>.env, .npmrc, keys")]
+    BR["📦 Bundled rules"]
+    IR["📥 Imported / team / learned packs"]
+    TL["🔧 Project tools"]
+    NET(("🌐 Internet"))
+
+    CORE -->|guarded read| WS
+    CORE -->|approved, hash-checked writes| WS
+    CORE -->|read| BR
+    CORE -->|parse as data only| IR
+    CORE -->|direct process, no shell, user-selected| TL
+    WV -->|fixed command table| CORE
+    CORE -. name only, never opened .-> SEC
+    CORE -. prohibited .-> NET
+    TL -. not provided by CIMP .-> NET
+
+    classDef danger fill:#dc2626,stroke:#7f1d1d,color:#fff
+    classDef core fill:#4f46e5,stroke:#312e81,color:#fff
+    class SEC,NET danger
+    class CORE core
+    style EXT fill:#eef2ff,stroke:#4f46e5
+```
+
+### 14.2 Controls
+
+| Threat | 🛡️ Control |
+| :--- | :--- |
+| 📤 Data exfiltration | No network code, no telemetry; enforced by architecture and offline tests |
+| 🔑 Secret exposure | `.env`, `.npmrc`, keys, `secrets`/`credentials` folders listed by name only, never opened |
+| 📄 Code leakage in artifacts | Reports, logs, task lists and lint records contain files, lines and API names, never source |
+| ☠️ Malicious rule pack | Literal-only parsing; no functions, calls or imports; full-set validation before storage |
+| 🪤 Malicious `learned.json` in a project | Waits for review in a modal dialog; tested on its example; high risk |
+| 💉 Webview injection | Escaped templates, strict CSP, fixed command table, core-enforced approvals |
+| 🐚 Shell injection | Processes started directly with argument arrays; no shell; npm commands only typed, never run |
+| 🧭 Path traversal | `WorkspaceFiles` and `toScanPath` enforce the workspace boundary; handover paths checked for unsafe characters |
+| 🚧 Untrusted workspace | No scan until the workspace is trusted |
+| 🧨 Tampered team-folder files | Each pack checked on its own; broken snapshots and answers treated as absent |
+| 🎭 Project chooses its own team folder | `cimp.teamRulesFolder` is machine-scoped |
+
+### 14.3 Write surface
+
+| ✍️ Writer | Writes to | Condition |
+| :--- | :--- | :--- |
+| `WorkspaceWriter` | Project source and configuration | Approved changes, hash-verified, atomic |
+| Editor Quick Fix | Open editor buffer | Developer action; developer saves |
+| `RunStore` | Extension storage | Snapshots and run records |
+| `TaskFolder` | Team folder (handover) | Task lists, check program |
+| Check program | Project files changed by the assistant | Project's own ESLint `--fix` only |
+| `TeamFolder` / `KnowledgeBase` | Team folder, extension storage | Rule packs |
+
+---
+
+## 15. 📦 Deployment View
+
+| Aspect | Design |
+| :--- | :--- |
+| 📦 Package | Single `.vsix` (bundled with esbuild into `dist/extension.js` and `dist/check.js`) |
+| 🏠 Host | VS Code 1.90+ extension host, `extensionKind: workspace` (runs where the code is, including remote) |
+| ⚡ Activation | On commands and views; the TypeScript compiler loads on the first analysis |
+| 💾 Persistent data | VS Code global storage: imported/learned packs, run records, snapshots |
+| ☁️ Shared data | Team folder (synchronized by the organization's file sync client) |
+| 🔌 Dependencies at runtime | **None external**; release data and rules are bundled |
+| ⚙️ Configuration | `cimp.teamRulesFolder` (machine scope) |
+
+---
+
+## 16. 🗂️ Codebase Structure
+
+<details>
+<summary><b>📂 Expand the source tree</b></summary>
 
 ```text
 src/
-  extension.ts               composition root
-  commands/                  VS Code command handlers
-  providers/                 dashboard/, sidebar, report, change preview, version picker, log adapter
-  core/
-    contracts.ts             ports
-    migration-orchestrator/  MigrationSession
-    migration-planner/       plans, validation requirements, comparison
-    project-discovery/       scanner, tools, flags
-    version-management/      version parsing, detection, catalog, targets, runtime probe
-    reporting/               Markdown reports
-    migration-executor/      applying and rolling back changes
-    workspace/               read and write guards, encodings, secret-file rules
-  codemod/                   parser/, transformer/, generator/ and SourceCodeAnalyzer
-  configuration/             parsers: runtime-config/, docker/, ci-cd/; proposed changes
-  dependency/                lockfile-analyzer/, compatibility/
-  rules/                     loader/, registry/, matcher/, imported/
-  rollback/                  snapshots and run records
-  validation/                checks, local tools, process runner
-  models/                    shared data types
-  utils/
+├── extension.ts               composition root
+├── check.ts                   offline check program for Claude handovers
+├── commands/                  VS Code command handlers
+├── providers/                 dashboard/, sidebar/, editor/, preview/, report/
+├── core/
+│   ├── contracts.ts             ports
+│   ├── migration-orchestrator/  MigrationSession
+│   ├── migration-planner/       plans, validation requirements, comparison
+│   ├── project-discovery/       scanner, tools, flags
+│   ├── version-management/      parsing, detection, catalog, targets, runtime probe
+│   ├── confidence/              assessChange, compareWithBaseline
+│   ├── handoff/                 task lists, answers, check logic, lesson guide, TaskFolder
+│   ├── live-analysis/           editor hints
+│   ├── path-scan/               scan of one file or folder
+│   ├── reporting/               Markdown reports
+│   ├── migration-executor/      applying and rolling back changes
+│   └── workspace/               read and write guards, encodings, secret-file rules
+├── codemod/                   parser/, transformer/, generator/, SourceCodeAnalyzer, testExample
+├── configuration/             runtime-config/, docker/, ci-cd/; proposed changes
+├── dependency/                lockfile-analyzer/, compatibility/
+├── rules/                     loader/, registry/, matcher/, imported/ (KnowledgeBase, TeamFolder, sync, lessons)
+├── rollback/                  snapshots and run records
+├── validation/                checks, local tools, lint, problems, process runner
+├── models/                    shared data types
+└── utils/
+
 migration-rules/node/
-  releases/                  release catalog (generated)
-  deprecated-apis/           rule pack (generated)
-  removed-apis/              rule pack (generated)
-  runtime-config/            removed flags (generated)
-  compatibility/             native ABI (generated), runtime behavior (maintained by hand)
-  source-rules/              API use in code, its fixes and known solutions (maintained by hand)
-scripts/                     bundling, data generation, VS Code smoke test
-resources/dashboard/         script and style sheet of the dashboard page
-test/                        unit/, integration/, vscode/, fixtures/
+├── releases/                  release catalog (generated)
+├── deprecated-apis/           rule pack (generated)
+├── removed-apis/              rule pack (generated)
+├── runtime-config/            removed flags (generated)
+├── compatibility/             native ABI (generated), runtime behavior (by hand)
+└── source-rules/              API use in code, fixes and known solutions (by hand)
+
+scripts/                       bundling, data generation, VS Code smoke test
+resources/dashboard/           dashboard script and style sheet
+test/                          unit/, integration/, vscode/, fixtures/
 ```
 
-`commands/`, `providers/` and `extension.ts` may import `vscode`; nothing else may. `test/unit/architecture.test.cjs` enforces this, the absence of circular imports, which modules may start processes or write files, and that only `codemod/` uses the TypeScript compiler. The compiler is loaded on the first analysis, not at activation.
+</details>
 
-## 9. Implementation Plan
+---
+
+## 17. 🧪 Quality Assurance and Fitness Functions
+
+`test/unit/architecture.test.cjs` enforces the architecture **automatically**:
+
+| 🏋️ Fitness function | Rule |
+| :--- | :--- |
+| 🖥️ UI isolation | Only `commands/`, `providers/` and `extension.ts` import `vscode` |
+| 🔁 Acyclic modules | No circular imports |
+| 🎯 Controlled side effects | Only listed modules may start processes or write files |
+| 🌳 Parser containment | Only `codemod/` uses the TypeScript compiler |
+
+| 🧪 Test level | Scope |
+| :--- | :--- |
+| Unit | Parsers, planner, registry, codemods, executor, confidence, handoff, team sync |
+| Source-rule fixtures | Every source rule has `input`, `negative` and `expected` files |
+| Coverage rule | Every deprecation that can appear in code has an automatic fix or a documented solution |
+| Integration | End-to-end migrations of fixture projects; offline guarantee |
+| End-to-end fixtures | `commonjs-service`, `esm-typescript`, `staged-service`, each with `before` and `after` |
+| VS Code smoke | Extension activation and command flows in a real VS Code |
+
+> [!IMPORTANT]
+> Each phase must **compile and pass all tests** before the next begins.
+
+---
+
+## 18. 📌 Key Architecture Decisions
+
+| # | Decision | 💭 Rationale | ↪️ Consequence |
+| :--- | :--- | :--- | :--- |
+| **AD-1** | Core engine free of VS Code APIs | Reuse as CLI or in CI | Adapters in `commands/` and `providers/` |
+| **AD-2** | Rules are declarative data, never code | Security and team extensibility | Fixed set of fix actions; complex fixes via `helper` or handover |
+| **AD-3** | Real AST analysis with the TypeScript compiler | Precision over text search; follows aliases and re-exports | Larger bundle; compiler loaded lazily |
+| **AD-4** | Version-independent analysis, pure planner | Instant target and strategy changes | Analysis caches by content |
+| **AD-5** | Hash-bound changes and content-derived file state | Integrity and crash safety without a journal | Decisions reset when code changes |
+| **AD-6** | No package installation | Offline and supply-chain safety | npm commands only typed for the developer |
+| **AD-7** | AI by handover, not by API call | No network from CIMP; developer stays in control | Requires Claude Code and a team folder |
+| **AD-8** | Learned fixes tested and high risk by default | Trust earned by evidence | Risk lowered only by recorded outcomes |
+| **AD-9** | Team folder as the single source of learned knowledge | Uses existing enterprise file sync; no server | Three-way sync; conflicts resolved by recency |
+| **AD-10** | Honest reporting (`not-checked`, coverage gaps) | Absent knowledge must not look like success | Plans show what was not verified |
+| **AD-11** | Lint gate in the handover check <kbd>5.13</kbd> | `DONE` must mean CIMP's Lint check will pass | Check may run the project's ESLint `--fix` on changed files |
+| **AD-12** | Content snapshot at `DONE` <kbd>5.13</kbd> | Formatter re-saves must not invalidate answers | `*.done.json` next to each task list |
+
+---
+
+## 19. ⚠️ Risks and Known Limits
+
+| Area | 🚧 Limit | 🩹 Mitigation |
+| :--- | :--- | :--- |
+| Scope | Upgrades only; no CommonJS ↔ ESM conversion | Stated in plans and docs |
+| Cross-file resolution | Relative imports only; not path aliases, package names or computed names | Unresolved uses reported, not hidden |
+| Behavior changes | Not every runtime behavior change has a source rule | Reported as `not-checked` |
+| Validation | Passing checks do not prove the application works | Baseline comparison; per-change outcomes |
+| Release data | Snapshot from 2026-12-04 | Newer versions accepted but marked unconfirmed |
+| Answer freshness | Without a `DONE` snapshot, changes are detected by file time | Snapshot written by the check at `DONE` |
+| Team sync | Concurrent edits of the same pack: newer wins | One lesson per pack limits the impact |
+
+---
+
+## 20. 🗺️ Roadmap
 
 | Phase | Content | State |
-| --- | --- | --- |
-| 1. Foundation | Activation, sidebar, discovery, source version detection, target selection, tests | Implemented |
-| 2. Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans, comparison | Implemented |
-| 3. AST codemods | Parser, transformations, preview and approval, first automated rules | Implemented |
-| 4. Execution, validation, rollback | Snapshots, applying approved changes, configuration migration, local validation | Implemented |
-| 5. Dashboard and expansion | Webview, history, more rule packs, local rule import, end-to-end fixtures, performance | Implemented |
+| :--- | :--- | :---: |
+| **1.** Foundation | Activation, sidebar, discovery, source version detection, target selection | ✅ Implemented |
+| **2.** Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans | ✅ Implemented |
+| **3.** AST codemods | Parser, transformations, preview and approval, first automated rules | ✅ Implemented |
+| **4.** Execution, validation, rollback | Snapshots, approved changes, configuration migration, local validation | ✅ Implemented |
+| **5.** Dashboard and expansion | Webview, history, rule import, editor assistant, path scan, confidence, Claude handover, learned fixes, team sync, lint gate | ✅ Implemented (5.13) |
+| 🎯 *Target* | Command-line interface and CI integration on the existing VS Code-free core | 🔜 Planned |
 
-Each phase must compile and pass its tests before the next one begins.
+```mermaid
+timeline
+    title CIMP delivery
+    Phase 1 : Foundation
+    Phase 2 : Version intelligence : Planning
+    Phase 3 : AST codemods
+    Phase 4 : Execution : Validation : Rollback
+    Phase 5 (5.13) : Dashboard : Claude handover : Learned fixes : Team sync : Lint gate
+    Target : CLI : CI integration
+```
+
+---
+
+## 21. 📖 Glossary
+
+<details>
+<summary><b>📘 Expand the glossary</b></summary>
+
+| Term | Meaning |
+| :--- | :--- |
+| **Rule pack** | A data file of migration rules (JSON, or a JS/TS literal) |
+| **Source rule** | A rule that detects an API in code and may carry a fix action |
+| **`CodeChange`** | One reviewable change in one file, applied completely or not at all |
+| **Stage** | One step of a sequential plan, between two stops |
+| **Baseline** | The project's check results before the first change for a target |
+| **Handover** | Transfer of open work to Claude Code through a task list and check program |
+| **Learned fix** | A rule written by Claude, tested on its example, shared through the team folder |
+| **Team folder** | A local folder synchronized by the organization's file sync, holding shared packs and handovers |
+| **`fixKey`** | Identity of a fix including a hash of its rule, used to count outcomes |
+| **`DONE` snapshot** | Content fingerprints of source files when the check last passed |
+
+</details>
+
+---
+
+<div align="center">
+
+**🧠 CIMP** · Offline by design · Learns once, fixes everywhere
+
+<sub>Architecture document for v0.17.8 (phase 5.13)</sub>
+
+</div>

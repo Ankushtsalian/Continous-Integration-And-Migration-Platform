@@ -369,6 +369,7 @@ function renderFindings(
     ${waiting > 0 && html`<p class="buttons">${button(`Save ${waiting === 1 ? "1 fix" : `${waiting} fixes`} from Claude`, "saveFixes", undefined, { primary: true })}<span class="muted">Not saved yet. Auto-fix can use them only after this</span></p>`}
     ${changes.length > 0 && renderReviewButtons(state, path !== undefined)}
     ${renderClaudeButton(state, path)}
+    ${path === undefined && renderReviewAllButton(state, checked.filter(({ finding, proposed }) => stageOf(finding) === 1 && proposed.length === 0).map(({ finding }) => finding))}
     ${list(checked)}
     ${
       unchecked.length > 0 &&
@@ -381,9 +382,49 @@ function renderFindings(
 function renderClaudeButton(state: MigrationSessionState, path: string | undefined): Markup | false {
   const tasks = createTaskList(state, undefined, path);
   if (!tasks) {
-    return path === undefined && state.answers.size > 0 && html`<p>Nothing is left for Claude. Its answers are kept until the code changes.</p>`;
+    return renderLaterStages(state) || (path === undefined && state.answers.size > 0 && html`<p>Nothing is left for Claude. Its answers are kept until the code changes.</p>`);
   }
   return html`<p class="buttons">${button(`Fix ${plural(tasks.count, "open issue")} with Claude`, "claude", path === undefined ? undefined : { path }, { primary: true, title: "Prepare everything that needs attention for Claude Code" })}<span class="muted">Everything marked By hand${path !== undefined && " in the scanned path"}, and what needs your review. You start it in Claude Code</span></p>`;
+}
+
+/**
+ * What needs a person stays open until the person says otherwise. One click closes all of it,
+ * for example after reading Claude's answers.
+ */
+function renderReviewAllButton(state: MigrationSessionState, findings: readonly Finding[]): Markup | false {
+  const open = findings.filter((finding) => finding.status === "review" && answerFor(state, finding)?.mark !== "reviewed");
+  if (open.length === 0) {
+    return false;
+  }
+  const answered = open.filter((finding) => answerFor(state, finding)).length;
+  return html`<p class="buttons">${button(`Mark ${open.length} as reviewed`, "markReviewed", { ruleIds: open.map(({ rule }) => rule.id) }, { title: "Close every entry that needs your review" })}<span class="muted">${
+    answered > 0 ? `Claude answered ${answered} of them. ` : ""
+  }Read them first. You can open each one again</span></p>`;
+}
+
+/**
+ * The work for Claude covers only the first stage, because a fix for a later one could break
+ * the version the project moves to first. Without this, the open items of later stages look
+ * as if Claude had been forgotten.
+ */
+function renderLaterStages({ planning, source }: MigrationSessionState): Markup | false {
+  if (planning.status !== "ready") {
+    return false;
+  }
+  const [first, ...later] = planning.plans[planning.selected].stages;
+  const current = new Set(first?.findings.map(({ rule }) => rule.id));
+  const waiting = new Set(
+    later.flatMap(({ findings }) =>
+      findings.filter(({ rule, status }) => (status === "affected" || status === "review") && !current.has(rule.id)).map(({ rule }) => rule.id),
+    ),
+  );
+  if (!first || waiting.size === 0) {
+    return false;
+  }
+  const isApplied = source.origin === "migration";
+  return html`<p class="buttons"><span>Nothing is left for Claude in stage 1 (Node.js ${first.from.text} to ${first.to.text}). ${plural(waiting.size, "change")} of later stages ${waiting.size === 1 ? "waits" : "wait"} until the project works on Node.js ${first.to.text}. ${
+    isApplied ? "Test it on that version, then continue from it." : "Apply the version change of stage 1 first, or upgrade in one step."
+  }</span>${isApplied && button("Continue from the new version", "clearSource", undefined, { primary: true })}${button("Switch to the direct plan", "setStrategy", "direct")}</p>`;
 }
 
 /** For all changes, including those of version files, which belong to no entry of the list. */
@@ -496,7 +537,7 @@ function renderFinding(
       <p>${rule.description}</p>
       <p><strong>What to do:</strong> ${rule.transformation.guidance}</p>
       ${solutions.map((item) => html`<p><strong>Known solution:</strong> ${item}</p>`)}
-      ${answer && html`<p><strong>Answer from Claude:</strong> ${answer.note ?? (answer.mark === "person" ? "A person has to decide." : "Done.")}${isOutdated(finding, answer) && ` ${plural(answer.changedFiles.length, "file")} changed since, so check again.`}</p>`}
+      ${answer && answer.mark !== "reviewed" && html`<p><strong>Answer from Claude:</strong> ${answer.note ?? (answer.mark === "person" ? "A person has to decide." : "Done.")}${isOutdated(finding, answer) && ` ${plural(answer.changedFiles.length, "file")} changed since, so check again.`}</p>`}
       ${
         evidence.length > 0
           ? html`<p><strong>Evidence:</strong></p><ul>${evidence
@@ -520,13 +561,23 @@ function renderFinding(
         (reference, index) => html`${index > 0 && ", "}${reference}`,
       )}</p>
     </div></details><div class="actions">${
-    answer && !isOutdated(finding, answer) && proposed.length === 0
-      ? html`<span class="muted">${answer.mark === "person" ? "For you to decide" : "Answered by Claude"}</span>`
-      : renderFindingActions(finding, proposed, task, stage)
+    answer?.mark === "reviewed" && proposed.length === 0
+      ? html`<span class="muted">Reviewed by you</span>${button("Open again", "markReviewed", { ruleIds: [rule.id], reopen: true }, { title: `Open again: ${plain(rule.title)}` })}`
+      : answer && !isOutdated(finding, answer) && proposed.length === 0
+        ? html`<span class="muted">${answer.mark === "person" ? "For you to decide" : "Answered by Claude"}</span>`
+        : renderFindingActions(finding, proposed, task, stage)
   }${
+    answer?.mark !== "reviewed" &&
     status !== "not-found" &&
     !isAutomatic(finding, proposed) &&
     button("Claude", "claude", { ruleId: rule.id, ...(path === undefined ? {} : { path }) }, { title: `Fix with Claude: ${plain(rule.title)}` })
+  }${
+    // The same entries as "Mark … as reviewed": a review is kept for the versions of the first stage.
+    status === "review" &&
+    stage === 1 &&
+    proposed.length === 0 &&
+    answer?.mark !== "reviewed" &&
+    button("Reviewed", "markReviewed", { ruleIds: [rule.id] }, { title: `Mark as reviewed: ${plain(rule.title)}` })
   }</div></li>`;
 }
 

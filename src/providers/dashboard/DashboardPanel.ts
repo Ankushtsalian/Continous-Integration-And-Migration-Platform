@@ -31,6 +31,7 @@ const COMMANDS: Readonly<Record<string, string>> = {
   packageTask: "cimp.preparePackageTask",
   claude: "cimp.fixWithClaude",
   saveFixes: "cimp.saveLearnedFixes",
+  markReviewed: "cimp.markReviewed",
   apply: "cimp.applyApprovedChanges",
   validate: "cimp.validateProject",
   checkBefore: "cimp.checkBeforeMigration",
@@ -193,7 +194,8 @@ export class DashboardPanel implements vscode.Disposable {
 
 /** Only the two bundled files can load. There is no inline code, and no connection is possible. */
 function createPage(source: string, style: string, script: string): string {
-  const sections = ["header", "progress", "overview", "scan", "impact", "findings", "changes", "plan", "validation", "history", "evidence", "rules"];
+  // Summary first, then the work in the order it is done (filter, review, apply, validate), then what is only looked up.
+  const sections = ["header", "progress", "overview", "impact", "scan", "findings", "changes", "validation", "plan", "history", "evidence", "rules"];
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

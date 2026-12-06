@@ -245,6 +245,11 @@
         "category": "CIMP"
       },
       {
+        "command": "cimp.markReviewed",
+        "title": "Mark Entries as Reviewed",
+        "category": "CIMP"
+      },
+      {
         "command": "cimp.selectTeamRulesFolder",
         "title": "Select Team Rules Folder",
         "category": "CIMP"
@@ -422,6 +427,10 @@
         {
           "command": "cimp.saveLearnedFixes",
           "when": "cimp.hasAnalysis"
+        },
+        {
+          "command": "cimp.markReviewed",
+          "when": "false"
         }
       ],
       "explorer/context": [

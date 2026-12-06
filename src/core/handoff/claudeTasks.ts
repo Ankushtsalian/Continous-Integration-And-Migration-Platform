@@ -79,7 +79,10 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
     ? []
     : stage.findings.flatMap((finding) => {
         const answer = answerFor(state, finding);
-        return finding.status !== "not-found" && answer && !isOutdated(finding, answer) ? [{ id: finding.rule.id, answer }] : [];
+        // A person's review stays in its own file, so a newer list cannot turn it into an answer of Claude.
+        return finding.status !== "not-found" && answer && answer.mark !== "reviewed" && !isOutdated(finding, answer)
+          ? [{ id: finding.rule.id, answer }]
+          : [];
       });
   const lines = [
     `<!-- cimp-tasks scope=${single ? "all" : "manual"}${path === undefined ? "" : ` path=${encodeURIComponent(path)}`} -->`,
@@ -139,7 +142,7 @@ export function answerFor(state: MigrationSessionState, { rule, status }: Findin
   const stage = state.planning.status === "ready" ? state.planning.plans[state.planning.selected].stages[0] : undefined;
   // What works up to Node.js 25 also works at the stop at 16, so a wider list answers a narrower one.
   const answer = stage && (state.answers.get(rule.id) ?? []).find(({ versions }) => covers(versions, stage));
-  return answer && (answer.mark === "person" || status !== "affected") ? answer : undefined;
+  return answer && (answer.mark !== "done" || status !== "affected") ? answer : undefined;
 }
 
 const VERSIONS = /^Node\.js (\S+) to (\S+)$/;

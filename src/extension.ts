@@ -24,6 +24,7 @@ import {
 } from "./commands/execution";
 import { LessonKeeper } from "./commands/learn";
 import { preparePackageTask } from "./commands/packageTasks";
+import { markReviewed } from "./commands/review";
 import { selectMigrationScope, selectMigrationStrategy } from "./commands/planOptions";
 import { importRulePacks, removeRulePack, type RuleUser } from "./commands/rulePacks";
 import { scanFileOrFolder } from "./commands/scanPath";
@@ -222,6 +223,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
       ),
     ),
     registerCommand("cimp.saveLearnedFixes", () => lessons.review()),
+    registerCommand("cimp.markReviewed", (input?: unknown) => markReviewed(session, logger, input)),
     registerCommand("cimp.applyApprovedChanges", () => applyApprovedChanges(session)),
     registerCommand("cimp.rollbackMigration", (input?: unknown) => rollbackMigration(session, input)),
     registerCommand("cimp.rollbackFile", (input?: unknown) => rollbackMigration(session, input)),

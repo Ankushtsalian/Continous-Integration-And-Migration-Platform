@@ -10,6 +10,8 @@ export const GUIDE_FILE = "lessons.md";
 /** Reusable fixes that the assistant writes down. See `readLessons`. */
 export const LEARNED_FILE = "learned.json";
 const LIST = /^tasks(?:-[\w.-]+)?\.md$/;
+/** What a person closed in the dashboard. In the format of a task list, but never handed to an assistant. */
+const REVIEWED = /^reviewed-[\w.-]+\.md$/;
 const HEADING = /^# (Node\.js .+?): \d+ tasks?$/m;
 const ANSWER = /^- \[([xX!])\] T\d+ `([^`]+)`(.*)$/gm;
 const MAX_NOTE = 200;
@@ -69,13 +71,13 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
   if (folder === undefined) {
     return new Map();
   }
-  const lists: { text: string; writtenAt: number; done?: DoneSnapshot }[] = [];
-  for (const name of (await namesIn(folder)).filter((item) => LIST.test(item))) {
+  const lists: { text: string; writtenAt: number; done?: DoneSnapshot; byPerson: boolean }[] = [];
+  for (const name of (await namesIn(folder)).filter((item) => LIST.test(item) || REVIEWED.test(item))) {
     const text = await readTaskFile(folder, name);
     const writtenAt = await changedAt(path.join(folder, name));
     if (text !== undefined && writtenAt !== undefined) {
       const done = readSnapshot(await readTaskFile(folder, doneFile(name)));
-      lists.push({ text, writtenAt, ...(done ? { done } : {}) });
+      lists.push({ text, writtenAt, byPerson: REVIEWED.test(name), ...(done ? { done } : {}) });
     }
   }
   if (lists.length === 0) {
@@ -103,22 +105,37 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
   };
   const answers = new Map<string, TaskAnswer[]>();
   // Newer answers come first, and replace older ones for the same versions.
-  for (const { text, writtenAt, done } of lists.sort((left, right) => left.writtenAt - right.writtenAt)) {
+  // A person's review is applied last: it closes an entry whatever an assistant said about it.
+  const order = (list: (typeof lists)[number]): number => (list.byPerson ? Infinity : list.writtenAt);
+  for (const list of lists.sort((left, right) => order(left) - order(right))) {
+    const { text, writtenAt, done, byPerson } = list;
     const versions = HEADING.exec(text)?.[1];
     if (versions === undefined) {
       continue;
     }
-    const changedFiles = await changedSince(writtenAt, done);
+    const changedFiles = byPerson ? [] : await changedSince(writtenAt, done);
     for (const [, box, id, rest] of text.matchAll(ANSWER)) {
-      if (id !== undefined) {
+      if (id !== undefined && !(byPerson && box === "!")) {
         const note = noteIn(rest ?? "");
-        const answer: TaskAnswer = { mark: box === "!" ? "person" : "done", versions, changedFiles, ...(note === "" ? {} : { note }) };
+        const mark = byPerson ? "reviewed" : box === "!" ? "person" : "done";
+        const answer: TaskAnswer = { mark, versions, changedFiles, ...(note === "" ? {} : { note }) };
         answers.set(id, [answer, ...(answers.get(id) ?? []).filter((item) => item.versions !== versions)]);
       }
     }
   }
   return answers;
 }
+
+/** The ids that a person closed in a file of `reviewedFile`. */
+export function reviewedIds(text: string): string[] {
+  return [...text.matchAll(ANSWER)].flatMap(([, box, id]) => (box !== "!" && id !== undefined ? [id] : []));
+}
+
+/** The file in which a person closes entries for one version pair, such as `Node.js 14 to 24`. */
+export function reviewedFile(versions: string): string {
+  return `reviewed-${versions.replace(/^Node\.js /, "").replace(/ /g, "-").replace(/[^\w.-]/g, "_")}.md`;
+}
+
 
 /** The text of a file in the folder of a project, or undefined if there is none. */
 export async function readTaskFile(folder: string, name: string): Promise<string | undefined> {

@@ -1,8 +1,8 @@
 import { realpath } from "node:fs/promises";
 import path from "node:path";
-import { createFolder, replaceFile } from "../../utils/atomicFile";
+import { createFolder, removeFile, replaceFile } from "../../utils/atomicFile";
 import { isWithin } from "../workspace/WorkspaceReader";
-import { GUIDE_FILE } from "./answers";
+import { GUIDE_FILE, readTaskFile, reviewedFile, reviewedIds } from "./answers";
 import { LESSON_GUIDE } from "./lessonGuide";
 import { CHECK_FILE, type TaskList } from "./claudeTasks";
 
@@ -55,4 +55,38 @@ if (result.error) {
 }
 process.exitCode = result.status === null ? 2 : result.status;
 `;
+}
+
+/**
+ * Marks rules as reviewed by a person for one version pair, or opens them again.
+ * Kept in the team folder, so that the team sees the same decisions.
+ */
+export async function writeReviewed(folder: string, versions: string, ruleIds: readonly string[], reopen: boolean): Promise<number> {
+  const name = reviewedFile(versions);
+  const before = (await readTaskFile(folder, name)) ?? "";
+  const kept = new Set(reviewedIds(before));
+  for (const id of ruleIds) {
+    if (reopen) {
+      kept.delete(id);
+    } else {
+      kept.add(id);
+    }
+  }
+  const ids = [...kept].sort();
+  const file = path.join(folder, name);
+  if (ids.length === 0) {
+    await removeFile(file);
+    return 0;
+  }
+  const content = [
+    `# ${versions}: ${ids.length === 1 ? "1 task" : `${ids.length} tasks`}`,
+    "",
+    "Reviewed by a person in the CIMP dashboard. CIMP reads this file; it is not a task list for an assistant.",
+    "",
+    ...ids.map((id, index) => `- [x] T${index + 1} \`${id.replace(/[`\s]/g, "")}\` (Reviewed by a person)`),
+    "",
+  ].join("\n");
+  await createFolder(folder);
+  await replaceFile(file, new TextEncoder().encode(content));
+  return ids.length;
 }
