@@ -231,7 +231,7 @@ function renderProgress(state: MigrationSessionState): Markup {
   const results = state.validation?.results;
   const failed = results?.filter((item) => item.status === "failed").length;
   const added = results?.filter((item) => item.comparison === "new-failure").length ?? 0;
-  const steps: readonly { title: string; detail: string; done: boolean }[] = [
+  const steps: readonly { title: string; detail: string; done: boolean; failed?: boolean }[] = [
     { title: "Analyze", detail: `${plural(state.metadata.scannedFileCount, "file")} seen`, done: true },
     {
       title: "Plan",
@@ -252,13 +252,33 @@ function renderProgress(state: MigrationSessionState): Markup {
       title: "Validate",
       detail: failed === undefined ? "not validated" : failed > 0 ? `${failed} failed${state.validation?.comparedWith === undefined ? "" : `, ${added} new`}` : "no check failed",
       done: failed === 0,
+      failed: failed !== undefined && failed > 0,
     },
   ];
-  return html`<h2 class="hidden">Progress</h2><ol class="steps">${steps.map(
-    ({ title, detail, done }) =>
-      html`<li class="${done ? "done" : "open"}"><span class="mark" aria-hidden="true">${done ? "✓" : ""}</span><span><strong>${title}</strong>${done && html`<span class="hidden"> (done)</span>`}<br><span class="muted">${detail}</span></span></li>`,
-  )}</ol>`;
+  // The first step that is not done is what to do next.
+  const next = steps.findIndex((step) => !step.done);
+  const stateOf = ({ done, failed: hasFailed }: (typeof steps)[number], index: number): { tone: string; mark: string; text: string } =>
+    done
+      ? { tone: "done", mark: "✓", text: "done" }
+      : hasFailed
+        ? { tone: "failed", mark: "✕", text: "failed" }
+        : index === next
+          ? { tone: "current", mark: String(index + 1), text: "next" }
+          : { tone: "open", mark: String(index + 1), text: "to do" };
+  return html`<h2 class="hidden">Progress</h2><ol class="steps">${steps.map((step, index) => {
+    const { tone, mark, text } = stateOf(step, index);
+    return html`<li class="${tone}"><span class="mark" aria-hidden="true">${mark}</span><span><strong>${step.title}</strong>${
+      tone === "current" ? html` <span class="step-tag">next</span>` : html`<span class="hidden"> (${text})</span>`
+    }<br><span class="muted">${step.detail}</span></span></li>`;
+  })}</ol>`;
 }
+
+/** Colors that go with the overall risk. The pill always says it in words too. */
+const RISK_LOOK = {
+  high: { tone: "affected", icon: "✕", label: "High risk" },
+  medium: { tone: "review", icon: "!", label: "Medium risk" },
+  low: { tone: "not-found", icon: "✓", label: "Low risk" },
+} as const;
 
 function renderOverview(state: MigrationSessionState, plan: MigrationPlan | undefined): Markup {
   if (!plan) {
@@ -266,26 +286,32 @@ function renderOverview(state: MigrationSessionState, plan: MigrationPlan | unde
   }
   const { summary } = plan;
   const dependencies = plan.stages.at(-1)?.dependencies;
-  const tiles: readonly { label: string; value: string | number; detail: string }[] = [
-    { label: "Overall risk", value: plan.risk[0]?.toUpperCase() + plan.risk.slice(1), detail: "from open breaking changes and packages" },
-    { label: "Open breaking changes", value: summary.openBreaking, detail: `${summary.affected} changes found in this project` },
-    { label: "Affected files", value: plan.affectedFiles.length, detail: "code and configuration" },
+  const look = RISK_LOOK[plan.risk];
+  // Each tile has a color of its own, so that it is found again at a glance. Only the risk tile shows a status.
+  const tiles: readonly { label: string; value: string | number; detail: string; tone: string }[] = [
+    { label: "Overall risk", value: plan.risk[0]?.toUpperCase() + plan.risk.slice(1), detail: "from open breaking changes and packages", tone: `tone-${look.tone}` },
+    { label: "Open breaking changes", value: summary.openBreaking, detail: `${summary.affected} changes found in this project`, tone: "kind-breaking" },
+    { label: "Affected files", value: plan.affectedFiles.length, detail: "code and configuration", tone: "kind-files" },
     {
       label: "Automatic changes",
       value: reviewedChanges(state).length,
       detail: `${summary.manualCodeTasks} more places to change by hand`,
+      tone: "kind-automatic",
     },
     {
       label: "Packages that exclude the target",
       value: dependencies?.excluded.length ?? "–",
       detail: dependencies ? `${dependencies.counts.unknown} do not say` : "not in the scope",
+      tone: "kind-packages",
     },
   ];
-  return html`<h2>Compatibility: Node.js ${plan.source.text} to ${plan.target.text}</h2>
+  return html`<div class="card tone-${look.tone}">
+    <div class="card-head"><h2>Compatibility: Node.js ${plan.source.text} to ${plan.target.text}</h2>
+      <span class="pill tone-${look.tone}"><span aria-hidden="true">${look.icon}</span> ${look.label}</span></div>
     <dl class="tiles">${tiles.map(
-      ({ label, value, detail }) =>
-        html`<div><dt>${label}</dt><dd class="value">${value}</dd><dd class="muted">${detail}</dd></div>`,
-    )}</dl>`;
+      ({ label, value, detail, tone }) =>
+        html`<div class="${tone}"><dt>${label}</dt><dd class="value">${value}</dd><dd class="muted">${detail}</dd></div>`,
+    )}</dl></div>`;
 }
 
 function renderImpact(plan: MigrationPlan, filter: DashboardFilter): Markup {

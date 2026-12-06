@@ -235,18 +235,58 @@ td.buttons button {
 }
 
 .steps li {
+  --tone: var(--not-checked);
+  align-items: flex-start;
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--line));
+  border-radius: 8px;
+  border-top: 4px solid var(--tone);
   display: flex;
   flex: 1 1 150px;
-  gap: 8px;
+  gap: 10px;
+  padding: 10px 12px;
 }
+
+.steps .done {
+  --tone: var(--not-found);
+}
+
+.steps .failed {
+  --tone: var(--affected);
+}
+
+/* The step to do next stands out in the theme's own accent color. */
+.steps .current {
+  --tone: var(--vscode-focusBorder, #0078d4);
+  background: color-mix(in srgb, var(--tone) 14%, var(--surface));
+  box-shadow: 0 0 0 1px var(--tone);
+}
+
 
 .steps .mark {
-  border: 1px solid var(--muted);
+  border: 1px solid var(--tone);
+  color: var(--vscode-foreground);
+  font-size: 0.85em;
+  font-weight: 600;
 }
 
-.steps .done .mark {
-  background: var(--not-found);
-  border-color: var(--not-found);
+.steps .done .mark,
+.steps .failed .mark,
+.steps .current .mark {
+  background: var(--tone);
+  border-color: var(--tone);
+  color: #fff;
+}
+
+.step-tag {
+  background: var(--tone);
+  border-radius: 999px;
+  color: #fff;
+  font-size: 0.75em;
+  font-weight: 600;
+  margin-left: 4px;
+  padding: 1px 8px;
+  text-transform: uppercase;
 }
 
 /* Numbers */
@@ -272,6 +312,124 @@ td.buttons button {
   font-size: 1.9em;
   font-weight: 600;
   line-height: 1.3;
+}
+
+/* The compatibility card: tinted by the overall risk, which the pill also names. */
+
+.card {
+  --tone: var(--not-checked);
+  background: color-mix(in srgb, var(--tone) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--line));
+  border-left: 5px solid var(--tone);
+  border-radius: 8px;
+  padding: 16px 18px;
+}
+
+/* Own names: .affected and the others fill status marks with solid color. */
+.tone-affected {
+  --tone: var(--affected);
+}
+
+.tone-review {
+  --tone: var(--review);
+}
+
+.tone-not-found {
+  --tone: var(--not-found);
+}
+
+.tone-not-checked {
+  --tone: var(--not-checked);
+}
+
+.card-head {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.card-head h2 {
+  margin: 0;
+}
+
+.pill {
+  background: color-mix(in srgb, var(--tone) 18%, transparent);
+  border: 1px solid var(--tone);
+  border-radius: 999px;
+  font-weight: 600;
+  padding: 2px 12px;
+  white-space: nowrap;
+}
+
+/* A color for each tile, so that it is found again at a glance. */
+.tiles .kind-breaking {
+  --tone: #e5534b;
+}
+
+.tiles .kind-files {
+  --tone: #3b82f6;
+}
+
+.tiles .kind-automatic {
+  --tone: #14b8a6;
+}
+
+.tiles .kind-packages {
+  --tone: #a371f7;
+}
+
+.card .tiles div {
+  background: color-mix(in srgb, var(--tone, var(--line)) 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tone, var(--line)) 45%, transparent);
+  border-top: 4px solid var(--tone, var(--line));
+}
+
+/*
+ * Text on colored cards does not follow the theme, whose text can be too dim on a tint:
+ * white on dark themes, near black on light ones. VS Code marks the page with the theme kind.
+ */
+:root {
+  --on-tint: #ffffff;
+  --on-tint-muted: rgba(255, 255, 255, 0.78);
+}
+
+body.vscode-light,
+body.vscode-high-contrast-light {
+  --on-tint: #1b1b1b;
+  --on-tint-muted: rgba(0, 0, 0, 0.72);
+}
+
+.card,
+.steps li {
+  color: var(--on-tint);
+}
+
+.card .muted,
+.steps li .muted {
+  color: var(--on-tint-muted);
+}
+
+.card .tiles div {
+  background: color-mix(in srgb, var(--tone, var(--line)) 24%, var(--surface));
+}
+
+body.vscode-light .card .tiles div {
+  background: color-mix(in srgb, var(--tone, var(--line)) 14%, var(--surface));
+}
+
+.card .tiles dt {
+  font-weight: 600;
+}
+
+.card .tiles .value {
+  color: var(--on-tint);
+}
+
+.pill {
+  color: var(--on-tint);
 }
 
 .number,

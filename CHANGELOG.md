@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 (2026-12-06)
 
 ### New
 
@@ -9,6 +9,12 @@
   - CIMP runs single files with Jest, Vitest, Mocha or the Node.js test runner, whichever the package's `test` script names or has installed. Tests run on the target Node.js version only.
   - After Auto-fix and in **Review Claude's Changes**, a **Test Changed Files** button runs them right away. The command is also in the Command Palette as **CIMP: Run Tests of Changed Files**, and in **Validate Project** as an optional check.
   - Failing test files go to Claude: the task list gets a **Failing tests** section. Before it prints DONE, Claude's check runs those tests again, together with the tests of every file Claude changed. It prints a `TEST FAILED` line with the command that shows why, until they pass.
+
+### Improved
+
+- **Easier to read dashboard.** The Compatibility section is a card tinted by the overall risk, with a risk pill next to its title, and each of its boxes has a color of its own. The progress steps are colored cards: green when done, red when validation failed, and the next step highlighted with a **Next** tag.
+- **Test notifications at the top.** The prompts after Auto-fix and in **Review Claude's Changes**, and the results of the tests of changed files, open as dialogs at the top of the window instead of in the corner.
+- When the target runtime is not installed, the **Tests of changed files** section says which version to install and no longer shows a check that could not run as the last run.
 
 ### Fixed
 

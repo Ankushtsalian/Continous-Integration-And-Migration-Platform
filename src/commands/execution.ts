@@ -77,6 +77,7 @@ async function apply(
     if (run.status === "applied") {
       const next = await vscode.window.showInformationMessage(
         `CIMP changed ${run.files.length} files.`,
+        { modal: true, detail: `"${TEST_CHANGED}" runs only the tests that load them.` },
         TEST_CHANGED,
         "Validate Project",
         "Roll Back",
@@ -325,6 +326,7 @@ export async function reviewHandover(session: MigrationSession): Promise<void> {
   ]);
   const choice = await vscode.window.showInformationMessage(
     `${run.files.length} files changed and ${created.length} are new since the handover to Claude.`,
+    { modal: true, detail: `"${TEST_CHANGED}" runs only the tests that load them.` },
     TEST_CHANGED,
     "Validate Project",
     ...(run.status === "open" ? ["Keep Changes"] : []),
@@ -438,19 +440,23 @@ export async function runChangedTests(session: MigrationSession, output: vscode.
     const ran = results.filter((item) => item.durationMs !== undefined);
     if (ran.length === 0) {
       const [first] = results;
-      void vscode.window.showInformationMessage(`No test ran. ${first?.detail ?? "Select a target version first."}`);
+      void vscode.window.showInformationMessage("No test ran.", { modal: true, detail: first?.detail ?? "Select a target version first." });
       return;
     }
     const failed = ran.flatMap((item) => (item.status === "failed" ? (item.problems ?? []) : []));
     if (failed.length === 0) {
-      void vscode.window.showInformationMessage(ran.map((item) => item.detail).join(" "));
+      void vscode.window.showInformationMessage("The tests of the changed files passed.", { modal: true, detail: ran.map((item) => item.detail).join("\n") });
       return;
     }
     const choice = await vscode.window.showWarningMessage(
-      `${failed.length} test ${failed.length === 1 ? "file fails" : "files fail"} after the changes: ${failed
-        .slice(0, 5)
-        .map((item) => item.file)
-        .join(", ")}${failed.length > 5 ? " and others" : ""}.`,
+      `${failed.length} test ${failed.length === 1 ? "file fails" : "files fail"} after the changes.`,
+      {
+        modal: true,
+        detail: `${failed
+          .slice(0, 15)
+          .map((item) => item.file)
+          .join("\n")}${failed.length > 15 ? `\nand ${failed.length - 15} more` : ""}\n\nClaude's check runs them again until they pass.`,
+      },
       "Fix with Claude",
       "Show Output",
     );
