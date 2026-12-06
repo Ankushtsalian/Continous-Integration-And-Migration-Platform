@@ -688,3 +688,30 @@ code {
     forced-color-adjust: none;
   }
 }
+
+/* Headings and titles: bright on dark themes, near black on light ones, whatever the theme's text is. */
+
+h1,
+h2,
+h3,
+th,
+summary .title,
+dt {
+  color: var(--on-tint);
+}
+
+main > section > h2:not(.hidden),
+.card-head h2 {
+  border-left: 4px solid var(--vscode-focusBorder, #0078d4);
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  padding-left: 10px;
+}
+
+h3 {
+  font-size: 1.05em;
+}
+
+th {
+  font-weight: 600;
+}

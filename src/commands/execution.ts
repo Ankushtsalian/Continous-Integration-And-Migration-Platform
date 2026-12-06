@@ -376,6 +376,7 @@ export async function checkBeforeMigration(
       results.length === 0
         ? "No check ran, so there is nothing to compare with later."
         : `${results.length} checks ran on Node.js ${state.baseline?.runtime ?? "(another version)"}, and ${failed} failed. CIMP compares later validations with this.`,
+      { modal: true },
     );
   });
 }
@@ -394,8 +395,8 @@ export async function validateProject(
     const run = added > 0 ? runs.find((item) => item.files.some((file) => !file.restored)) : undefined;
     const actions = ["Show Report", "Show Output", ...(run ? ["Roll Back"] : [])];
     const choice = await (failed > 0
-      ? vscode.window.showWarningMessage(message, ...actions)
-      : vscode.window.showInformationMessage(message, ...actions));
+      ? vscode.window.showWarningMessage(message, { modal: true }, ...actions)
+      : vscode.window.showInformationMessage(message, { modal: true }, ...actions));
     if (choice === "Show Report") {
       await vscode.commands.executeCommand("cimp.showValidationReport");
     } else if (choice === "Show Output") {
