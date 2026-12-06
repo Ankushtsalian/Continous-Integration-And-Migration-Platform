@@ -194,3 +194,21 @@ test("runtime flags keep names and drop values", () => {
     assert.deepEqual(findRuntimeFlags(command), expected, command);
   }
 });
+
+test("commands of node itself are found after its options, and scripts are not commands", () => {
+  const { findNodeCommands } = require("../../out/configuration/runtime-config/runtimeFlags.js");
+  const cases = [
+    ["node debug app.js", ["debug"]],
+    ["node --inspect-port=9230 debug app.js", ["debug"]],
+    ["node -r ./setup.js debug app.js", ["debug"]],
+    ['["node","debug","app.js"]', ["debug"]],
+    ["npm run build && node inspect app.js", ["inspect"]],
+    ["node app.js debug", []],
+    ["node ./debug", []],
+    ["node -e 'debug()'", []],
+    ["nodemon debug", []],
+  ];
+  for (const [command, expected] of cases) {
+    assert.deepEqual(findNodeCommands(command), expected, command);
+  }
+});

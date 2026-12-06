@@ -267,7 +267,7 @@
       },
       {
         "command": "cimp.getTeamRules",
-        "title": "Get Team Rules",
+        "title": "Get Team Rules Now",
         "category": "CIMP"
       }
     ],

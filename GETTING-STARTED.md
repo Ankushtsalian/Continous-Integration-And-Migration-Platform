@@ -13,11 +13,11 @@ CIMP moves a Node.js project from its current Node.js version to the version you
 
 ## Part 1: Install
 
-You need VS Code 1.90 or later and the file `cimp-0.16.0.vsix`.
+You need VS Code 1.90 or later and the file `cimp-<version>.vsix`, for example `cimp-0.18.0.vsix`.
 
 1. In VS Code, open the **Extensions** view (`Ctrl+Shift+X`).
 2. Select the **...** menu at the top of that view, then **Install from VSIX...**.
-3. Choose `cimp-0.16.0.vsix`.
+3. Choose the `.vsix` file.
 4. If VS Code asks you to reload, do it.
 
 You now see a **CIMP** icon in the bar on the far left.
@@ -68,11 +68,15 @@ No file has changed yet.
 1. Select **Auto-fix all (6)**.
 2. Read the list of files and select **Fix Now**.
 
-**You see:** a message that CIMP changed 4 files.
+**You see:** a message that CIMP changed 4 files, with the buttons **Test Changed Files**, **Validate Project** and **Roll Back**.
 
 ### Step 7: Check the result
 
-1. Select **Validate again** under **Validation**, then **OK**.
+1. Select **Test Changed Files**. CIMP runs only the test files that load the 4 changed files.
+
+   **You see:** the section **Tests of changed files** in the dashboard, with the changed files, their tests and the result.
+
+2. Select **Validate again** under **Validation**, then **OK**.
 
 **You see:** **Tests: Passed**.
 
@@ -164,7 +168,7 @@ You need Claude Code, as a VS Code extension or in the terminal, and a team fold
 3. The first time, CIMP explains what happens. Select **Continue**.
 4. Claude Code opens with a short prompt. If VS Code asks whether to open the link, allow it. Press **Enter** to start.
 5. Claude works through the list, and checks itself with `node ".../check.cjs"` in the team folder until it prints `DONE`. The list is outside your project, so allow Claude to use that folder and that command when it asks.
-6. Select **Review Claude's changes** in the dashboard. CIMP saved your files before the handover, so it shows every difference, and you can **Validate Project**, **Keep Changes** or **Roll Back**. Until you decide, your own edits count as part of it.
+6. Select **Review Claude's changes** in the dashboard. CIMP saved your files before the handover, so it shows every difference, and you can **Test Changed Files**, **Validate Project**, **Keep Changes** or **Roll Back**. Until you decide, your own edits count as part of it.
 7. CIMP saves the fixes that Claude wrote down, puts them into the team folder for everyone, and says so. If the dashboard has the button **Save ... fixes from Claude**, select it: those fixes came from somewhere else, so CIMP asks first.
 8. Validate the project.
 
@@ -172,11 +176,23 @@ Claude sends the code it reads to Anthropic and uses your Claude plan. CIMP itse
 
 CIMP remembers the work, so that you do not pay for it twice:
 
-- **Fixes** become rules. **Auto-fix** then does them in every project, without Claude. If a fix needs several lines, CIMP adds a small function to the file. Learned fixes count as high risk, so the question before Auto-fix names them. After one passed the tests in 3 migrations, it counts as medium risk in files that your tests load.
+- **Fixes** become rules, but only with evidence. CIMP runs each fix on Claude's `before` example and expects exactly `after`. It also makes its own variants in which the same code is not the Node.js API (a file of the project, a local variable, a comment), and refuses a fix that changes them. **Auto-fix** then does them in every project, without Claude. If a fix needs several lines, CIMP adds a small function to the file. Learned fixes count as high risk, so the question before Auto-fix names them. After one passed the tests in 3 migrations, it counts as medium risk in files that your tests load.
 - **Fixes that differ in each place** become a short description, which the next task list contains as "Known solution". CIMP cannot test these.
 - **Answers** such as "not used" are kept for this project. If files change, Claude looks only at those files. The dashboard shows **Answered by Claude** or **For you to decide**.
 
 **Learned from Claude** under **Rule packs** lists everything that is saved. To forget one, run **CIMP: Remove Rule Pack**.
+
+If tests fail after **Auto-fix**, the next task list for Claude has a section **Failing tests**. Before Claude's check prints `DONE`, it runs those tests again, together with the tests of every file that Claude changed, and prints a `TEST FAILED` line with the command that shows why.
+
+#### Close entries that you have reviewed
+
+Entries marked **Needs your review** stay open until you close them:
+
+1. Read the entry, then select **Reviewed** on it. Or select **Mark N as reviewed** under the Claude button, check the list, and confirm. That closes all open review entries of the current stage.
+2. A closed entry shows **Reviewed by you**. It no longer goes to Claude.
+3. Select **Open again** if you change your mind. Claude's earlier answer comes back.
+
+Reviews are kept in the team folder, next to Claude's task lists, so your team sees the same decisions. They stay closed when the code changes.
 
 ### Step 5: Review and approve
 
@@ -207,6 +223,8 @@ If your project has tests or a build, the question has the button **Check First*
 ### Step 8: Validate
 
 Select **Validate project** and choose the checks. Your build and test scripts run as they would in a terminal. If something fails that did not fail before, CIMP offers to roll back.
+
+To check quickly, select **Run tests of changed files** in the section **Tests of changed files**, or run **CIMP: Run Tests of Changed Files**. It runs only the test files that load a changed file. **Validate Project** also offers it as a check.
 
 | Result | Meaning |
 | --- | --- |
@@ -255,6 +273,8 @@ You can also add rules about your own libraries, and share them and the fixes fr
 | "Save or revert these files first" | Save your open files and try again |
 | A preview or apply is refused | The file changed since the analysis. Select **Refresh analysis** and review it again |
 | Tests are "Not available" | The target Node.js version is not installed, or `package.json` has no `test` script |
+| **Tests of changed files** finds no tests | No test file loads the changed files through `import` or `require`, or the project uses a runner other than Jest, Vitest, Mocha or the Node.js test runner |
+| A rule pack or a fix from Claude is refused | Its fix has no example, gives other code than `after`, or changes code where the name is not the Node.js API. The message names the rule and the check. See [RULE-PACKS.md](RULE-PACKS.md#evidence-for-a-fix) |
 | Changes are missing for one package | Packages in folders named like `test`, `fixtures`, `examples` or `templates` are left out. Open such a folder on its own |
 | It says there is nothing to change automatically | Your code and version files already fit the target. What is left is npm work or a check that only you can do |
 | Your selections are gone | They are kept only until the window is closed or reloaded. The migration history stays |

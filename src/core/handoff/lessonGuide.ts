@@ -31,6 +31,8 @@ Choose the first form that works.
 4. Only \`rule\` and \`solution\`, at most 800 characters, if every place needs a different fix. Someone has to do that work again in each project.
 5. \`{ "rule": "...", "skip": "why" }\`, if there is nothing to reuse or another lesson covers it.
 
+Every fix needs evidence. Besides \`before\` and \`after\`, add \`"unchanged"\`: a list of up to 5 pieces of similar code that the fix must leave alone, such as a method with the same name on another object. CIMP also makes its own variants of \`before\`, in which the API is a file of the project, a local variable or a comment, and refuses a fix that changes any of them.
+
 \`rule\` is the id of the task. \`availableSince\` has the first releases with the replacement, one for each release line. Do not guess them.
 
 ## match

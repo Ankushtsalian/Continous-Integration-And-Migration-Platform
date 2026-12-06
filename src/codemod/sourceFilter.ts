@@ -25,6 +25,7 @@ export function createExportFilter(modules: ReadonlySet<string>): (text: string)
 export function createSourceFilter(rules: readonly SourceRule[]): (text: string) => boolean {
   const alone = new Set<string>();
   const byModule = new Map<string, Set<string>>();
+  let folderImports = false;
   const addMatch = (match: SourceMatch): void => {
     switch (match.kind) {
       case "member": {
@@ -44,6 +45,9 @@ export function createSourceFilter(rules: readonly SourceRule[]): (text: string)
       case "import-assertion":
         alone.add("assert");
         break;
+      case "folder-import":
+        folderImports = true;
+        break;
     }
   };
   rules.forEach((rule) => rule.patterns.forEach((pattern) => addMatch(pattern.match)));
@@ -51,7 +55,17 @@ export function createSourceFilter(rules: readonly SourceRule[]): (text: string)
   const anywhere = anyOf(alone);
   const members = [...byModule].map(([module, names]) => ({ module, names: anyOf(names) }));
   return (text) =>
-    anywhere.test(text) || members.some(({ module, names }) => text.includes(module) && names.test(text));
+    anywhere.test(text) ||
+    (folderImports && FOLDER_IMPORT_TEXT.test(text)) ||
+    members.some(({ module, names }) => text.includes(module) && names.test(text));
+}
+
+/** A quoted name of a package that ends with a slash, such as "pkg/lib/". Parsing decides whether it is imported. */
+const FOLDER_IMPORT_TEXT = /["'`][@#\w][^"'`\s]*\/["'`]/;
+
+/** A package or a subpath import, and not a file of the project, a URL or a built-in module. */
+export function isFolderImport(specifier: string): boolean {
+  return /^[@#\w][^\s:]*\/$/.test(specifier);
 }
 
 function anyOf(words: ReadonlySet<string>): RegExp {

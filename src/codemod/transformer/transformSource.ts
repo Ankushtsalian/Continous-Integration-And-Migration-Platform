@@ -6,13 +6,15 @@ import {
   builtinName,
   isName,
   NodeApiResolver,
+  outermost,
   unwrap,
   type ApiReference,
   type NamedBinding,
 } from "../parser/nodeApiResolver";
 import { lineOf, parseSource, type ParsedSource } from "../parser/sourceParser";
 import type { PassedOnReference } from "../moduleGraph";
-import { invocationOf, meetsCondition } from "./callConditions";
+import { isFolderImport } from "../sourceFilter";
+import { invocationOf, meetsCondition, meetsValueCondition } from "./callConditions";
 import type { RuleIndex } from "./ruleIndex";
 import { fixProperty } from "./callFixes";
 import { fixBinding, fixModule, fixReference, isInType } from "./createFix";
@@ -247,6 +249,10 @@ function findHits(
           // Named bindings are reported once with all uses, and variables where they are assigned.
           return !reference.binding && !reference.alias;
         }
+        if (match.use === "assign") {
+          const value = assignedValue(node);
+          return value !== undefined && (!match.when || meetsValueCondition(value, match.when, resolver));
+        }
         return (
           invocation !== undefined &&
           (match.use === "invoke" || ts.isCallExpression(invocation)) &&
@@ -309,6 +315,9 @@ function findHits(
           ({ fix }, context) =>
             fix?.action.kind === "module" ? fixModule(node, fix.action, context) : { reason: "" },
         );
+        if (isFolderImport(node.text)) {
+          report(rules.named("folder-import"), (match) => match.kind === "folder-import", node.text, [node], () => ({ reason: "" }));
+        }
       }
       report(
         rules.named("string", node.text),
@@ -422,6 +431,15 @@ function assertOption({ arguments: [, options] }: ts.CallExpression): ts.Identif
     ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? [property.name] : [],
   );
   return names.some((name) => name.text === "with") ? undefined : names.find((name) => name.text === "assert");
+}
+
+/** The value in `node = value`. Compound assignments such as `+=` keep a number a number. */
+function assignedValue(node: ts.Node): ts.Expression | undefined {
+  const target = outermost(node);
+  const { parent } = target;
+  return ts.isBinaryExpression(parent) && parent.left === target && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ? parent.right
+    : undefined;
 }
 
 function isMember(match: SourceMatch, reference: ApiReference): match is Extract<SourceMatch, { kind: "member" }> {

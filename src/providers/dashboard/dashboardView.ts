@@ -7,7 +7,7 @@ import { releaseImpact, uniqueFindings } from "../../core/reporting/releaseImpac
 import { COMPARISON_TEXT, STATUS_TEXT } from "../../core/reporting/validationReport";
 import { evidenceLabel } from "../../core/version-management/SourceVersionDetection";
 import type { MigrationRun, ValidationResult, ValidationStatus } from "../../models/execution";
-import { applicableChanges, canCheckBefore, changedSourceFiles, fixableChanges, openHandover, reviewedChanges, type MigrationSessionState } from "../../models/migration";
+import { applicableChanges, approvableChanges, canCheckBefore, changedSourceFiles, fixableChanges, openHandover, reviewedChanges, type MigrationSessionState } from "../../models/migration";
 import { PLAN_AREAS, type Finding, type FindingStatus, type MigrationPlan } from "../../models/migrationPlan";
 import type { RuleSeverity } from "../../models/migrationRule";
 import type { ReviewedChange } from "../../models/sourceAnalysis";
@@ -16,6 +16,7 @@ import { unique } from "../../utils/guards";
 import { relatedTests } from "../../validation/relatedTests";
 import type { VersionChoice } from "../versionChoices";
 import { html, type Markup } from "./html";
+import semver from "semver";
 
 /** Long lists would make the page slow. The sidebar and the reports have everything. */
 const MAX_FINDINGS = 150;
@@ -45,6 +46,8 @@ export interface DashboardInput {
   readonly scannedPath?: string;
   /** Through which the rules of a team are shared. */
   readonly teamFolder?: string;
+  /** The last automatic synchronization with the team folder. */
+  readonly teamSync?: { readonly at: number; readonly text: string; readonly failed: boolean; readonly pending: number };
 }
 
 const STATUSES: readonly { status: FindingStatus; label: string; icon: string }[] = [
@@ -84,7 +87,7 @@ export function renderDashboard(input: DashboardInput): DashboardSections {
     tests: state?.target ? renderChangedTests(state) : empty,
     validation: state?.target ? renderValidation(state) : empty,
     history: state ? renderHistory(state.runs) : empty,
-    rules: renderRules(importedPacks, input.teamFolder),
+    rules: renderRules(importedPacks, input.teamFolder, input.teamSync),
   };
   return Object.fromEntries(Object.entries(sections).map(([id, markup]) => [id, markup.toString()]));
 }
@@ -121,9 +124,12 @@ function plain(title: string): string {
   return title.replaceAll("`", "");
 }
 
+/** The dashboard heading spells the name out; everywhere else it is CIMP. */
+const PLATFORM_NAME = "Continuous Intelligence And Migration Platform";
+
 function renderHeader({ state, targets }: DashboardInput): Markup {
   if (!state) {
-    return html`<h1>CIMP: Node.js migration</h1>
+    return html`<h1>${PLATFORM_NAME}</h1>
       <p>Analyze the workspace to find out which Node.js version it uses. The analysis is local and reads files only.</p>
       <p>${button("Analyze workspace", "analyze", undefined, { primary: true })}</p>`;
   }
@@ -135,13 +141,15 @@ function renderHeader({ state, targets }: DashboardInput): Markup {
     none: state.detection.explanation,
   }[source.origin];
   const scope = planning.status === "ready" ? planning.plans[planning.selected].scope : undefined;
-  return html`<h1>${metadata.projectName}</h1>
+  return html`<h1>${PLATFORM_NAME}</h1>
+    <p class="project muted">Project: ${metadata.projectName}</p>
     <div class="versions">
       <div><span class="label">Source</span>
         <strong class="version">${source.version ? `Node.js ${source.version.text}` : "Not known"}</strong>
         <span class="muted">${origin}</span>
         <span class="buttons">${button("Change", "overrideSource", undefined, { title: "Change the source version" })}${
-          (source.origin === "override" || source.origin === "migration") && button(source.origin === "migration" ? "Continue from the new version" : "Use detected", "clearSource")
+          (source.origin === "override" || source.origin === "migration") &&
+          button(source.origin === "migration" ? continueLabel(state.detection.version?.text) : "Use detected", "clearSource")
         }</span></div>
       <form data-action="setTarget">
         <label class="label" for="target">Target</label>
@@ -355,14 +363,14 @@ function renderFindings(
   /** Set if the state is limited to it. */
   path: string | undefined,
 ): Markup {
-  const changes = reviewedChanges(state);
+  const changes = currentChanges(state);
   const changesOf = ({ usages = [] }: Finding): readonly ReviewedChange[] => {
     const ids = new Set(usages.map((usage) => usage.changeId));
     return changes.filter(({ change }) => ids.has(change.id));
   };
   const severities: readonly RuleSeverity[] = SEVERITY_FILTERS[filter.severity].severities;
   const order = (status: FindingStatus): number => STATUSES.findIndex((item) => item.status === status);
-  const findings = uniqueFindings(plan)
+  const findings = currentFindings(plan)
     .filter(({ rule, status }) => severities.includes(rule.severity) && !(filter.openOnly && status === "not-found"))
     .map((finding) => ({ finding, proposed: changesOf(finding) }))
     .sort(
@@ -387,13 +395,15 @@ function renderFindings(
     ${findings.length === 0 && html`<p>No change matches the filter.</p>`}
     ${
       changes.length > 0
-        ? html`<p>${plural(changes.length, "automatic change")} ready: ${state.codeChanges.length} in code and ${state.configurationChanges.length} in version files.</p>`
+        ? html`<p>${plural(changes.length, "automatic change")} ready: ${changes.length - state.configurationChanges.length} in code and ${state.configurationChanges.length} in version files.</p>`
         : html`<p>${
             state.runs.some((run) => run.status === "applied" && !run.author)
               ? "All automatic changes are applied."
               : "CIMP found no code or version file that it can change automatically."
           }</p>`
     }
+    ${renderStageScope(state)}
+    ${path === undefined && renderStageDone(state)}
     ${waiting > 0 && html`<p class="buttons">${button(`Save ${waiting === 1 ? "1 fix" : `${waiting} fixes`} from Claude`, "saveFixes", undefined, { primary: true })}<span class="muted">Not saved yet. Auto-fix can use them only after this</span></p>`}
     ${changes.length > 0 && renderReviewButtons(state, path !== undefined)}
     ${renderClaudeButton(state, path)}
@@ -406,13 +416,92 @@ function renderFindings(
     }`;
 }
 
+/** The first stage of a sequential plan, the only one that the dashboard shows and works on. */
+function sequentialStage({ planning }: MigrationSessionState): MigrationPlan["stages"][number] | undefined {
+  if (planning.status !== "ready") {
+    return undefined;
+  }
+  const { stages } = planning.plans[planning.selected];
+  return stages.length > 1 ? stages[0] : undefined;
+}
+
+/**
+ * A sequential plan shows the fixes of one version step at a time: those of a later step could
+ * break the version that the project moves to first. In a direct plan that is all of them.
+ */
+function currentFindings(plan: MigrationPlan): readonly Finding[] {
+  return plan.stages.length > 1 ? (plan.stages[0]?.findings ?? []) : uniqueFindings(plan);
+}
+
+/** The automatic changes of the current step. Those of later steps come when the project gets there. */
+function currentChanges(state: MigrationSessionState): readonly ReviewedChange[] {
+  return reviewedChanges(state).filter(({ waitsForStage }) => waitsForStage === undefined);
+}
+
+/** Says which step is shown, and what comes after it. */
+function renderStageScope(state: MigrationSessionState): Markup | false {
+  const stage = sequentialStage(state);
+  if (!stage || state.planning.status !== "ready") {
+    return false;
+  }
+  const stages = state.planning.plans[state.planning.selected].stages;
+  return html`<p class="notice">Sequential plan, step 1 of ${stages.length}: Node.js ${stage.from.text} to ${stage.to.text}. Only the fixes for this step are shown, and Auto-fix and Claude work on them only. Then: ${stages
+    .slice(1)
+    .map(({ to }) => `Node.js ${to.text}`)
+    .join(", ")}. Versions where nothing needs fixing are skipped.</p>`;
+}
+
+/**
+ * When Auto-fix and Claude have done everything for the current step, the next step is one
+ * click away. It starts at the next version that needs a fix, because the plan skips the others.
+ */
+function renderStageDone(state: MigrationSessionState): Markup | false {
+  const first = sequentialStage(state);
+  if (!first || state.planning.status !== "ready" || openHandover(state) || fixableChanges(currentChanges(state)).length > 0) {
+    return false;
+  }
+  // Searches for changes that CIMP cannot check are optional and most do not apply, so they do not hold the step.
+  const tasks = createTaskList(state);
+  if (tasks && tasks.count > tasks.searches) {
+    return false;
+  }
+  const next = state.planning.plans[state.planning.selected].stages[1];
+  if (!next) {
+    return false;
+  }
+  const open = next.findings.filter(({ status }) => status === "affected" || status === "review").length;
+  // After Auto-fix the version files name the new version; otherwise the plan is told where it stands.
+  const isApplied = state.source.origin === "migration" && state.detection.version?.text === first.to.text;
+  const label = `Continue: Node.js ${first.to.text} to ${next.to.text}`;
+  return html`<p class="notice">Step 1 is done: nothing is left to fix for Node.js ${first.to.text}. Test the project on that version, then continue. The next step${
+    open > 0 ? ` has ${plural(open, "change")} to fix` : " has nothing to fix"
+  }.${tasks ? ` Claude can still check ${plural(tasks.searches, "change")} that CIMP cannot check, but most do not apply.` : ""}</p>
+    <p class="buttons">${
+      isApplied
+        ? button(label, "clearSource", undefined, { primary: true, title: `Plan from Node.js ${first.to.text}, which the version files name now` })
+        : button(label, "overrideSource", first.to.text, { primary: true, title: `Plan from Node.js ${first.to.text}` })
+    }${button("Switch to the direct plan", "setStrategy", "direct")}</p>`;
+}
+
 /** Claude Code gets only what CIMP cannot change itself. */
 function renderClaudeButton(state: MigrationSessionState, path: string | undefined): Markup | false {
   const tasks = createTaskList(state, undefined, path);
   if (!tasks) {
-    return renderLaterStages(state) || (path === undefined && state.answers.size > 0 && html`<p>Nothing is left for Claude. Its answers are kept until the code changes.</p>`);
+    return !sequentialStage(state) && path === undefined && state.answers.size > 0 && html`<p>Nothing is left for Claude. Its answers are kept until the code changes.</p>`;
   }
-  return html`<p class="buttons">${button(`Fix ${plural(tasks.count, "open issue")} with Claude`, "claude", path === undefined ? undefined : { path }, { primary: true, title: "Prepare everything that needs attention for Claude Code" })}<span class="muted">Everything marked By hand${path !== undefined && " in the scanned path"}, and what needs your review. You start it in Claude Code</span></p>`;
+  const scope = sequentialStage(state) ? " of this step" : "";
+  const fixes = tasks.count - tasks.searches;
+  // A search is no fix: most changes that CIMP cannot check do not apply to the project.
+  const label =
+    fixes === 0
+      ? `Ask Claude to check ${plural(tasks.searches, "change")}${scope} that CIMP cannot check`
+      : `Fix ${plural(fixes, "open issue")}${scope} with Claude`;
+  const where = path === undefined ? "" : " in the scanned path";
+  const detail =
+    fixes === 0
+      ? `They are under Not checked by CIMP. Claude searches the code for them, and most do not apply`
+      : `Everything marked By hand${where}, and what needs your review${tasks.searches > 0 ? `. Claude also checks ${plural(tasks.searches, "change")} that CIMP cannot check` : ""}`;
+  return html`<p class="buttons">${button(label, "claude", path === undefined ? undefined : { path }, { primary: true, title: `Prepare everything${scope} that needs attention for Claude Code` })}<span class="muted">${detail}. You start it in Claude Code.</span></p>`;
 }
 
 /**
@@ -424,66 +513,39 @@ function renderReviewAllButton(state: MigrationSessionState, findings: readonly 
   if (open.length === 0) {
     return false;
   }
-  const answered = open.filter((finding) => answerFor(state, finding)).length;
+  // Counts the same answers that the rows show: an outdated answer is not shown there.
+  const answered = open.filter((finding) => {
+    const answer = answerFor(state, finding);
+    return answer && !isOutdated(finding, answer);
+  }).length;
   return html`<p class="buttons">${button(`Mark ${open.length} as reviewed`, "markReviewed", { ruleIds: open.map(({ rule }) => rule.id) }, { title: "Close every entry that needs your review" })}<span class="muted">${
     answered > 0 ? `Claude answered ${answered} of them. ` : ""
-  }Read them first. You can open each one again</span></p>`;
+  }Read them first. You can open each one again.</span></p>`;
 }
 
-/**
- * The work for Claude covers only the first stage, because a fix for a later one could break
- * the version the project moves to first. Without this, the open items of later stages look
- * as if Claude had been forgotten.
- */
-function renderLaterStages({ planning, source }: MigrationSessionState): Markup | false {
-  if (planning.status !== "ready") {
-    return false;
-  }
-  const [first, ...later] = planning.plans[planning.selected].stages;
-  const current = new Set(first?.findings.map(({ rule }) => rule.id));
-  const waiting = new Set(
-    later.flatMap(({ findings }) =>
-      findings.filter(({ rule, status }) => (status === "affected" || status === "review") && !current.has(rule.id)).map(({ rule }) => rule.id),
-    ),
-  );
-  if (!first || waiting.size === 0) {
-    return false;
-  }
-  const isApplied = source.origin === "migration";
-  return html`<p class="buttons"><span>Nothing is left for Claude in stage 1 (Node.js ${first.from.text} to ${first.to.text}). ${plural(waiting.size, "change")} of later stages ${waiting.size === 1 ? "waits" : "wait"} until the project works on Node.js ${first.to.text}. ${
-    isApplied ? "Test it on that version, then continue from it." : "Apply the version change of stage 1 first, or upgrade in one step."
-  }</span>${isApplied && button("Continue from the new version", "clearSource", undefined, { primary: true })}${button("Switch to the direct plan", "setStrategy", "direct")}</p>`;
+/** Names the version, so that it is clear where the plan starts after the click. */
+function continueLabel(version: string | undefined): string {
+  return version === undefined ? "Continue from the new version" : `Continue from Node.js ${version}`;
 }
 
 /** For all changes, including those of version files, which belong to no entry of the list. */
 function renderReviewButtons(state: MigrationSessionState, isLimited: boolean): Markup {
-  const changes = reviewedChanges(state);
+  const changes = currentChanges(state);
   if (isLimited) {
     // The other buttons always mean the whole project.
-    return html`<p class="buttons">${renderFixButton("all changes in the scanned path", changes)}</p>${renderWaiting(state, changes)}`;
+    return html`<p class="buttons">${renderFixButton("all changes in the scanned path", changes)}</p>`;
   }
   const fixable = fixableChanges(changes).length;
-  const open = changes.filter(({ change, decision }) => decision === "pending" && change.risk !== "high").length;
+  // A change of a later stage cannot be approved yet, so it is not counted.
+  const open = approvableChanges(changes).length;
   const applicable = applicableChanges(state).length;
+  const scope = sequentialStage(state) ? " of this step" : "";
   return html`<p class="buttons">${
-    fixable > 0 && button(`Auto-fix all (${fixable})`, "autoFix", undefined, { primary: true, title: "Auto-fix all changes of every risk" })
-  }${open > 0 && button(`Only approve low and medium risk (${open})`, "approveAll")}${
+    fixable > 0 &&
+    button(scope ? `Auto-fix this step (${fixable})` : `Auto-fix all (${fixable})`, "autoFix", undefined, { primary: true, title: `Auto-fix all changes${scope}, of every risk` })
+  }${open > 0 && button(`Only approve low and medium risk${scope} (${open})`, "approveAll")}${
     changes.some((item) => item.decision === "approved") && button("Preview approved changes", "previewApproved")
-  }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}`, "apply")}</p>${renderWaiting(state, changes)}`;
-}
-
-/** Without this, an approved change that has to wait looks as if nothing happened. */
-function renderWaiting({ planning }: MigrationSessionState, changes: readonly ReviewedChange[]): Markup | false {
-  const waiting = changes.filter(({ waitsForStage, decision }) => waitsForStage !== undefined && decision !== "rejected").length;
-  if (waiting === 0 || planning.status !== "ready") {
-    return false;
-  }
-  const stop = planning.plans[planning.selected].stages[0]?.to.text ?? "";
-  return html`<p class="buttons"><span>${plural(waiting, "change")} cannot be applied yet, because the new code does not work on Node.js ${stop}, the next step of this plan. Finish that step first, or upgrade in one step.</span>${button(
-    "Switch to the direct plan",
-    "setStrategy",
-    "direct",
-  )}</p>`;
+  }${applicable > 0 && button(`Apply ${plural(applicable, "approved change")}${scope}`, "apply")}</p>`;
 }
 
 function renderFixButton(title: string, proposed: readonly ReviewedChange[]): Markup | false {
@@ -524,7 +586,7 @@ function renderFindingActions(
   }
   if (proposed.length === 0) {
     const place = evidence.find((item) => item.file !== undefined);
-    return html`${status !== "not-found" && html`<span class="muted">${rule.detection.kind === "manual" ? "Nothing to update in files" : "By hand"}${firstStage > 1 && `, at stage ${firstStage}`}</span>`}${
+    return html`${status !== "not-found" && (status !== "review" || firstStage > 1) && html`<span class="muted">${rule.detection.kind === "manual" ? "Nothing to update in files" : "By hand"}${firstStage > 1 && `, at stage ${firstStage}`}</span>`}${
       place && button("Open file", "openFile", { path: place.file, line: place.line }, { title: `Open ${place.file}: ${title}` })
     }`;
   }
@@ -560,7 +622,7 @@ function renderFinding(
     isWebLink(reference) ? html`<a href="${reference}">${reference}</a>` : html`${reference}`,
   );
   return html`<li><details data-key="finding-${rule.id}"><summary>${badge(status, look?.icon ?? "", look?.label ?? status)}
-      <span class="title">${plain(rule.title)}</span><span class="muted">${rule.severity}, since ${rule.effectiveIn[0]}</span></summary>
+      <span class="title">${plain(rule.title)}</span><span class="muted meta" title="${alsoIn(rule.effectiveIn)}">${rule.severity}, since ${firstRelease(rule.effectiveIn)}</span></summary>
     <div class="body">
       <p>${rule.description}</p>
       <p><strong>What to do:</strong> ${rule.transformation.guidance}</p>
@@ -597,6 +659,8 @@ function renderFinding(
   }${
     answer?.mark !== "reviewed" &&
     status !== "not-found" &&
+    // Claude works on the first stage only: a fix for a later one could break the version the project moves to first.
+    stage <= 1 &&
     !isAutomatic(finding, proposed) &&
     button("Claude", "claude", { ruleId: rule.id, ...(path === undefined ? {} : { path }) }, { title: `Fix with Claude: ${plain(rule.title)}` })
   }${
@@ -607,6 +671,20 @@ function renderFinding(
     answer?.mark !== "reviewed" &&
     button("Reviewed", "markReviewed", { ruleIds: [rule.id] }, { title: `Mark as reviewed: ${plain(rule.title)}` })
   }</div></li>`;
+}
+
+/**
+ * The first release that has the change. A change can ship in several lines at once, for example
+ * in 17.8.0 and as a backport in 16.15.0: the plan meets it at the earliest one.
+ */
+function firstRelease(releases: readonly string[]): string {
+  return [...releases].sort(semver.compare)[0] ?? "";
+}
+
+/** The other releases that got the change, shown on hover. */
+function alsoIn(releases: readonly string[]): string {
+  const others = [...releases].sort(semver.compare).slice(1);
+  return others.length === 0 ? "" : `Also in ${others.join(", ")}`;
 }
 
 function renderFindingEvidence({ detail, file, line }: Finding["evidence"][number]): Markup {
@@ -622,12 +700,12 @@ function renderChanges(state: MigrationSessionState, isLimited: boolean): Markup
   if (state.planning.status !== "ready") {
     return html``;
   }
-  const changes = reviewedChanges(state);
+  const changes = currentChanges(state);
   const files = unique(changes.map((item) => item.change.file));
   return html`<h2>Proposed changes (${changes.length})</h2>
     ${
       changes.length === 0
-        ? html`<p>CIMP has no automatic change for this plan. The changes above say what to do by hand.</p>`
+        ? html`<p>CIMP has no automatic change for this plan. The changes above say what to do by hand.</p>${!isLimited && renderStageDone(state)}`
         : html`${renderReviewButtons(state, isLimited)}
           <p class="muted">Auto-fix approves and changes the files in one step, for every risk. It asks once and saves the original files first.</p>`
     }
@@ -829,7 +907,7 @@ function renderHistory(runs: readonly MigrationRun[]): Markup {
     })}`;
 }
 
-function renderRules(all: DashboardInput["importedPacks"], teamFolder: string | undefined): Markup {
+function renderRules(all: DashboardInput["importedPacks"], teamFolder: string | undefined, sync: DashboardInput["teamSync"]): Markup {
   const packs = all.filter((pack) => !pack.learned);
   const learned = all.filter((pack) => pack.learned);
   const items = (list: typeof all): Markup =>
@@ -845,6 +923,18 @@ function renderRules(all: DashboardInput["importedPacks"], teamFolder: string | 
         ? html`<p>Share your rules, and what Claude solved, through a folder that your team has in OneDrive, SharePoint or on a network drive.</p>
           <p class="buttons">${button("Select the team folder", "teamFolder")}</p>`
         : html`<p>Team folder: ${teamFolder}</p>
-          <p class="buttons">${button("Share with team", "shareRules")}${button("Get team rules", "getTeamRules")}${button("Change the folder", "teamFolder")}</p>`
+          <p class="muted">The team folder is the source of truth. Its rules come to you by themselves: when the folder changes, when you come back to VS Code, and every 5 minutes. Your own rules and what Claude solved go into it only when you share them.</p>
+          ${
+            sync === undefined
+              ? html`<p class="muted">Getting the team's rules…</p>`
+              : html`<p${sync.failed && html` class="notice"`}>Last checked ${new Date(sync.at).toLocaleString()}: ${sync.text}</p>`
+          }
+          ${sync !== undefined && sync.pending > 0 && html`<p class="notice">${plural(sync.pending, "change")} on this computer ${sync.pending === 1 ? "is" : "are"} not in the team folder yet.</p>`}
+          <p class="buttons">${button(
+            sync !== undefined && sync.pending > 0 ? `Share with team (${sync.pending})` : "Share with team",
+            "shareRules",
+            undefined,
+            { primary: sync !== undefined && sync.pending > 0, title: "Put your rules and what Claude solved into the team folder" },
+          )}${button("Get team rules now", "getTeamRules")}${button("Change the folder", "teamFolder")}</p>`
     }`;
 }

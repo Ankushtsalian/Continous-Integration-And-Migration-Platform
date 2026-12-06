@@ -54,6 +54,19 @@ export interface RuntimeFlagUsage {
   readonly files: readonly string[];
 }
 
+/** A command of `node` itself, such as `debug`. */
+export interface NodeCommandUsage {
+  readonly command: string;
+  readonly file: string;
+  readonly location: string;
+}
+
+/** A key in "exports" or "imports" of a package.json that maps a whole folder: it ends with "/". */
+export interface ExportFolderMapping {
+  readonly file: string;
+  readonly key: string;
+}
+
 export interface NativeDependency {
   readonly name: string;
   readonly version?: string;
@@ -100,6 +113,9 @@ export interface ProjectMetadata {
   readonly packageManifest: PackageManifestSummary;
   readonly tools: readonly ToolUsage[];
   readonly runtimeFlags: readonly RuntimeFlagUsage[];
+  /** Absent in metadata that an older CIMP saved: then the rules that need it are not checked. */
+  readonly nodeCommands?: readonly NodeCommandUsage[];
+  readonly exportFolderMappings?: readonly ExportFolderMapping[];
   readonly nativeDependencies: readonly NativeDependency[];
   readonly dependencies: DependencyInventory;
   readonly warnings: readonly string[];

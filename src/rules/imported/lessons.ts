@@ -3,7 +3,7 @@ import type { RulePack } from "../../models/migrationRule";
 import type { SourceRulePack } from "../../models/sourceRule";
 import { asRecord, isRecord, unique } from "../../utils/guards";
 import { hashText } from "../../utils/hash";
-import { RulePackError, text } from "../loader/fields";
+import { RulePackError, text, texts } from "../loader/fields";
 import { parsePack } from "../loader/rulePackLoader";
 import type { RuleRegistry } from "../registry/RuleRegistry";
 
@@ -12,6 +12,7 @@ const PREFIX = "learned/";
 const MAX_LESSONS = 100;
 const MAX_SOLUTION = 800;
 const MAX_EXAMPLE = 4_000;
+const MAX_UNCHANGED = 5;
 
 export interface Lesson {
   readonly ruleId: string;
@@ -135,13 +136,17 @@ function readLesson(lesson: Record<string, unknown>, registry: RuleRegistry): Le
     throw new RulePackError(`${ruleId} is not about source code. Leave out "match" and "fix".`);
   }
   const example = { before: limited(lesson, "before", MAX_EXAMPLE), after: limited(lesson, "after", MAX_EXAMPLE) };
+  const unchanged = lesson.unchanged === undefined ? [] : texts(lesson, "unchanged", "The lesson");
+  if (unchanged.length > MAX_UNCHANGED || unchanged.some((item) => item.length > MAX_EXAMPLE)) {
+    throw new RulePackError(`"unchanged" has more than ${MAX_UNCHANGED} pieces of code, or one is too long.`);
+  }
   // Named after the deprecation, so that a lesson for the warning and one for the removal are one pack.
   const id = `${PREFIX}${deprecation}/${hashText(JSON.stringify(lesson.match)).slice(0, 12)}`;
   const known = registry.sourceRulesFor(ruleId).flatMap(({ appliesTo }) => appliesTo);
   const packDocument = {
     ...common,
     id,
-    // Not used by the rule. It shows a reader what was tested.
+    // For CIMP before 0.19.0, which reads the example here.
     example,
     rules: [
       {
@@ -152,6 +157,8 @@ function readLesson(lesson: Record<string, unknown>, registry: RuleRegistry): Le
         // Says that finding nothing is an answer, so that nobody has to search again.
         complete: lesson.complete ?? false,
         guidance: solution,
+        examples: [example],
+        ...(unchanged.length === 0 ? {} : { unchanged }),
         patterns: [
           {
             match: lesson.match,

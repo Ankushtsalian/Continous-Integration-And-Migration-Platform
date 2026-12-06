@@ -6,8 +6,8 @@
 
 **Node.js runtime modernization, fully offline**
 
-![Version](https://img.shields.io/badge/version-0.17.8-blue?style=for-the-badge)
-![Phase](https://img.shields.io/badge/phase-5.13-purple?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-0.19.0-blue?style=for-the-badge)
+![Phase](https://img.shields.io/badge/phase-6.3-purple?style=for-the-badge)
 ![Node.js](https://img.shields.io/badge/Node.js-4_→_26-339933?style=for-the-badge&logo=node.js&logoColor=white)
 ![Offline](https://img.shields.io/badge/network-none-critical?style=for-the-badge)
 ![VS Code](https://img.shields.io/badge/VS_Code-1.90+-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white)
@@ -20,7 +20,7 @@
 
 | 📄 Document type | 👥 Audience | 🚦 Status |
 | :--- | :--- | :--- |
-| Solution architecture (as built) | Enterprise and solution architects, security reviewers, engineering leads | Phases 1 to 5 implemented. Sections marked *target* describe the intended direction |
+| Solution architecture (as built) | Enterprise and solution architects, security reviewers, engineering leads | Phases 1 to 6 implemented. Sections marked *target* describe the intended direction |
 
 <details>
 <summary><b>📑 Table of Contents</b></summary>
@@ -65,9 +65,10 @@ CIMP is a **VS Code extension** that moves a Node.js application from one Node.j
 | | Key figure | Value |
 | :---: | :--- | :--- |
 | 📜 | Bundled migration rules | **496** (deprecations, removals, behavior changes, removed flags, native ABI) |
-| 🌳 | Source rules (AST-precise detection) | **166**, of which **75** have automatic fixes |
+| 🌳 | Source rules (AST-precise detection) | **166**, of which **75** have automatic fixes (98 fix patterns), **133** known solutions |
+| 🧪 | Fix evidence | Every fix proven by examples and **140** generated context checks |
 | 🟢 | Runtime range | **Node.js 4 to 26**, every release line in between |
-| 🧩 | Code base | ~**18,000** lines of TypeScript in **136** modules, **39** commands |
+| 🧩 | Code base | ~**19,000** lines of TypeScript in **139** modules, **41** commands |
 | 📵 | Network access | **None.** No telemetry, no downloads, no installs |
 
 > [!NOTE]
@@ -83,7 +84,9 @@ CIMP is a **VS Code extension** that moves a Node.js application from one Node.j
 | :--- | :--- |
 | Keep every service on a supported Node.js LTS | Any-to-any planning, direct and sequential strategies, complete release catalog |
 | Reduce the cost of each upgrade | Automatic code and configuration changes; AI used only for what rules cannot do |
-| Make knowledge permanent and shared | Learned fixes become tested rule packs in a team folder that syncs both ways |
+| Make knowledge permanent and shared | Learned fixes become tested rule packs in a team folder: the team's come in by themselves, yours go out when you share |
+| Trust automatic changes | No fix without evidence: examples, unchanged code and generated context checks ([8.3](#83-fix-evidence)) |
+| Give fast feedback after a change | Only the tests that load changed files run ([10.1](#101-tests-of-changed-files)) |
 | Usable on sensitive and air-gapped code | No network, secrets never read, rule packs are data and never executed |
 
 ### 2.2 Quality attributes
@@ -95,6 +98,7 @@ CIMP is a **VS Code extension** that moves a Node.js application from one Node.j
 | 🔗 **Integrity** | A file changes between review and apply | Every change carries the hash of the file it was made for; the executor refuses on mismatch |
 | ♻️ **Recoverability** | VS Code crashes during apply | Run record with status `applying`; file state is derived from content hashes, not a journal |
 | ✔️ **Correctness** | An edit produces invalid code | The combined result is parsed again; on failure every proposal for that file becomes a manual task |
+| 🎯 **Precision** | An imported or learned fix also matches a same-named local function | `checkEvidence` runs the fix on context variants and refuses the pack |
 | 🙋 **Honesty** | A breaking change has no source rule | Reported as `not-checked` or a stated coverage gap, never as a clean result |
 | ⚡ **Performance** | The developer changes the target version | Analysis is version-independent and cached; only the planner, a pure function, runs again |
 | 🚚 **Portability** | The engine must run as a CLI or in CI | The core imports no VS Code API; enforced by an architecture test |
@@ -130,7 +134,8 @@ flowchart LR
     CIMP -->|probes versions| RT
     CIMP -->|writes task list, opens prompt| CC
     CC -->|edits code; writes learned fixes| WS
-    CIMP <-->|syncs rule packs both ways| TEAM
+    TEAM -->|rule packs come in by themselves| CIMP
+    CIMP -->|Share with team| TEAM
 
     classDef core fill:#4f46e5,stroke:#312e81,color:#fff
     classDef ai fill:#d97706,stroke:#78350f,color:#fff
@@ -152,7 +157,7 @@ flowchart LR
 ```mermaid
 flowchart TB
     subgraph L1["🖥️ Presentation (may import vscode)"]
-        CMD["Commands (39)"]
+        CMD["Commands (41)"]
         SB["Sidebar tree"]
         DB["Dashboard webview"]
         ED["Editor assistant<br/>diagnostics, Quick Fix, fix-on-save"]
@@ -396,7 +401,7 @@ A rule names the exact releases in which a change first appeared (`effectiveIn`,
 | Strategy | Behavior |
 | :--- | :--- |
 | ➡️ **Direct** | Compares source and target once |
-| 🪜 **Sequential** | Stops at the latest release of each LTS line in between, then the target |
+| 🪜 **Sequential** | Stops at the latest release of each LTS line in between where something needs fixing, then the target. The dashboard shows one step at a time and asks to continue when it is fixed |
 
 > [!NOTE]
 > An imprecise source means its **earliest** release and an imprecise target its **latest**, and the plan states this.
@@ -510,6 +515,23 @@ A `CodeChange` holds text edits, the hash of the file it was made for, risk, con
 
 ---
 
+### 8.3 Fix evidence
+
+Three principles hold for every rule, built in or imported:
+
+1. 📜 **A rule says what changed, why and when**: `title`, `description`, `effectiveIn` and `references` are required. A source rule reaches them through `appliesTo`, and a fix adds `availableSince`.
+2. 🌳 **A fix understands the code, not the text**: matches resolve names through the parser (AD-3). Text-only matches (`property`, `string`) are always *possible* and their fixes high risk.
+3. 🧪 **Every automatic fix has evidence**: `checkEvidence` (`codemod/fixEvidence.ts`) is the one gate for fixes from a file, the team folder or Claude.
+
+| Check | Fails when |
+| :--- | :--- |
+| Examples | A fix does not turn `before` into exactly `after`, or changes `after` again |
+| Pattern coverage | A fix pattern is used by no example (each pattern is tested by the rule up to it, against the rule before it) |
+| Unchanged code | The fix changes code that the rule lists under `unchanged` |
+| Context checks | The fix changes a variant that CIMP derives from each `before`: the module made a file of the project, a global (also `globalThis.x`, and globals that stand for a module such as `Buffer`) made a local variable, or the code put in a comment |
+
+Imported packs are checked at import; a stored pack with a fix but no example is not loaded. Bundled fixes use their test fixtures as evidence (`input`/`expected` as the example, `negative` as unchanged), so the same gate runs over all of them in `test/unit/fixEvidence.test.cjs`. The import confirmation states the evidence that the fixes passed.
+
 ## 9. 💾 Execution, Recovery and Rollback
 
 `MigrationExecutor` applies changes **all-or-nothing**:
@@ -557,6 +579,17 @@ After a run that changes version declarations, the session keeps the old source 
 - 📐 **Baseline.** `checkBefore` runs the project's tools before the first change for a target, on the source runtime if installed, and stores the result in the run records. `compareWithBaseline` compares checks by id and problems by code and file (not line, because edits move code), so a failure is marked **new** or **as before**.
 - 💾 **Lint results persist** <kbd>new in 5.13</kbd> The session keeps the last lint results (`state.lint`) even after the code changes, because the Claude handover builds lint tasks from them.
 
+### 10.1 Tests of changed files
+
+<kbd>new in 0.18</kbd> `cimp.runChangedTests` runs only the tests that matter for the files that Auto-fix or Claude changed.
+
+- 🔗 `relatedTests` (`validation/relatedTests.ts`) walks the project's import graph (`ProjectLinks.importedBy`) backwards from each changed file and collects test files, plus changed test files themselves. This follows what files load; it is **not a measured coverage**.
+- 🏃 `findTestRunner` picks the runner that the package's `test` script names or has installed: **Jest, Vitest, Mocha** or the **Node.js test runner**. Installed runners start from their own package, without a shell; the Node.js runner runs each file alone, because its report does not name failed files.
+- 🎯 Tests run on the **target runtime only**. At most `MAX_TEST_FILES` (100) run at once; the rest are named, so nothing looks passed that did not run.
+- 🖥️ The dashboard section **Tests of changed files** lists changed files, their tests and the last result. **Test Changed Files** is offered right after Auto-fix and in **Review Claude's Changes**, and **Validate Project** offers it as an optional check (`CHANGED_TESTS`). The full validation report is not replaced.
+- 🤖 Failed test files go to Claude as a **Failing tests** section of the task list (see [11.3](#113-the-check-program)).
+- 🧯 Project tools never inherit `NODE_TEST_CONTEXT`, which would make the Node.js runner skip every test and report a pass.
+
 ---
 
 ## 11. 🤖 AI-Assisted Handover and the Learning Loop
@@ -568,7 +601,7 @@ flowchart LR
     A["🚧 CIMP cannot fix safely"] --> B["📋 Task list + check program<br/>in team folder"]
     B --> C["🤖 Claude Code fixes,<br/>runs check until DONE"]
     C --> D["📝 learned.json"]
-    D --> E["🧪 testExample:<br/>before → after exactly"]
+    D --> E["🧪 checkEvidence:<br/>examples, unchanged,<br/>context checks"]
     E --> F["📦 Learned rule pack<br/>(high risk by default)"]
     F --> G["☁️ Team folder sync"]
     G --> H["⚡ Next project:<br/>automatic offline fix"]
@@ -592,6 +625,8 @@ flowchart LR
 - 🔢 **One list per version pair** <kbd>new in 5.13</kbd> Files are named `tasks-[<rule>-]<from>-to-<to>.md` or `path-<hash>.md`, so a list for other versions never overwrites the answers of this one.
 - 🧹 **Lint tasks** <kbd>new in 5.13</kbd> One task per failed ESLint rule: only new problems if a baseline exists, otherwise all. The instruction is to fix the code, not the ESLint configuration, and to add no disable comments.
 - 🎯 `scanPath` handovers name the path in the first line; their answers are not read for the whole project.
+- 🧪 **Failing tests** <kbd>new in 0.18</kbd> Test files that failed in the last run of [tests of changed files](#101-tests-of-changed-files) become a task section of their own.
+- ✅ **Reviewed entries are left out** <kbd>new in 0.17.9</kbd> Entries that a person closed (see [11.7](#117-review-decisions)) go to Claude neither in the bulk list nor one by one.
 
 ### 11.3 The check program
 
@@ -602,8 +637,9 @@ flowchart LR
 | 1 | Lets the project's own ESLint fix what it can, **only in source files changed since the list was made** <kbd>new in 5.13</kbd> |
 | 2 | Analyzes the source again with the same rules, then lints as CIMP's Lint check does and prints up to 15 `LINT file:line rule` lines |
 | 3 | Prints the next task, ticked tasks whose certain matches remain, and syntax errors in edited files |
-| 4 | Prints **`DONE`** only when all of this is clear and every finished task with a known place has a lesson or a reason to skip it |
-| 5 | **At `DONE`, writes `<list>.done.json`** <kbd>new in 5.13</kbd>, a content fingerprint of every source file. CIMP then tells real changes from files that a formatter or linter merely saved again |
+| 4 | Before `DONE`, runs the failing tests and the tests that load every file Claude changed, on the target runtime, and prints one `TEST FAILED <file>` line per failure with the command that shows why <kbd>new in 0.18</kbd> |
+| 5 | Prints **`DONE`** only when all of this is clear and every finished task with a known place has a lesson or a reason to skip it |
+| 6 | **At `DONE`, writes `<list>.done.json`** <kbd>new in 5.13</kbd>, a content fingerprint of every source file. CIMP then tells real changes from files that a formatter or linter merely saved again |
 
 > [!NOTE]
 > On a Node.js version before 20, the check runs on VS Code's runtime.
@@ -626,12 +662,22 @@ flowchart LR
 Claude can write reusable fixes to `learned.json` next to the task list (format in `lessonGuide.ts`).
 
 - 🏷️ `readLessons` turns each into a source rule pack with an id starting `learned/`, checked by the normal parser.
-- 🧪 `testExample` runs the rule on its `before` code; the result must equal `after`, and the rule must not match `after`.
+- 🧪 `checkEvidence` (`codemod/fixEvidence.ts`) runs the rule on its `before` code; the result must equal `after`, and the fix must not change `after`. Claude can add `unchanged` code that the fix must leave alone, and CIMP adds its own **context checks** (see [8.3](#83-fix-evidence)).
 - 🔴 Learned rules are **always high risk at first**, whatever the file says (see [8.2](#82-confidence-model)).
 - 📝 A fix that no action can express is kept as text in `solutions` and appears in later task lists.
 - 🔁 A learned change replaces a bundled rule without a change if it covers at least the same migration rules.
 - 🛂 `LessonKeeper` saves automatically in a workspace from which the developer handed work over. A `learned.json` that arrived with a project **waits for a review** in a modal dialog.
 - 📦 Each lesson is a separate pack in the extension's storage, so one that no longer fits after an update does not affect the others.
+- 🧾 Since 0.19 the example is stored on the rule (`examples`), and a lesson may list `unchanged` code. Packs from before keep a top-level `example`, which the parser still reads.
+
+### 11.7 Review decisions
+
+<kbd>new in 0.17.9</kbd> Entries marked **Needs your review** can be closed by a person (`cimp.markReviewed`).
+
+- ✅ **Reviewed** on one entry closes it without a question; **Mark N as reviewed** closes all open review entries of the current stage after a confirmation that lists them.
+- 📁 Decisions are written to `reviewed-<from>-to-<to>.md` in the project's folder of the team folder, next to Claude's task lists, so the whole team shares them. The file says that it is not a task list for an assistant.
+- 🔁 Unlike Claude's answers, a review stays closed when the code changes. **Open again** removes it and brings Claude's earlier answer back.
+- 🧭 In a plan with several stages, the work for Claude covers the current stage only. When nothing is left there, the dashboard says how many changes wait for a later stage and offers **Continue from the new version** or **Switch to the direct plan**.
 
 ---
 
@@ -684,6 +730,8 @@ flowchart LR
 - 🔒 The content security policy allows only the bundled script and style sheet.
 - 🎛️ A message from the page can only select an entry from a **fixed command table**. Commands check their arguments and ask for confirmation as everywhere else, so the page cannot approve or apply anything by itself.
 - 📊 Each rule counts once in the chart, at the first release line on the path that has the change.
+- 🎨 The Compatibility section is a card tinted by the overall risk; progress steps are colored cards, with the next step tagged **Next** <kbd>0.18</kbd>.
+- 🧪 Sections for [tests of changed files](#101-tests-of-changed-files) and [review decisions](#117-review-decisions); the import confirmation for rule packs states the [fix evidence](#83-fix-evidence).
 
 ### 13.2 Editor assistant
 
@@ -740,7 +788,7 @@ flowchart LR
 | 🔑 Secret exposure | `.env`, `.npmrc`, keys, `secrets`/`credentials` folders listed by name only, never opened |
 | 📄 Code leakage in artifacts | Reports, logs, task lists and lint records contain files, lines and API names, never source |
 | ☠️ Malicious rule pack | Literal-only parsing; no functions, calls or imports; full-set validation before storage |
-| 🪤 Malicious `learned.json` in a project | Waits for review in a modal dialog; tested on its example; high risk |
+| 🪤 Malicious `learned.json` in a project | Waits for review in a modal dialog; must pass its examples and context checks; high risk |
 | 💉 Webview injection | Escaped templates, strict CSP, fixed command table, core-enforced approvals |
 | 🐚 Shell injection | Processes started directly with argument arrays; no shell; npm commands only typed, never run |
 | 🧭 Path traversal | `WorkspaceFiles` and `toScanPath` enforce the workspace boundary; handover paths checked for unsafe characters |
@@ -793,18 +841,18 @@ src/
 │   ├── project-discovery/       scanner, tools, flags
 │   ├── version-management/      parsing, detection, catalog, targets, runtime probe
 │   ├── confidence/              assessChange, compareWithBaseline
-│   ├── handoff/                 task lists, answers, check logic, lesson guide, TaskFolder
+│   ├── handoff/                 task lists, answers, review decisions, check logic, lesson guide, TaskFolder
 │   ├── live-analysis/           editor hints
 │   ├── path-scan/               scan of one file or folder
 │   ├── reporting/               Markdown reports
 │   ├── migration-executor/      applying and rolling back changes
 │   └── workspace/               read and write guards, encodings, secret-file rules
-├── codemod/                   parser/, transformer/, generator/, SourceCodeAnalyzer, testExample
+├── codemod/                   parser/, transformer/, generator/, SourceCodeAnalyzer, testExample, fixEvidence (evidence gate)
 ├── configuration/             runtime-config/, docker/, ci-cd/; proposed changes
 ├── dependency/                lockfile-analyzer/, compatibility/
 ├── rules/                     loader/, registry/, matcher/, imported/ (KnowledgeBase, TeamFolder, sync, lessons)
 ├── rollback/                  snapshots and run records
-├── validation/                checks, local tools, lint, problems, process runner
+├── validation/                checks, local tools, lint, related tests and runners, problems, process runner
 ├── models/                    shared data types
 └── utils/
 
@@ -840,7 +888,9 @@ test/                          unit/, integration/, vscode/, fixtures/
 | :--- | :--- |
 | Unit | Parsers, planner, registry, codemods, executor, confidence, handoff, team sync |
 | Source-rule fixtures | Every source rule has `input`, `negative` and `expected` files |
+| Fix evidence | Every bundled fix passes `checkEvidence` on its fixtures: each fix pattern used, negative unchanged, all context checks passed |
 | Coverage rule | Every deprecation that can appear in code has an automatic fix or a documented solution |
+| Changed-file tests | Import-graph walk, runner detection for Jest, Vitest, Mocha and Node.js, per-file results |
 | Integration | End-to-end migrations of fixture projects; offline guarantee |
 | End-to-end fixtures | `commonjs-service`, `esm-typescript`, `staged-service`, each with `before` and `after` |
 | VS Code smoke | Extension activation and command flows in a real VS Code |
@@ -866,6 +916,7 @@ test/                          unit/, integration/, vscode/, fixtures/
 | **AD-10** | Honest reporting (`not-checked`, coverage gaps) | Absent knowledge must not look like success | Plans show what was not verified |
 | **AD-11** | Lint gate in the handover check <kbd>5.13</kbd> | `DONE` must mean CIMP's Lint check will pass | Check may run the project's ESLint `--fix` on changed files |
 | **AD-12** | Content snapshot at `DONE` <kbd>5.13</kbd> | Formatter re-saves must not invalidate answers | `*.done.json` next to each task list |
+| **AD-13** | No automatic fix without evidence <kbd>0.19</kbd> | A fix must be traceable, context-aware and proven (see [8.3](#83-fix-evidence)) | Imported fixes need `examples`; stored packs without them are not loaded |
 
 ---
 
@@ -880,6 +931,9 @@ test/                          unit/, integration/, vscode/, fixtures/
 | Release data | Snapshot from 2026-12-04 | Newer versions accepted but marked unconfirmed |
 | Answer freshness | Without a `DONE` snapshot, changes are detected by file time | Snapshot written by the check at `DONE` |
 | Team sync | Concurrent edits of the same pack: newer wins | One lesson per pack limits the impact |
+| Tests of changed files | Found through imports, not coverage; four runners; at most 100 files per run | Files beyond the limit are named; full validation stays available |
+| Fix evidence | Context checks prove that a fix reads meaning, not that new code behaves like old code | Examples, runtime-equivalence tests for hard cases, the project's own tests |
+| Older imported packs | A stored fix without examples is no longer loaded after 0.19 | The reason names the rule; import again with `examples` |
 
 ---
 
@@ -891,7 +945,8 @@ test/                          unit/, integration/, vscode/, fixtures/
 | **2.** Version intelligence and planning | Breaking-change knowledge, rule registry, direct and sequential plans | ✅ Implemented |
 | **3.** AST codemods | Parser, transformations, preview and approval, first automated rules | ✅ Implemented |
 | **4.** Execution, validation, rollback | Snapshots, approved changes, configuration migration, local validation | ✅ Implemented |
-| **5.** Dashboard and expansion | Webview, history, rule import, editor assistant, path scan, confidence, Claude handover, learned fixes, team sync, lint gate | ✅ Implemented (5.13) |
+| **5.** Dashboard and expansion | Webview, history, rule import, editor assistant, path scan, confidence, Claude handover, learned fixes, team sync, lint gate | ✅ Implemented (5.19) |
+| **6.** Trust and feedback | Review decisions (6, v0.17.9), tests of changed files (6.1–6.2, v0.18.0), fix evidence and context checks (6.3, v0.19.0) | ✅ Implemented (6.3) |
 | 🎯 *Target* | Command-line interface and CI integration on the existing VS Code-free core | 🔜 Planned |
 
 ```mermaid
@@ -901,7 +956,8 @@ timeline
     Phase 2 : Version intelligence : Planning
     Phase 3 : AST codemods
     Phase 4 : Execution : Validation : Rollback
-    Phase 5 (5.13) : Dashboard : Claude handover : Learned fixes : Team sync : Lint gate
+    Phase 5 (5.19) : Dashboard : Claude handover : Learned fixes : Team sync : Lint gate
+    Phase 6 (6.3) : Review decisions : Tests of changed files : Fix evidence
     Target : CLI : CI integration
 ```
 
@@ -920,7 +976,11 @@ timeline
 | **Stage** | One step of a sequential plan, between two stops |
 | **Baseline** | The project's check results before the first change for a target |
 | **Handover** | Transfer of open work to Claude Code through a task list and check program |
-| **Learned fix** | A rule written by Claude, tested on its example, shared through the team folder |
+| **Learned fix** | A rule written by Claude, proven by its evidence, shared through the team folder |
+| **Fix evidence** | Examples, unchanged code and generated context checks that a fix must pass before CIMP accepts it |
+| **Context check** | A variant of an example in which the same text is not the Node.js API (project file, local variable, comment); a fix must not change it |
+| **Tests of changed files** | The test files that load a changed file, directly or through other files |
+| **Review decision** | A person's note that an entry needing review was read; kept in the team folder |
 | **Team folder** | A local folder synchronized by the organization's file sync, holding shared packs and handovers |
 | **`fixKey`** | Identity of a fix including a hash of its rule, used to count outcomes |
 | **`DONE` snapshot** | Content fingerprints of source files when the check last passed |
@@ -933,6 +993,6 @@ timeline
 
 **🧠 CIMP** · Offline by design · Learns once, fixes everywhere
 
-<sub>Architecture document for v0.17.8 (phase 5.13)</sub>
+<sub>Architecture document for v0.19.0 (phase 6.3)</sub>
 
 </div>

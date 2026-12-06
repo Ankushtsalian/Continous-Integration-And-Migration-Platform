@@ -53,6 +53,24 @@ test("describes the project structure, tools, flags and native dependencies", as
   assert.deepEqual(metadata.warnings, []);
 });
 
+test("finds node debug in scripts and folder mappings in exports and imports", async (context) => {
+  const root = await temporaryWorkspace(context, {
+    "package.json": JSON.stringify({
+      name: "app",
+      scripts: { debug: "node --inspect-port=9230 debug index.js", start: "node index.js" },
+      exports: { ".": "./index.js", "./features/": "./features/", "./lib/*": { require: "./lib/*.js" } },
+      imports: { "#internal/": { node: "./src/internal/" } },
+    }),
+    "index.js": "",
+  });
+  const metadata = await discover(root);
+  assert.deepEqual(metadata.nodeCommands, [{ command: "debug", file: "package.json", location: "package.json (scripts.debug)" }]);
+  assert.deepEqual(metadata.exportFolderMappings, [
+    { file: "package.json", key: "./features/" },
+    { file: "package.json", key: "#internal/" },
+  ]);
+});
+
 test("does not descend into dependencies or build output", async (context) => {
   const root = await temporaryWorkspace(context, {
     "package.json": "{}",

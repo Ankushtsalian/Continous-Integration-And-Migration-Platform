@@ -2,10 +2,12 @@ import path from "node:path";
 import { dockerInstructions } from "../../configuration/docker/dockerfile";
 import { ConfigParseError } from "../../configuration/parsedConfig";
 import { parseManifest } from "../../configuration/runtime-config/packageJson";
-import { findRuntimeFlags } from "../../configuration/runtime-config/runtimeFlags";
+import { findNodeCommands, findRuntimeFlags } from "../../configuration/runtime-config/runtimeFlags";
 import { readDependencyInventory } from "../../dependency/dependencyInventory";
 import type {
   DependencyInventory,
+  ExportFolderMapping,
+  NodeCommandUsage,
   NativeDependency,
   PackageManifestSummary,
   ProjectMetadata,
@@ -81,7 +83,8 @@ export class ProjectDiscovery implements ProjectDiscoverer {
       files: { ...scan.files, sourceFiles },
       packageManifest,
       tools: findTools(packages, scan.files.configurationFiles.filter(inScope)),
-      runtimeFlags: await findFlags(files, packages, scan.files.runtimeConfigFiles.filter((file) => inScope(file.path)), warnings),
+      ...(await findCommands(files, packages, scan.files.runtimeConfigFiles.filter((file) => inScope(file.path)), warnings)),
+      exportFolderMappings: findExportFolders(packages),
       nativeDependencies: findNativeDependencies(scan, analyzedPackages, dependencies),
       dependencies,
       warnings,
@@ -138,13 +141,15 @@ function findTools(packages: readonly PackageInfo[], configs: readonly string[])
   return tools;
 }
 
-async function findFlags(
+/** Flags and commands of `node` in package scripts and Dockerfiles. */
+async function findCommands(
   files: WorkspaceFiles,
   packages: readonly PackageInfo[],
   configs: readonly RuntimeConfigFile[],
   warnings: string[],
-): Promise<RuntimeFlagUsage[]> {
+): Promise<{ runtimeFlags: RuntimeFlagUsage[]; nodeCommands: NodeCommandUsage[] }> {
   const usages = new Map<string, { locations: string[]; files: string[] }>();
+  const nodeCommands: NodeCommandUsage[] = [];
   const record = (command: string, file: string, location: string): void => {
     for (const flag of findRuntimeFlags(command)) {
       const usage = usages.get(flag) ?? { locations: [], files: [] };
@@ -152,6 +157,7 @@ async function findFlags(
       usage.files.push(file);
       usages.set(flag, usage);
     }
+    nodeCommands.push(...findNodeCommands(command).map((name) => ({ command: name, file, location })));
   };
 
   for (const { manifest, manifestPath } of packages) {
@@ -173,9 +179,31 @@ async function findFlags(
       warnings.push(`Runtime flags in ${file.path} were not checked: ${explain(error)}.`);
     }
   }
-  return [...usages]
+  const runtimeFlags = [...usages]
     .map(([flag, usage]) => ({ flag, ...usage }))
     .sort((left, right) => byText(left.flag, right.flag));
+  return { runtimeFlags, nodeCommands };
+}
+
+/**
+ * Keys of "exports" and "imports" that end with "/", such as "./features/". Conditions such as
+ * "import" and "require" can hold more of them, so nested objects are searched too.
+ */
+function findExportFolders(packages: readonly PackageInfo[]): ExportFolderMapping[] {
+  const found: ExportFolderMapping[] = [];
+  const visit = (value: unknown, file: string): void => {
+    for (const [key, item] of Object.entries(asRecord(value))) {
+      if ((key.startsWith(".") || key.startsWith("#")) && key.endsWith("/")) {
+        found.push({ file, key });
+      }
+      visit(item, file);
+    }
+  };
+  for (const { manifest, manifestPath } of packages) {
+    visit(manifest.exports, manifestPath);
+    visit(manifest.imports, manifestPath);
+  }
+  return found;
 }
 
 function findNativeDependencies(

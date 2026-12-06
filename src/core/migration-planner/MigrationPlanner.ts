@@ -81,7 +81,7 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
     }
 
     const direct = this.build("direct", [start, end], request);
-    const sequential = this.build("sequential", [start, ...this.intermediateStops(start, end), end], request);
+    const sequential = this.build("sequential", this.stopsWithFixes([start, ...this.intermediateStops(start, end), end], request), request);
     return {
       status: "ready",
       selected: request.strategy,
@@ -100,6 +100,31 @@ export class RuleBasedMigrationPlanner implements MigrationPlanner {
         ? [{ version, release }]
         : [];
     });
+  }
+
+  /**
+   * A stop where nothing needs fixing is no reason to stop: the project goes on to the next
+   * version that needs a fix, or to the target.
+   */
+  private stopsWithFixes(stops: readonly Stop[], request: PlanRequest): Stop[] {
+    const scope = PLAN_AREAS.filter((area) => request.scope.includes(area));
+    const kept = [...stops];
+    let index = 1;
+    const held = request.firstStop === undefined ? -1 : kept.findIndex(({ version }) => version.text === request.firstStop?.text);
+    if (held > 0) {
+      // The fixes of this step are done already, so the stops before it must not come back.
+      kept.splice(1, held - 1);
+      index = 2;
+    }
+    while (index < kept.length - 1) {
+      const { findings } = this.buildStage(kept[index - 1] as Stop, kept[index] as Stop, scope, request);
+      if (findings.some(({ status }) => status === "affected" || status === "review")) {
+        index += 1;
+      } else {
+        kept.splice(index, 1);
+      }
+    }
+    return kept;
   }
 
   private build(strategy: MigrationStrategy, stops: readonly Stop[], request: PlanRequest): MigrationPlan {
@@ -319,6 +344,8 @@ function createCodePlanner(
 export function areaOf(rule: MigrationRule): PlanArea {
   switch (rule.detection.kind) {
     case "runtime-flag":
+    case "node-command":
+    case "package-exports":
       return "configuration";
     case "dependency":
     case "native-addon":

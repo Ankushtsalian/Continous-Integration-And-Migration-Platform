@@ -27,6 +27,19 @@ const releases = JSON.parse(readFileSync(path.join(input, "index.json"), "utf8")
 const majorOf = (version) => Number(/^v?(\d+)/.exec(version)[1]);
 const newestMajor = Math.max(...releases.map(({ version }) => majorOf(version)));
 
+/**
+ * Deprecations that are not about an API in source code, so that the title says nothing about
+ * how to find them. Without these, CIMP could not check them and would ask an assistant to search.
+ */
+const DETECTION_BY_CODE = {
+  // `node debug`: a command in scripts and Dockerfiles, not code.
+  DEP0068: { kind: "node-command", commands: ["debug"] },
+  // Keys that end with "/" in "exports" and "imports" of package.json.
+  DEP0148: { kind: "package-exports", check: "folder-mapping" },
+  // Only native addons call Node-API.
+  DEP0168: { kind: "native-addon" },
+};
+
 const flagsWithDeprecationCode = new Set();
 writeDeprecations();
 writeRemovedFlags();
@@ -74,7 +87,7 @@ function writeDeprecations() {
       rules.push({
         id: duplicates ? `${base}-${duplicates + 1}` : base,
         title: {
-          documented: `${title}: deprecated in the documentation`,
+          documented: `${title}: documentation-only deprecation`,
           application: `${title}: deprecated, with a warning for application code`,
           runtime: `${title}: deprecated, with a warning`,
           removed: `${title}: end of life`,
@@ -85,7 +98,7 @@ function writeDeprecations() {
         ...(reversal ? { until: reversal.versions } : {}),
         severity: { documented: "info", application: "warning", runtime: "warning", removed: "breaking" }[entry.state],
         risk: { documented: "low", application: "low", runtime: "low", removed: "medium" }[entry.state],
-        detection: detectionFor(title, type),
+        detection: DETECTION_BY_CODE[code] ?? detectionFor(title, type),
         references: [entry.reference, "https://nodejs.org/api/deprecations.html"].flat().filter(Boolean),
         ...(rules.length ? { supersedes: rules.map((rule) => rule.id) } : {}),
       });

@@ -23,7 +23,8 @@ export class RuleIndex {
             case "string":
               return match.values.map((value) => `string:${value}`);
             case "import-assertion":
-              return ["import-assertion:"];
+            case "folder-import":
+              return [`${match.kind}:`];
           }
         }),
       );
@@ -60,7 +61,7 @@ export class RuleIndex {
     return this.byKey.get(`member:${module}:${path.join(".")}`) ?? NONE;
   }
 
-  public named(kind: "module" | "property" | "string" | "import-assertion", value = ""): readonly SourceRule[] {
+  public named(kind: "module" | "property" | "string" | "import-assertion" | "folder-import", value = ""): readonly SourceRule[] {
     return this.byKey.get(`${kind}:${value}`) ?? NONE;
   }
 }

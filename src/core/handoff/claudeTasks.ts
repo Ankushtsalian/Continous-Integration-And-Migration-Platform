@@ -4,7 +4,6 @@ import type { Finding, MigrationPlan } from "../../models/migrationPlan";
 import type { ProjectLinks } from "../../models/sourceAnalysis";
 import { unique } from "../../utils/guards";
 import { hashText } from "../../utils/hash";
-import { uniqueFindings } from "../reporting/releaseImpact";
 import { GUIDE_FILE, LEARNED_FILE, shownPath } from "./answers";
 
 /** The id of tasks for test files that fail after files that they load were changed. */
@@ -64,6 +63,8 @@ export interface TaskList {
   readonly file: string;
   readonly content: string;
   readonly count: number;
+  /** Of `count`: changes that CIMP has no check for. Claude searches for them, and most do not apply. */
+  readonly searches: number;
   /** Short, because it stays in the context for the whole session. Free of characters that a shell or link changes. */
   readonly prompt: string;
 }
@@ -91,15 +92,17 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
   if (!stage) {
     return undefined;
   }
-  const single = ruleId === undefined ? undefined : uniqueFindings(plan).find(({ rule }) => rule.id === ruleId);
+  // One entry goes to Claude only if it belongs to that first stage, as the dashboard shows.
+  const single = ruleId === undefined ? undefined : stage.findings.find(({ rule }) => rule.id === ruleId);
   if (ruleId !== undefined && !single) {
     return undefined;
   }
   const sections = single
-    ? [{ title: "Task", tasks: [findingTask(single, true, MAX_TEXT, state.sourceCode.links)] }]
+    ? [{ title: "Task", tasks: [findingTask(single, true, MAX_TEXT, state.sourceCode.links)], ...(single.status === "not-checked" ? { search: true as const } : {}) }]
     : bulkSections(state, stage);
   const used = sections.filter(({ tasks }) => tasks.length > 0);
   const count = used.reduce((sum, { tasks }) => sum + tasks.length, 0);
+  const searches = used.reduce((sum, { tasks, search }) => sum + (search ? tasks.length : 0), 0);
   if (count === 0) {
     return undefined;
   }
@@ -145,6 +148,7 @@ export function createTaskList(state: MigrationSessionState, ruleId?: string, pa
     file,
     content: lines.join("\n"),
     count,
+    searches,
     prompt: `Read ${folder}/${file} and follow it. Work through the tasks until its check prints DONE.`,
   };
 }
@@ -163,6 +167,8 @@ interface Section {
   readonly title: string;
   readonly note?: string;
   readonly tasks: readonly Task[];
+  /** Its tasks are searches for changes that CIMP cannot check. */
+  readonly search?: true;
 }
 
 type Stage = MigrationPlan["stages"][number];
@@ -195,9 +201,18 @@ function compare(left: string, right: string, missing: number): number {
   return index === -1 ? 0 : (a[index] ?? 0) < (b[index] ?? 0) ? -1 : 1;
 }
 
-/** Files were changed since. That does not matter for what a person decides, or for servers. */
-export function isOutdated({ rule }: Finding, { mark, changedFiles }: TaskAnswer): boolean {
-  return mark === "done" && rule.detection.kind !== "manual" && changedFiles.length > 0;
+/**
+ * Files were changed since. That does not matter for what a person decides, or for servers.
+ * An answer about known places is about their files: a change elsewhere does not open it again.
+ * A new place in another file is new, so its file counts as changed too. A search covers the
+ * whole project, so there every changed file counts.
+ */
+export function isOutdated({ rule, usages = [] }: Finding, { mark, changedFiles }: TaskAnswer): boolean {
+  if (mark !== "done" || rule.detection.kind === "manual" || changedFiles.length === 0) {
+    return false;
+  }
+  const places = new Set(usages.map(({ file }) => file));
+  return places.size === 0 || changedFiles.some((file) => places.has(file));
 }
 
 function bulkSections(state: MigrationSessionState, stage: Stage): Section[] {
@@ -240,16 +255,19 @@ function bulkSections(state: MigrationSessionState, stage: Stage): Section[] {
     },
     {
       title: "To search for",
+      search: true,
       note: "CIMP has no check for these. Search for all of them together, then tick them in one edit and run the check once. Most do not apply.",
       tasks: unanswered.filter(isBreaking).map((item) => findingTask(item, false)),
     },
     {
       title: "To search for: warnings and notes",
+      search: true,
       note: "The same, in one more pass. This code still works on the target, so change it only where the replacement is simple and does the same. Otherwise use `[!]`.",
       tasks: unanswered.filter((item) => !isBreaking(item)).map((item) => findingTask(item, false, MAX_MINOR_TEXT)),
     },
     {
       title: "To search for again",
+      search: true,
       note: `Answered before. Look only at the files that were changed since: ${changedFiles.map((file) => oneLine(file)).join(", ")}`,
       tasks: again.map((item) => findingTask(item, false, isBreaking(item) ? MAX_TEXT : MAX_MINOR_TEXT)),
     },
@@ -299,7 +317,7 @@ function instructions({ metadata }: MigrationSessionState, stage: Stage, check: 
     "1. Take the first task with `[ ]`.",
     "2. Read only about 30 lines around each place. Read more only if a fix needs it.",
     "3. Make the smallest fix that keeps the behavior, also for callers.",
-    "4. Change the box to `[x]` and add a few words in parentheses right after the id: `(not used)`, or what you changed.",
+    "4. Change the box to `[x]` and add a few words in parentheses right after the rule id, as in ``- [x] T1 `DEP0001` (not used)``, or what you changed.",
     `5. Run \`${check}\`. It is fast and prints what is left and the next task. It lets the project's ESLint fix what it can in the files you changed, then lints as the Lint check of CIMP does: fix each \`LINT\` line it prints in the code, without disabling the rule.`,
     "6. If it still reports the task, try another way. After 3 attempts use `[!]` and write why.",
     "7. Repeat until it prints DONE. Do not stop between tasks to report. Before DONE, it runs the tests that load the files you changed: fix each `TEST FAILED` line it prints, starting with the command it names.",

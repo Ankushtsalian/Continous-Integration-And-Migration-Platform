@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
-const { testExample } = require("../../out/codemod/testExample.js");
+const { checkEvidence } = require("../../out/codemod/fixEvidence.js");
 const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
 const { renderDashboard } = require("../../out/providers/dashboard/dashboardView.js");
 const { findShareable } = require("../../out/rules/imported/compareWithTeam.js");
@@ -33,7 +33,7 @@ async function createTeam(context) {
     new KnowledgeBase(
       bundled,
       new ImportedPackStore(path.join(root, name), logger),
-      { verify: async (rules) => void new SourceCodeAnalyzer(rules), testExample },
+      { verify: async (rules) => void new SourceCodeAnalyzer(rules), checkEvidence: (rule) => checkEvidence(rule) },
       logger,
     );
   const learn = async (knowledge, ...lessons) => {
@@ -47,11 +47,18 @@ async function createTeam(context) {
   const folder = new TeamFolder(directory);
   // What each person's CIMP remembers about the folder.
   const memories = new Map();
-  const sync = async (knowledge, idle = true) => {
-    const outcome = await syncWithTeam(folder, knowledge, memories.get(knowledge) ?? { known: {}, declined: [] }, idle);
+  // Share with Team: both directions. `receive` is the automatic run, which never writes the folder.
+  const run = async (knowledge, idle, outgoing) => {
+    const outcome = await syncWithTeam(folder, knowledge, memories.get(knowledge) ?? { known: {}, declined: [] }, idle, outgoing);
     memories.set(knowledge, outcome.memory);
     return outcome;
   };
+  const sync = async (knowledge, idle = true) => {
+    const { result: { pending, ...result }, ...rest } = await run(knowledge, idle, true);
+    assert.equal(pending, 0, "Share leaves nothing waiting");
+    return { ...rest, result };
+  };
+  const receive = (knowledge) => run(knowledge, true, false);
   const share = (knowledge) => sync(knowledge);
   /** A change by hand to the solution that the person has, for example from an imported file. */
   const edit = async (knowledge, text) => {
@@ -62,7 +69,7 @@ async function createTeam(context) {
     await new Promise((resolve) => setTimeout(resolve, 5));
     await knowledge.install(selection);
   };
-  return { directory, folder, person, learn, share, sync, edit };
+  return { directory, folder, person, learn, share, sync, receive, edit };
 }
 
 test("a fix that one person got from Claude becomes an automatic fix for another", async (context) => {
@@ -86,6 +93,45 @@ test("a fix that one person got from Claude becomes an automatic fix for another
   const carla = person("carla");
   await carla.install(await carla.inspect(names.map((name) => path.join(directory, name))));
   assert.deepEqual((await sync(carla)).result, NO_CHANGE);
+});
+
+test("the automatic run only brings the team's rules in; this computer's go out only with Share", async (context) => {
+  const { directory, edit, person, learn, sync, receive } = await createTeam(context);
+  const [anna, ben] = [person("anna"), person("ben")];
+  const files = () => fs.readdirSync(directory).filter((name) => name.endsWith(".json")).sort();
+  const contents = () => files().map((name) => fs.readFileSync(path.join(directory, name), "utf8"));
+
+  // What Anna learned stays on her computer until she shares it.
+  await learn(anna, { rule: RULE, solution: "First." });
+  assert.deepEqual((await receive(anna)).result, { ...NO_CHANGE, pending: 1 });
+  assert.deepEqual(files(), [], "the automatic run never writes the team folder");
+  assert.deepEqual((await receive(anna)).result, { ...NO_CHANGE, pending: 1 }, "it still waits on the next run");
+  await sync(anna);
+  assert.equal(files().length, 1);
+  assert.deepEqual((await receive(anna)).result, { ...NO_CHANGE, pending: 0 });
+
+  // Ben gets it by himself.
+  assert.equal((await receive(ben)).result.received, 1);
+  assert.deepEqual(ben.registry.solutionsFor(RULE), ["First."]);
+
+  // Ben's own change waits; the folder keeps Anna's version.
+  const before = contents();
+  await edit(ben, "Ben's.");
+  assert.equal((await receive(ben)).result.pending, 1);
+  assert.deepEqual(contents(), before);
+
+  // The folder is the source of truth: if the team changed the pack too, its version comes in.
+  await learn(anna, { rule: RULE, solution: "Anna's newer." });
+  await sync(anna);
+  const outcome = await receive(ben);
+  assert.deepEqual([outcome.result.received, outcome.result.pending], [1, 0]);
+  assert.deepEqual(ben.registry.solutionsFor(RULE), ["Anna's newer."]);
+
+  // A removal here waits for Share too.
+  await ben.remove(SOLUTION_ID);
+  assert.deepEqual((await receive(ben)).result, { ...NO_CHANGE, pending: 1 });
+  assert.equal(files().length, 1, "the team's file stays");
+  assert.deepEqual(ben.imported.map(({ id }) => id), [], "and it does not come back by itself");
 });
 
 test("a change on either side reaches the other, and the newer one wins if both changed", async (context) => {
@@ -218,8 +264,11 @@ test("unusable and manipulated files stop no other rule", async (context) => {
     write(`${id}.json`, result);
   };
   copy("low", ({ rules }) => (rules[0].patterns[0].fix.risk = "low"));
-  copy("untested", (item) => delete item.example);
-  copy("wrong", ({ example }) => (example.after = "other();"));
+  copy("untested", (item) => {
+    delete item.example;
+    delete item.rules[0].examples;
+  });
+  copy("wrong", ({ rules }) => (rules[0].examples[0].after = "other();"));
 
   const content = await folder.read();
   assert.deepEqual(content.problems.map(({ fileName }) => fileName).sort(), ["broken.json", "folder.json", "other.json"]);
@@ -227,7 +276,7 @@ test("unusable and manipulated files stop no other rule", async (context) => {
   assert.equal(selection.packs.length, 2);
   const reason = (id) => problems.find((item) => item.id.endsWith(id)).reason;
   assert.match(reason("/low"), /high risk/);
-  assert.match(reason("/untested"), /needs its example/);
+  assert.match(reason("/untested"), /without an example/);
   assert.match(reason("/wrong"), /gives this instead/);
   assert.deepEqual(ben.imported, [], "a check changes nothing");
 });
@@ -240,8 +289,12 @@ test("file names stay inside the folder, and the dashboard offers sharing only w
   assert.equal(fs.readdirSync(directory).filter((name) => name.endsWith(".json")).length, 3);
   assert.equal(hashDocument({ a: 1 }), hashDocument(JSON.parse('{ "a": 1 }')));
 
-  const page = (teamFolder) =>
-    renderDashboard({ state: undefined, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true }, ...(teamFolder ? { teamFolder } : {}) }).rules;
+  const page = (teamFolder, teamSync) =>
+    renderDashboard({ state: undefined, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true }, ...(teamFolder ? { teamFolder } : {}), ...(teamSync ? { teamSync } : {}) }).rules;
   assert.doesNotMatch(page(), /shareRules|getTeamRules/);
-  assert.match(page("C:\\Team <b>"), /C:\\Team &lt;b&gt;[\s\S]*shareRules[\s\S]*getTeamRules/);
+  // The team's rules come in by themselves; this computer's go out only with Share.
+  assert.match(page("C:\\Team <b>"), /C:\\Team &lt;b&gt;[\s\S]*source of truth[\s\S]*Getting the team's rules…[\s\S]*shareRules[\s\S]*getTeamRules/);
+  assert.match(page("C:\\Team", { at: 0, text: "2 rules received.", failed: false, pending: 0 }), /Last checked [^<]*: 2 rules received\./);
+  assert.match(page("C:\\Team", { at: 0, text: "The folder cannot be opened.", failed: true, pending: 0 }), /class="notice">Last checked[^<]*The folder cannot be opened\./);
+  assert.match(page("C:\\Team", { at: 0, text: "You have the team's rules.", failed: false, pending: 2 }), /2 changes on this computer are not in the team folder yet[\s\S]*class="primary"[^>]*>Share with team \(2\)/);
 });

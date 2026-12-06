@@ -116,6 +116,8 @@ test("adding a file adds its rules, and a bad file is named", async (context) =>
 
 const emptyProject = {
   runtimeFlags: [],
+  nodeCommands: [],
+  exportFolderMappings: [],
   nativeDependencies: [],
   tools: [],
   files: { lockfiles: [], configurationFiles: [] },
@@ -149,8 +151,18 @@ function projectUsing(detection) {
       return { tools: [{ name: detection.name, evidence: ["package.json"] }] };
     case "project-file":
       return { files: { lockfiles: [detection.names[0]], configurationFiles: [] } };
+    case "node-command":
+      return { nodeCommands: [{ command: detection.commands[0], file: "package.json", location: "package.json (scripts.debug)" }] };
+    case "package-exports":
+      return { exportFolderMappings: [{ file: "package.json", key: "./features/" }] };
   }
 }
+
+test("metadata of an older CIMP leaves the new project checks open instead of reporting nothing", () => {
+  const { nodeCommands, exportFolderMappings, ...older } = emptyProject;
+  assert.equal(detectInProject({ kind: "node-command", commands: ["debug"] }, older).status, "not-checked");
+  assert.equal(detectInProject({ kind: "package-exports", check: "folder-mapping" }, older).status, "not-checked");
+});
 
 test("every bundled rule that reads project files has a positive and a negative case", async () => {
   const rules = (await loadKnowledge(rulesPath)).packs.flatMap((pack) => pack.rules);

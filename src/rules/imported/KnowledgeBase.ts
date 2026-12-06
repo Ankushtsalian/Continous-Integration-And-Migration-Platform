@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Logger, RuleCompiler } from "../../core/contracts";
 import type { RulePack } from "../../models/migrationRule";
 import type { SourceRulePack } from "../../models/sourceRule";
-import { asRecord, errorCode, unique } from "../../utils/guards";
+import { errorCode, unique } from "../../utils/guards";
 import { RulePackError } from "../loader/fields";
 import { parsePack, type Knowledge } from "../loader/rulePackLoader";
 import { RuleRegistry } from "../registry/RuleRegistry";
@@ -27,7 +27,18 @@ export interface PackImport {
   /** Ids of imported packs that this import replaces. */
   readonly replaces: readonly string[];
   readonly registry: RuleRegistry;
+  /** What the automatic fixes of the packs were tested on. */
+  readonly evidence: EvidenceSummary;
 }
+
+export interface EvidenceSummary {
+  readonly fixes: number;
+  readonly examples: number;
+  readonly unchanged: number;
+  readonly contextChecks: number;
+}
+
+const NO_EVIDENCE: EvidenceSummary = { fixes: 0, examples: 0, unchanged: 0, contextChecks: 0 };
 
 export interface LearnedLesson {
   readonly ruleId: string;
@@ -80,7 +91,10 @@ export class KnowledgeBase {
       const failed: StoredPack[] = [];
       for (const stored of waiting) {
         try {
-          const next = [...this.active, { ...stored, pack: parsePack(stored.document) }];
+          const pack = parsePack(stored.document);
+          // Was tested at the import. Without examples, nothing shows that the fix still works.
+          requireExamples(pack);
+          const next = [...this.active, { ...stored, pack }];
           this.current = await this.combine(next);
           this.active = next;
           progress = true;
@@ -116,7 +130,8 @@ export class KnowledgeBase {
     if (packs.length === 0) {
       throw new RulePackError("No file was selected.");
     }
-    return this.select(packs);
+    const selection = await this.select(packs);
+    return { ...selection, evidence: await this.prove(packs) };
   }
 
   /**
@@ -143,9 +158,12 @@ export class KnowledgeBase {
       const [rule] = "coverage" in pack ? [] : pack.rules;
       try {
         await this.select([item]);
-        const problem = rule && example ? await this.compiler.testExample(rule, example) : undefined;
-        if (problem !== undefined) {
-          throw new RulePackError(problem);
+        // A rule that only searches is tested on its example too.
+        if (rule && example) {
+          const { problems: [problem] } = await this.compiler.checkEvidence(rule);
+          if (problem !== undefined) {
+            throw new RulePackError(problem);
+          }
         }
       } catch (error) {
         problems.push({ lesson: ruleId, reason: reasonOf(error) });
@@ -159,7 +177,7 @@ export class KnowledgeBase {
       });
     }
     return {
-      ...(packs.size > 0 ? { selection: await this.select([...packs.values()]) } : {}),
+      ...(packs.size > 0 ? { selection: { ...(await this.select([...packs.values()])), evidence: await this.prove([...packs.values()]) } } : {}),
       lessons: [...accepted.values()],
       problems,
       covered,
@@ -185,6 +203,7 @@ export class KnowledgeBase {
       pack,
     }));
     let selection: PackImport | undefined;
+    let evidence = NO_EVIDENCE;
     let problems: { id: string; reason: string }[] = [];
     let progress = true;
     // A pack can refer to rules of another one, so failed ones get another chance.
@@ -195,8 +214,8 @@ export class KnowledgeBase {
       for (const item of waiting) {
         try {
           const next = await this.select([...(selection?.packs ?? []), item]);
-          await this.checkLesson(item);
-          selection = next;
+          evidence = add(evidence, await this.prove([item]));
+          selection = { ...next, evidence };
           progress = true;
         } catch (error) {
           failed.push(item);
@@ -208,24 +227,33 @@ export class KnowledgeBase {
     return { ...(selection ? { selection } : {}), problems };
   }
 
-  /** A shared fix from Claude has to meet the same conditions as one that was just written down. */
-  private async checkLesson({ id, document, pack }: ImportedPack): Promise<void> {
-    if (!isLearned(id) || "coverage" in pack) {
-      return;
+  /**
+   * Every automatic fix that does not come with CIMP must show that it works, wherever it
+   * comes from: a file, the team folder or Claude. Throws at the first problem.
+   */
+  private async prove(packs: readonly ImportedPack[]): Promise<EvidenceSummary> {
+    let summary = NO_EVIDENCE;
+    for (const { id, pack } of packs) {
+      if ("coverage" in pack) {
+        continue;
+      }
+      requireExamples(pack);
+      for (const rule of pack.rules) {
+        const fixes = rule.patterns.filter(({ fix }) => fix);
+        if (fixes.length === 0) {
+          continue;
+        }
+        if (isLearned(id) && fixes.some(({ fix }) => fix?.risk !== "high")) {
+          throw new RulePackError("A learned fix must be high risk.");
+        }
+        const { problems, ...evidence } = await this.compiler.checkEvidence(rule);
+        if (problems.length > 0) {
+          throw new RulePackError(`Source rule ${rule.id}: ${problems.join(" ")}`);
+        }
+        summary = add(summary, { fixes: fixes.length, ...evidence });
+      }
     }
-    const { before, after } = asRecord(asRecord(document).example);
-    for (const rule of pack.rules) {
-      if (rule.patterns.some(({ fix }) => fix && fix.risk !== "high")) {
-        throw new RulePackError("A learned fix must be high risk.");
-      }
-      if (typeof before !== "string" || typeof after !== "string") {
-        throw new RulePackError("A learned rule needs its example.");
-      }
-      const problem = await this.compiler.testExample(rule, { before, after });
-      if (problem !== undefined) {
-        throw new RulePackError(problem);
-      }
-    }
+    return summary;
   }
 
   private async select(packs: readonly ImportedPack[]): Promise<PackImport> {
@@ -235,6 +263,7 @@ export class KnowledgeBase {
       packs,
       replaces: this.active.filter((pack) => ids.has(pack.id)).map((pack) => pack.id),
       registry: await this.combine([...kept, ...packs]),
+      evidence: NO_EVIDENCE,
     };
   }
 
@@ -330,6 +359,26 @@ export class KnowledgeBase {
     const text = (await readFile(file, "utf8")).replace(/^﻿/, "");
     return extension === "json" ? (JSON.parse(text) as unknown) : this.compiler.readModule(path.basename(file), text);
   }
+}
+
+/** An automatic fix without an example is never accepted. */
+function requireExamples(pack: AnyPack): void {
+  if ("coverage" in pack) {
+    return;
+  }
+  const rule = pack.rules.find((item) => item.patterns.some(({ fix }) => fix) && (item.examples ?? []).length === 0);
+  if (rule) {
+    throw new RulePackError(`Source rule ${rule.id} has an automatic fix without an example. Add "examples" with "before" and "after".`);
+  }
+}
+
+function add(a: EvidenceSummary, b: EvidenceSummary): EvidenceSummary {
+  return {
+    fixes: a.fixes + b.fixes,
+    examples: a.examples + b.examples,
+    unchanged: a.unchanged + b.unchanged,
+    contextChecks: a.contextChecks + b.contextChecks,
+  };
 }
 
 /** Never quotes the file: the message of a JSON error contains a part of it. */

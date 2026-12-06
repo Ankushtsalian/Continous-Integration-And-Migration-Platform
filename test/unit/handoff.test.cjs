@@ -6,7 +6,7 @@ const { test } = require("node:test");
 const { createTaskList } = require("../../out/core/handoff/claudeTasks.js");
 const { writeTaskFolder } = require("../../out/core/handoff/TaskFolder.js");
 const { renderDashboard } = require("../../out/providers/dashboard/dashboardView.js");
-const { testExample } = require("../../out/codemod/testExample.js");
+const { checkEvidence } = require("../../out/codemod/fixEvidence.js");
 const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
 const { ImportedPackStore } = require("../../out/rules/imported/ImportedPackStore.js");
 const { KnowledgeBase } = require("../../out/rules/imported/KnowledgeBase.js");
@@ -68,7 +68,9 @@ test("everything that the dashboard marks as work by hand is counted", async (co
   for (const id of entries) {
     assert.ok(list.content.includes(`\`${id}\``), id);
   }
-  assert.ok(findings.includes(`Fix ${list.count} open issues with Claude`));
+  assert.ok(list.searches > 0 && list.searches < list.count);
+  assert.ok(findings.includes(`Fix ${list.count - list.searches} open issues with Claude`), "searches are not counted as fixes");
+  assert.ok(findings.includes(`Claude also checks ${list.searches} changes that CIMP cannot check`));
 });
 
 test("one finding gets a list of its own, with its automatic places", async (context) => {
@@ -163,7 +165,7 @@ test("a fix that Claude wrote down becomes an automatic change, if its example w
   const { root, session } = await prepare(context, { ...PROJECT, "src/manual.js": 'const crypto = require("crypto");\ncrypto.createCipher("aes192", key);\n' });
   const { finding } = { finding: session.state.planning.plans.direct.stages[0].findings.find(({ usages }) => usages?.some(({ file }) => file === "src/manual.js")) };
   const logger = { log: () => undefined };
-  const create = async () => new KnowledgeBase(await loadKnowledge(rulesPath), new ImportedPackStore(path.join(root, "store"), logger), { verify: async (rules) => void new SourceCodeAnalyzer(rules), testExample }, logger);
+  const create = async () => new KnowledgeBase(await loadKnowledge(rulesPath), new ImportedPackStore(path.join(root, "store"), logger), { verify: async (rules) => void new SourceCodeAnalyzer(rules), checkEvidence: (rule) => checkEvidence(rule) }, logger);
   const knowledge = await create();
   const lesson = {
     rule: finding.rule.id, solution: "Use the other function.",
@@ -217,7 +219,7 @@ test("without a team folder the work for Claude is still counted, so the dashboa
 test("one fix for every stage of a deprecation is one pack, also when it was saved for each stage before", async (context) => {
   const root = await temporaryWorkspace(context, {});
   const logger = { log: () => undefined };
-  const create = async () => new KnowledgeBase(await loadKnowledge(rulesPath), new ImportedPackStore(path.join(root, "store"), logger), { verify: async (rules) => void new SourceCodeAnalyzer(rules), testExample }, logger);
+  const create = async () => new KnowledgeBase(await loadKnowledge(rulesPath), new ImportedPackStore(path.join(root, "store"), logger), { verify: async (rules) => void new SourceCodeAnalyzer(rules), checkEvidence: (rule) => checkEvidence(rule) }, logger);
   const knowledge = await create();
   const lesson = (rule) => ({
     rule, solution: "Replace util.isObject(arg) with arg !== null && typeof arg === 'object'.",
@@ -279,6 +281,35 @@ test("files that a formatter only saves again after DONE do not reopen the answe
   assert.deepEqual(session.state.answers.get("DEP0091-removed")[0].changedFiles, ["src/manual.js"]);
 });
 
+test("a change that a later DONE of the check saw keeps the earlier answers, and a change after it does not", async (context) => {
+  const { fingerprint } = require("../../out/core/handoff/answers.js");
+  const { root, session, folder } = await prepare(context);
+  const list = createTaskList(session.state);
+  await writeTaskFolder(folder, root, list, program(root));
+  fs.writeFileSync(path.join(root, "src/manual.js"), "module.exports = () => undefined;\n");
+  tick(folder, list.file, "x");
+  fs.writeFileSync(path.join(folder, "learned.json"), '[{ "rule": "DEP0091-removed", "skip": "The code was not used." }]');
+  assert.equal(runCheck(folder, list.file).status, 0);
+
+  // Claude changes the file for the next version step, and the check of that list says DONE.
+  fs.appendFileSync(path.join(root, "src/manual.js"), "// fixed for the next step\n");
+  const files = {};
+  for (const file of ["src/manual.js", "src/automatic.js"]) {
+    files[file] = await fingerprint(path.join(root, file));
+  }
+  const later = new Date(Date.now() + 60_000);
+  for (const name of ["tasks-16-to-18.md", "tasks-16-to-18.done.json"]) {
+    fs.writeFileSync(path.join(folder, name), name.endsWith(".md") ? "# Node.js 16 to 18: 1 task\n\n- [ ] T1 `other` x\n" : JSON.stringify({ files }));
+    fs.utimesSync(path.join(folder, name), later, later);
+  }
+  await session.analyze(root);
+  assert.deepEqual(session.state.answers.get("DEP0091-removed")[0].changedFiles, [], "the work of the next step does not reopen it");
+
+  fs.appendFileSync(path.join(root, "src/manual.js"), "// edited by a person\n");
+  await session.analyze(root);
+  assert.deepEqual(session.state.answers.get("DEP0091-removed")[0].changedFiles, ["src/manual.js"]);
+});
+
 test("lint errors from validation become tasks, and the check says DONE only when ESLint passes", async (context) => {
   const eslint = fs.readFileSync(path.join(repositoryRoot, "test", "fixtures", "fake-eslint.cjs"), "utf8");
   const { root, session, folder } = await prepare(context, {
@@ -315,4 +346,38 @@ test("lint errors from validation become tasks, and the check says DONE only whe
   const done = runCheck(folder, list.file);
   assert.match(done.stdout, /^DONE\. /);
   assert.equal(done.status, 0);
+});
+
+test("a note before the rule id is read and checked like one after it", () => {
+  const { taskLines } = require("../../out/core/handoff/answers.js");
+  const lines = taskLines(
+    [
+      "- [x] T1 (false alarm: the `Connection` header (not the socket)) `DEP0149-documented` info: At: a.js:1",
+      "- [x] T2 `DEP0162-documented` (not used) info: At: b.js:2",
+      "- [!] T3 `DEP0156-documented` (a person decides)",
+      "- [ ] T4 `DEP0164-documented` info: At: c.js:3",
+      "- [x] T5 (no rule id here)",
+    ].join("\r\n"),
+  );
+  assert.deepEqual(
+    lines.map(({ box, task, ruleId, note }) => [box, task, ruleId, note]),
+    [
+      ["x", "T1", "DEP0149-documented", "false alarm: the `Connection` header (not the socket)"],
+      ["x", "T2", "DEP0162-documented", "not used"],
+      ["!", "T3", "DEP0156-documented", "a person decides"],
+      [" ", "T4", "DEP0164-documented", ""],
+    ],
+  );
+  assert.ok(lines[0].rest.includes(" At: "));
+});
+
+test("an answer about known places is outdated only by changes to their files", () => {
+  const { isOutdated } = require("../../out/core/handoff/claudeTasks.js");
+  const finding = { rule: { detection: { kind: "source-code" } }, usages: [{ file: "scripts/keys.js" }] };
+  const answer = (changedFiles) => ({ mark: "done", versions: "Node.js 14 to 16", changedFiles });
+  assert.equal(isOutdated(finding, answer(["libs/other.js"])), false);
+  assert.equal(isOutdated(finding, answer(["libs/other.js", "scripts/keys.js"])), true);
+  // A search has no places, so any change counts.
+  assert.equal(isOutdated({ ...finding, usages: [] }, answer(["libs/other.js"])), true);
+  assert.equal(isOutdated(finding, { ...answer(["scripts/keys.js"]), mark: "person" }), false);
 });

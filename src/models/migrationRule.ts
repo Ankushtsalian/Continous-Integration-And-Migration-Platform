@@ -22,6 +22,10 @@ export type RuleDetection =
   | { readonly kind: "old-npm-lockfile" }
   | { readonly kind: "tool"; readonly name: string }
   | { readonly kind: "project-file"; readonly names: readonly string[] }
+  /** `node <command>`, such as `node debug`, in package scripts and Dockerfiles. */
+  | { readonly kind: "node-command"; readonly commands: readonly string[] }
+  /** Something in "exports" or "imports" of the analyzed package.json files. */
+  | { readonly kind: "package-exports"; readonly check: "folder-mapping" }
   /** Needs source-code analysis, which arrives with the codemod engine. */
   | { readonly kind: "source-code"; readonly target: string }
   /** Cannot be decided from project files at all. */

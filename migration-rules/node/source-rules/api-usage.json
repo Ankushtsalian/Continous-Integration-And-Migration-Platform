@@ -469,9 +469,9 @@
       "title": "Uses weak Diffie-Hellman groups",
       "appliesTo": ["DEP0167"],
       "guidance": "Use modp14 or a later group.",
-      "complete": false,
       "patterns": [
-        {"match":{"kind":"member","module":"crypto","names":["getDiffieHellman","createDiffieHellmanGroup","DiffieHellmanGroup"],"use":"invoke","when":{"argument":0,"values":["modp1","modp2","modp5"]}}}
+        {"match":{"kind":"member","module":"crypto","names":["getDiffieHellman","createDiffieHellmanGroup","DiffieHellmanGroup"],"use":"invoke","when":{"argument":0,"values":["modp1","modp2","modp5"]}}},
+        {"match":{"kind":"member","module":"crypto","names":["getDiffieHellman","createDiffieHellmanGroup","DiffieHellmanGroup"],"use":"invoke","when":{"argument":0,"kinds":["unknown"]}},"certainty":"possible"}
       ]
     },
     {

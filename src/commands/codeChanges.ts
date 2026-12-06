@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import type { MigrationSession } from "../core/migration-orchestrator/MigrationSession";
-import { reviewedChanges } from "../models/migration";
+import { approvableChanges, reviewedChanges } from "../models/migration";
 import type { CodeChange, ReviewedChange } from "../models/sourceAnalysis";
 import { ChangePreviewProvider, changeIdsOf, previewUri } from "../providers/preview/ChangePreviewProvider";
 import { isRecord } from "../utils/guards";
@@ -82,10 +82,10 @@ export function resetChanges(session: MigrationSession, input: unknown): void {
 
 /** Leaves rejected changes alone, and high-risk changes for individual approval. */
 export async function approveAllChanges(session: MigrationSession): Promise<void> {
-  const pending = reviewed(session).filter((item) => item.decision === "pending");
-  const changes = pending.map(({ change }) => change).filter((change) => change.risk !== "high");
+  // A change of a later stage of a sequential plan cannot be approved before that stage.
+  const changes = approvableChanges(reviewed(session)).map(({ change }) => change);
   if (changes.length === 0) {
-    void vscode.window.showInformationMessage("There is no low or medium risk change left to review.");
+    void vscode.window.showInformationMessage("There is no low or medium risk change left to review in this stage.");
     return;
   }
   const files = new Set(changes.map((change) => change.file)).size;

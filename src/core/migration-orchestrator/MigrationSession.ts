@@ -82,6 +82,8 @@ export class MigrationSession {
   private sourceOverride: NodeVersion | undefined;
   /** The source version before CIMP changed the declarations. */
   private heldSource: NodeVersion | undefined;
+  /** The version that the current step changed the declarations to. */
+  private heldStop: NodeVersion | undefined;
   private target: NodeVersion | undefined;
   private strategy: MigrationStrategy = "direct";
   private scope: readonly PlanArea[] = PLAN_AREAS;
@@ -152,6 +154,7 @@ export class MigrationSession {
         this.selectionRoot = files.root;
         this.sourceOverride = undefined;
         this.heldSource = undefined;
+      this.heldStop = undefined;
         this.target = undefined;
         this.baseline = undefined;
         this.strategy = "direct";
@@ -216,6 +219,7 @@ export class MigrationSession {
     if (result.ok) {
       this.sourceOverride = result.version;
       this.heldSource = undefined;
+      this.heldStop = undefined;
       this.dependencies.logger.log("info", "Source version overridden", { source: result.version.text });
       this.publish(analysis);
     }
@@ -226,6 +230,7 @@ export class MigrationSession {
     if ((this.sourceOverride ?? this.heldSource) && this.analysis) {
       this.sourceOverride = undefined;
       this.heldSource = undefined;
+      this.heldStop = undefined;
       this.dependencies.logger.log("info", "Source version override cleared");
       this.publish(this.analysis);
     }
@@ -309,9 +314,14 @@ export class MigrationSession {
     }
     return this.write(async (files) => {
       const run = await this.dependencies.executor.apply(files, this.origin(source, target), changes);
-      if (run.status !== "failed" && state.source.origin === "detected") {
-        // The declarations name the new version now. The plan must still start at the old one.
+      if (run.status !== "failed" && state.source.origin !== "migration") {
+        // The declarations name the new version now. The plan must still start at the old one,
+        // and stop at this version until the person continues from it.
         this.heldSource = source;
+        this.sourceOverride = undefined;
+      }
+      if (run.status !== "failed") {
+        this.heldStop = target;
       }
       return run;
     });
@@ -334,6 +344,7 @@ export class MigrationSession {
       const result = await this.dependencies.executor.rollback(files, run, paths);
       if (result.run.status === "rolled-back") {
         this.heldSource = undefined;
+      this.heldStop = undefined;
       }
       return result;
     });
@@ -755,6 +766,8 @@ export class MigrationSession {
       evidence: analysis.detection.evidence,
       localRuntimes: analysis.localRuntimes,
       sourceCode: analysis.sourceCode,
+      // The project was changed for this stop; it stays the first one until the person continues from it.
+      ...(source.origin === "migration" && this.heldStop ? { firstStop: this.heldStop } : {}),
     });
     const { experience: _, ...visible } = analysis;
     const state: MigrationSessionState = {

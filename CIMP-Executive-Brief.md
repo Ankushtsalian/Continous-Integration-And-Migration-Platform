@@ -33,8 +33,8 @@ CIMP can't fix it ─► Claude Code fixes it once ─► CIMP tests the fix ─
 ```
 
 - What CIMP cannot change safely goes to Claude Code as a short task list with a check program. Claude works until the check prints `DONE`.
-- Claude writes down every reusable fix. CIMP **tests each one on its example** before saving it.
-- The fix is shared through the **team folder** (OneDrive, SharePoint or a network drive), which syncs **in both directions by itself**.
+- Claude writes down every reusable fix. CIMP **saves it only with evidence**: the fix must turn its example into exactly the expected code, and leave the same text alone where it is not the Node.js API (see ⭐ 3).
+- The fix is shared through the **team folder** (OneDrive, SharePoint or a network drive), which is the source of truth: the team's rules **come in by themselves**, and a person **shares** their own with one click.
 - From then on, everyone on the team gets that fix **automatically, offline, at no cost**. AI is paid for once per problem, not once per project.
 - Trust grows with evidence: a learned fix that passed in 3 migrations, never failed, and is covered by tests moves from high to medium risk.
 
@@ -56,6 +56,7 @@ CIMP can't fix it ─► Claude Code fixes it once ─► CIMP tests the fix ─
 - A real **JavaScript and TypeScript parser** finds Node.js APIs through `require`, `import`, destructuring, aliases and renamed variables.
 - It **follows APIs across files**, for example a helper module that re-exports `util.isArray`.
 - Each edit changes only the affected expression. Formatting and comments stay as they were, and the result is parsed again before it is offered.
+- **No automatic fix without evidence.** Three principles hold for every rule, built in, imported or learned: it says *what* changed, *why* and *when*; it understands the code, not just the text; and it proves itself. CIMP runs each fix on its examples and on **context checks** it builds itself, in which the same code is a project file, a local variable or a comment. A fix that touches any of them is refused. All 75 built-in fix rules pass 140 such checks.
 
 ### ⭐ 4. Deep, built-in Node.js knowledge
 
@@ -81,6 +82,7 @@ Even hard cases are handled safely. Removed functions such as `crypto.createCiph
 
 - **Validation** runs syntax, remaining-API, dependency, type, lint, build and test checks with the tools the project already has. Build and tests count only on the target Node.js version.
 - **Check Before Migration** records a baseline, so CIMP can tell **new failures from old ones**. An existing failing test does not block the upgrade.
+- **Tests of changed files:** right after Auto-fix or Claude's work, one click runs only the tests that load the changed files, with Jest, Vitest, Mocha or the Node.js test runner. Tests that fail go back to Claude, whose check does not print `DONE` until they pass.
 - **Honest reporting:** anything CIMP did not check is listed as *Not checked*, never shown as a clean result.
 
 ### ⭐ 7. The whole project, not just the code
@@ -101,7 +103,8 @@ If the version files disagree, CIMP **shows the evidence and asks** instead of g
 - **Dashboard:** the whole migration on one page.
 - **In the editor:** outdated code is underlined while you type. The light bulb (`Ctrl+.`) fixes one place or the whole file, and fix-on-save is available.
 - **Right-click any file or folder** to scan and fix only that path.
-- **Two strategies:** *direct* (one jump) or *sequential* (a stop at each LTS release), compared side by side.
+- **Two strategies:** *direct* (one jump) or *sequential* (a stop at each LTS release that needs a fix, one step at a time), compared side by side.
+- **Shared review decisions:** entries that need a person can be marked as reviewed. The decision is kept in the team folder, so nobody reviews the same entry twice, and it no longer goes to Claude.
 
 ### ⭐ 9. Extensible by the team
 
@@ -121,6 +124,8 @@ Teams can add rules for their **own libraries, base images and conventions** as 
 | Rollback that protects later edits | ❌ | ❌ | ❌ | ✅ |
 | Validation against a pre-migration baseline | ❌ | ❌ | ❌ | ✅ |
 | Learns, and shares fixes with the team | ❌ | ❌ | ❌ | ✅ |
+| Every automatic fix proven by examples and context checks | ❌ | ❌ | ⚠️ tests by hand | ✅ |
+| Runs only the tests affected by a change | ❌ | ❌ | ❌ | ✅ |
 | Repeatable cost per project | High | Paid every time | Low | **Near zero, falling over time** |
 
 ---
@@ -134,6 +139,7 @@ Teams can add rules for their **own libraries, base images and conventions** as 
 | **Compliance and security** | No network, no telemetry, secrets untouched. Suitable for sensitive codebases |
 | **Lower AI cost** | Claude is asked once per problem, and every later project gets the fix for free |
 | **Knowledge that stays** | Fixes live as tested rule packs in the team folder, not in one person's head |
+| **Trust in automation** | No fix runs without evidence, whether it comes with CIMP, from a team or from Claude |
 | **Consistency** | Every service is upgraded with the same rules and the same safety checks |
 | **Out-of-support runtimes removed** | Makes it practical to keep every service on a supported Node.js LTS |
 
@@ -148,9 +154,10 @@ Teams can add rules for their **own libraries, base images and conventions** as 
 | 3 | Open **Compare Direct and Sequential Plans** | Two strategies, side by side |
 | 4 | Show a code change: `new Buffer()` → `Buffer.from()` | Before and after, risk, confidence and its reason |
 | 5 | Type deprecated code in the editor, then press `Ctrl+.` | Live hints and a one-click fix |
-| 6 | Select **Auto-fix**, then **Validate Project** | Code, Dockerfile and CI updated; checks marked *new* or *as before* |
+| 6 | Select **Auto-fix**, then **Test Changed Files**, then **Validate Project** | Code, Dockerfile and CI updated; only the affected tests run first; checks marked *new* or *as before* |
 | 7 | Select **Roll Back Migration** | Everything back. Safe to try |
 | 8 | Show **Fix open issues with Claude** and the team folder | **The differentiator:** solved once, automatic for everyone |
+| 9 | Import the example pack from [RULE-PACKS.md](RULE-PACKS.md#evidence-for-a-fix), then again with its `examples` removed | **Trust:** the first import names its evidence; the second is refused, because no fix runs without proof |
 
 Projects ready for the demo are in `test/fixtures/end-to-end` (`commonjs-service`, `esm-typescript`, `staged-service`), each with a `before` and an `after` state.
 
@@ -158,8 +165,8 @@ Projects ready for the demo are in `test/fixtures/end-to-end` (`commonjs-service
 
 ## 6. Engineering quality
 
-- About **18,000 lines** of TypeScript. The core engine has **no VS Code dependency**, so it can be reused by a CLI or in CI.
-- Tests at unit, fixture, integration, end-to-end and VS Code smoke level. **Every source rule has its own fixture** with `input`, `negative` and `expected` files.
+- About **19,000 lines** of TypeScript. The core engine has **no VS Code dependency**, so it can be reused by a CLI or in CI.
+- Tests at unit, fixture, integration, end-to-end and VS Code smoke level. **Every source rule has its own fixture** with `input`, `negative` and `expected` files, and a test fails for any fix that its fixture does not use or that fails a context check.
 - Atomic file writes, hash-checked changes (a decision never carries over to edited code), and crash recovery.
 - Ships as a single `.vsix` and installs in seconds.
 

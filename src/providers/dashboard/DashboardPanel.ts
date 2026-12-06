@@ -7,7 +7,7 @@ import type { KnowledgeBase } from "../../rules/imported/KnowledgeBase";
 import { isLearned } from "../../rules/imported/lessons";
 import { isRecord } from "../../utils/guards";
 import { buildTargetChoices } from "../versionChoices";
-import { renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardSections } from "./dashboardView";
+import { renderDashboard, SEVERITY_FILTERS, type DashboardFilter, type DashboardInput, type DashboardSections } from "./dashboardView";
 
 /**
  * What a button of the page can do. The page cannot name other commands, and each
@@ -72,6 +72,7 @@ export class DashboardPanel implements vscode.Disposable {
     private readonly knowledge: KnowledgeBase,
     private readonly waitingFixes: () => number,
     private readonly teamFolder: () => string | undefined,
+    private readonly teamSync: () => DashboardInput["teamSync"] = () => undefined,
   ) {
     this.subscription = session.onDidChange(() => this.refresh());
   }
@@ -124,6 +125,7 @@ export class DashboardPanel implements vscode.Disposable {
     }
     const { state } = this.session;
     const teamFolder = this.teamFolder();
+    const teamSync = this.teamSync();
     const sections = renderDashboard({
       state,
       targets: state ? buildTargetChoices(state, this.assessor) : [],
@@ -131,6 +133,7 @@ export class DashboardPanel implements vscode.Disposable {
       filter: this.filter,
       waitingFixes: this.waitingFixes(),
       ...(teamFolder === undefined ? {} : { teamFolder }),
+      ...(teamSync === undefined ? {} : { teamSync }),
       ...(this.scan && this.scan.root === state?.workspaceRoot ? { scannedPath: this.scan.path } : {}),
     });
     const changed = Object.fromEntries(Object.entries(sections).filter(([id, content]) => this.sent[id] !== content));
@@ -196,7 +199,7 @@ export class DashboardPanel implements vscode.Disposable {
 /** Only the two bundled files can load. There is no inline code, and no connection is possible. */
 function createPage(source: string, style: string, script: string): string {
   // Summary first, then the work in the order it is done (filter, review, apply, validate), then what is only looked up.
-  const sections = ["header", "progress", "overview", "impact", "scan", "findings", "changes", "tests", "validation", "plan", "history", "evidence", "rules"];
+  const sections = ["header", "scan", "progress", "overview", "impact", "changes", "findings", "tests", "validation", "plan", "history", "evidence", "rules"];
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

@@ -16,13 +16,16 @@ const MAX_LISTED = 12;
 
 type Found = Awaited<ReturnType<KnowledgeBase["learn"]>> & { readonly version: string };
 
-/** Puts saved packs into the team folder, so that the team folder stays the one source of what was learned. */
+/**
+ * Called after packs were saved here. It never writes the team folder: the team folder is the one
+ * source of truth, and only Share with Team puts what was learned there.
+ */
 export type ShareLearned = (packIds: readonly string[]) => Promise<void>;
 
 /**
  * Keeps the fixes that Claude Code wrote down in the folder of the project in the team
  * folder. It does so by itself for work that the developer handed over from this
- * workspace, and then shares them with the team. Anything else waits until the developer
+ * workspace; Share with Team gives them to the team. Anything else waits until the developer
  * reviews it.
  */
 export class LessonKeeper implements vscode.Disposable {
@@ -67,7 +70,7 @@ export class LessonKeeper implements vscode.Disposable {
     await this.memory.update(SETTLED, undefined);
   }
 
-  /** Keeps a fix that was saved once for each stage of a deprecation only once, here and in the team folder. */
+  /** Keeps a fix that was saved once for each stage of a deprecation only once. Share with Team does so in the team folder. */
   public async mergeStages(): Promise<void> {
     try {
       const ids = await this.knowledge.mergeLearnedStages();
@@ -201,12 +204,10 @@ export class LessonKeeper implements vscode.Disposable {
     }
     this.user.requireIdle();
     await this.knowledge.install(selection);
-    let shared = true;
     try {
       await this.share(selection.packs.map(({ id }) => id));
     } catch (error) {
-      shared = false;
-      this.logger.log("warn", "Learned fixes were not put into the team folder", { reason: error instanceof Error ? error.message : "unknown error" });
+      this.logger.log("warn", "The team folder was not checked after saving fixes", { reason: error instanceof Error ? error.message : "unknown error" });
     }
     await this.memory.update(SETTLED, version);
     this.setWaiting(0);
@@ -214,12 +215,17 @@ export class LessonKeeper implements vscode.Disposable {
     await this.user.useChangedRules();
     void vscode.window
       .showInformationMessage(
-        shared
-          ? `CIMP saved ${plural(lessons)} from Claude in the team folder. From now on, Auto-fix and the task lists of the whole team use them.`
-          : `CIMP saved ${plural(lessons)} from Claude on this computer, but could not put them into the team folder. Run CIMP: Share Rules with Team when the folder is available.`,
+        `CIMP saved ${plural(lessons)} from Claude on this computer. Auto-fix uses them from now on. Share them with your team so that everyone's Auto-fix does.`,
+        "Share with Team",
         "Open Dashboard",
       )
-      .then((choice) => (choice === undefined ? undefined : vscode.commands.executeCommand("cimp.openDashboard")));
+      .then((choice) =>
+        choice === "Share with Team"
+          ? vscode.commands.executeCommand("cimp.shareRules")
+          : choice === undefined
+            ? undefined
+            : vscode.commands.executeCommand("cimp.openDashboard"),
+      );
   }
 
   private setWaiting(count: number): void {

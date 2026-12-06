@@ -1,5 +1,81 @@
 # Changelog
 
+## 0.19.0 (unreleased)
+
+**In short:** every automatic fix now proves it works, CIMP checks 11 more Node.js changes itself, and multi-step upgrades go one version at a time.
+
+### Before you update
+
+- **Imported packs need examples.** An imported pack with an automatic fix but no example is no longer loaded. CIMP names the rule: import the pack again with `examples` (see [RULE-PACKS.md](RULE-PACKS.md#three-rules-that-every-pack-meets)). Learned fixes keep working: their example now sits on the rule itself.
+
+### New
+
+#### Every automatic fix shows evidence
+
+CIMP now holds every rule to three principles: a rule says what changed, why and when; a fix understands the code and not only the text; and every automatic fix shows evidence that it works.
+
+- **Examples on rules.** Source rules can carry `examples` (`before` and `after`) and `unchanged` code. A fix in an imported or shared pack needs at least one example, and every fix pattern of a rule needs one that uses it.
+- **Context checks.** CIMP makes its own variants of each example, in which the same text is not the Node.js API: the module becomes a file of the project, a global becomes a local variable, and the code moves into a comment. A fix that changes any of them is refused.
+- **Same checks everywhere.** They run for fixes from a file, from the team folder and from Claude, which can now also list `unchanged` code in `learned.json`.
+- **Visible at import.** The import confirmation says how many examples and context checks the fixes passed.
+
+#### Fewer searches left for Claude
+
+CIMP now checks 11 more changes itself, which were "Not checked by CIMP" before. If it finds nothing, they no longer go to Claude. If it does, it names the places:
+
+| Change | What CIMP looks for |
+| --- | --- |
+| DEP0068 | `node debug` in scripts and Dockerfiles (new detection kind `node-command`) |
+| DEP0148 | Folder mappings that end with `/` in `exports` and `imports` of package.json (new detection kind `package-exports`) |
+| DEP0155 | Imports of a folder of a package, such as `pkg/lib/` (new match `folder-import`) |
+| DEP0149 | `.connection` of an HTTP request |
+| DEP0157 | Stream classes that a stream implementation extends |
+| DEP0167 | Weak Diffie-Hellman groups |
+| DEP0162 | `fs.write*()` |
+| DEP0164 | `process.exit()` and `process.exitCode` |
+| DEP0152 | Performance entries |
+| DEP0163 | `diagnostics_channel` |
+
+- Values that CIMP cannot judge, such as a variable, are listed for review.
+- Node-API callbacks (DEP0168) are now only a question for projects with native addons.
+- Source rules can match an assignment with `use: "assign"`, such as `process.exitCode = value`.
+
+### Improved
+
+#### One version step at a time
+
+The dashboard shows only the fixes of the current step, for example Node.js 16 to 18, and Auto-fix, Approve and Claude work on that step only. Once Auto-fix and Claude have fixed everything in it, the dashboard asks to continue, for example **Continue: Node.js 18 to 22**.
+
+- The plan skips LTS versions where nothing needs fixing, so the next step starts at the next version that needs a fix.
+- Entries of a later step have no Claude button, and the editor quick fix explains why.
+- The plan remembers the version it moved the project to, so applying a step no longer makes an earlier stop come back.
+
+#### Team folder: you decide what to share
+
+The team folder is the source of truth. The team's rules still come in by themselves, now also when you come back to VS Code.
+
+- **Sharing is your choice.** Your own rules, your removals and what Claude solved no longer go into the folder by themselves. They wait until you choose **Share with team** (dashboard) or **CIMP: Share Rules with Team**, and the dashboard counts what waits.
+- **The team wins on conflicts.** If the team changed a pack that you changed too, the team's version comes in.
+- **Sync status at a glance.** The dashboard shows when the folder was last checked and marks a failure, for example a folder that OneDrive has not synchronized.
+- **Get it now.** **CIMP: Get Team Rules Now** takes the team's rules over at once.
+
+#### A Claude button that says what it asks for
+
+Changes that CIMP cannot check are searches, not fixes, and the button now tells them apart:
+
+- With open issues: "Fix 3 open issues with Claude", plus "Claude also checks 6 changes that CIMP cannot check".
+- With nothing to fix: "Ask Claude to check 6 changes that CIMP cannot check".
+
+### Fixed
+
+- **Claude's answers stay answered.** An answer such as "not used" was opened again as soon as any source file changed, also when Claude itself changed the file for a later version step. Now a change that a later DONE of the check saw keeps the answer. A change after the last DONE, by a person or a tool, still reopens it.
+- **Every bundled fix is tested.** Four bundled fixes had no test that used them: `fs.X_OK`, `sqlite.StatementSync`, `require('_stream_passthrough')` and `require('_stream_writable')`. Their fixtures now cover them, and a test fails for any fix that no example uses.
+
+### Documentation
+
+- README, Getting Started, the Executive Brief and the architecture document now describe review decisions (0.17.9), tests of changed files (0.18.0) and fix evidence (0.19.0). The architecture document has new sections 8.3, 10.1 and 11.7 and decision AD-13.
+- The example pack in RULE-PACKS.md is complete and importable, and a test checks that its fix passes its evidence.
+
 ## 0.18.0 (2026-12-06)
 
 ### New

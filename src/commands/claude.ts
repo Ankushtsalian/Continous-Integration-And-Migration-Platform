@@ -60,7 +60,11 @@ export async function fixWithClaude(
   const tasks = createTaskList(limit(state, path), ruleId, path);
   if (!tasks) {
     void vscode.window.showInformationMessage(
-      state.planning.status === "ready" ? `There is nothing open for Claude${path ? ` in ${path}` : ""}.` : "Select a source and a target version first.",
+      state.planning.status !== "ready"
+        ? "Select a source and a target version first."
+        : ruleId !== undefined && isLaterStage(state, ruleId)
+          ? "This belongs to a later stage of the sequential plan. Claude gets it when the project works on the first stop and you continue from it, or switch to the direct plan."
+          : `There is nothing open for Claude${path ? ` in ${path}` : ""}.`,
     );
     return;
   }
@@ -177,4 +181,14 @@ async function openClaude(workspaceRoot: string, folder: string, prompt: string,
   if (copy === "Copy Prompt") {
     await vscode.env.clipboard.writeText(prompt);
   }
+}
+
+/** A rule that only a later stage of the selected plan has. */
+function isLaterStage({ planning }: MigrationSessionState, ruleId: string): boolean {
+  if (planning.status !== "ready") {
+    return false;
+  }
+  const [first, ...later] = planning.plans[planning.selected].stages;
+  const has = (stage: typeof first): boolean => stage?.findings.some(({ rule }) => rule.id === ruleId) ?? false;
+  return !has(first) && later.some(has);
 }

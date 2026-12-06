@@ -89,7 +89,8 @@ test("staged-service: from 16 to 24 in stages, and back in the opposite order", 
 
   const states = [];
   const runs = [];
-  for (const stage of ["18", "20", "22", "24"]) {
+  // Node.js 20 and 22 need no fix in this project, so the plan goes from 18 straight to 24.
+  for (const stage of ["18", "24"]) {
     assert.equal(session.state.planning.plans.sequential.stages[0].to.text, stage);
     states.push(read(root));
     runs.push(await applyEverything(session));

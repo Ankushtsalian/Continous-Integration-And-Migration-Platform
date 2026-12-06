@@ -15,8 +15,19 @@ const MEMORY = "cimp.teamRules";
 const DELAY = 2_000;
 /** In case the folder watcher misses a change, as it can on network drives. */
 const INTERVAL = 5 * 60_000;
+/** Coming back to VS Code synchronizes, but not more often than this. */
+const FOCUS_PAUSE = 30_000;
 const NOT_AVAILABLE =
   "The team folder cannot be opened. Check that it is synchronized, or select it again. Rules that you already use keep working.";
+
+/** What the dashboard shows about the last synchronization. */
+export interface TeamSyncStatus {
+  readonly at: number;
+  readonly text: string;
+  readonly failed: boolean;
+  /** Changes of this computer that wait for Share with Team. */
+  readonly pending: number;
+}
 
 interface StoredMemory extends TeamMemory {
   /** Another folder can be another team, so nothing is known about it. */
@@ -24,9 +35,10 @@ interface StoredMemory extends TeamMemory {
 }
 
 /**
- * Keeps the rule packs of this computer and the team folder the same, in both directions,
- * whenever either side changes. A program such as OneDrive synchronizes the folder: CIMP
- * itself uses no network. Every pack from the folder is checked like an imported one.
+ * The team folder is the one source of truth. What changes there comes to this computer by
+ * itself; what changes here goes there only when the person shares it. A program such as
+ * OneDrive synchronizes the folder: CIMP itself uses no network. Every pack from the folder is
+ * checked like an imported one.
  */
 export class TeamRules implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
@@ -36,6 +48,7 @@ export class TeamRules implements vscode.Disposable {
   private running: Promise<unknown> = Promise.resolve();
   private syncing = false;
   private announced = "";
+  private last: TeamSyncStatus | undefined;
 
   public readonly onDidChange = this.changed.event;
 
@@ -45,14 +58,20 @@ export class TeamRules implements vscode.Disposable {
     private readonly memento: vscode.Memento,
     private readonly logger: Logger,
   ) {
-    const interval = setInterval(() => this.schedule(), INTERVAL);
     this.disposables = [
       this.changed,
-      { dispose: () => clearInterval(interval) },
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration(`cimp.${SETTING}`)) {
+          this.last = undefined;
           this.watch();
           this.changed.fire();
+          this.schedule();
+        }
+      }),
+      // OneDrive or a network drive can change the folder while VS Code is in the background,
+      // and a folder watcher can miss that.
+      vscode.window.onDidChangeWindowState(({ focused }) => {
+        if (focused && Date.now() - (this.last?.at ?? 0) > FOCUS_PAUSE) {
           this.schedule();
         }
       }),
@@ -63,12 +82,20 @@ export class TeamRules implements vscode.Disposable {
         }
       }),
     ];
+    // Started last, so that a failure above leaves no timer that keeps running.
+    const interval = setInterval(() => this.schedule(), INTERVAL);
+    this.disposables.push({ dispose: () => clearInterval(interval) });
     this.watch();
   }
 
   public get folder(): string | undefined {
     const value = vscode.workspace.getConfiguration("cimp").get<unknown>(SETTING);
     return typeof value === "string" && path.isAbsolute(value.trim()) ? path.normalize(value.trim()) : undefined;
+  }
+
+  /** Undefined until the first synchronization with the current folder. */
+  public get status(): TeamSyncStatus | undefined {
+    return this.last;
   }
 
   public dispose(): void {
@@ -103,33 +130,43 @@ export class TeamRules implements vscode.Disposable {
         void vscode.window.showWarningMessage("The team folder cannot be opened. Select an existing folder with its full path.");
       } else {
         void vscode.window.showInformationMessage(
-          `The team folder is ready. CIMP keeps your rules and the team's the same from now on${describe(result, ": ")}.`,
+          `The team folder is ready. Its rules come to you by itself${describe(result, ": ")}. Your own rules go into it only when you choose Share with Team${
+            result.pending > 0 ? `: ${plural(result.pending)} ${result.pending === 1 ? "waits" : "wait"}` : ""
+          }.`,
         );
       }
     });
   }
 
-  /** Runs one synchronization after the last of several changes. */
+  /** Takes over the team's rules after the last of several changes. Never writes the folder. */
   public schedule(): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.sync(), DELAY);
   }
 
-  /** Synchronizes now, one run at a time. Undefined if there is no readable folder. */
-  public sync(): Promise<SyncResult | undefined> {
-    const next = this.running.then(() => this.syncNow());
+  /**
+   * Synchronizes now, one run at a time. Only `outgoing`, which the person asks for with Share
+   * with Team, writes the folder. Undefined if there is no readable folder.
+   */
+  public sync(outgoing = false): Promise<SyncResult | undefined> {
+    const next = this.running.then(() => this.syncNow(outgoing));
     this.running = next.catch(() => undefined);
     return next.catch((error: unknown) => {
       this.logger.log("error", "The team rules were not synchronized", { reason: error instanceof Error ? error.message : "unknown error" });
-      if (["EACCES", "EPERM", "EROFS"].includes(errorCode(error))) {
+      const readOnly = ["EACCES", "EPERM", "EROFS"].includes(errorCode(error));
+      if (readOnly) {
         this.warnOnce(["CIMP may only read the team folder, so your rules were not put into it."]);
       }
+      this.report(readOnly ? "CIMP may only read the team folder, so your rules were not put into it." : `It failed: ${error instanceof Error ? error.message : "unknown error"}`, true);
       return undefined;
     });
   }
 
-  /** For the commands Share Rules with Team and Get Team Rules: synchronizes and says what happened. */
-  public async syncAndReport(): Promise<void> {
+  /**
+   * For the commands Share Rules with Team (`outgoing`) and Get Team Rules: synchronizes and
+   * says what happened.
+   */
+  public async syncAndReport(outgoing: boolean): Promise<void> {
     if (this.folder === undefined) {
       const choice = await vscode.window.showInformationMessage(
         "Select a folder that your team shares, for example in OneDrive or SharePoint.",
@@ -140,21 +177,30 @@ export class TeamRules implements vscode.Disposable {
       }
       return;
     }
-    const result = await this.sync();
+    const result = await this.sync(outgoing);
+    if (outgoing && result) {
+      try {
+        // Learned fixes under their names from before 0.17.3 are replaced, so the folder has each once.
+        await this.publish(this.knowledge.imported.map(({ id }) => id).filter((id) => learnedPackId(id) === id));
+      } catch (error) {
+        this.logger.log("warn", "Learned fixes were not put into the team folder", { reason: error instanceof Error ? error.message : "unknown error" });
+      }
+    }
     if (!result) {
       void vscode.window.showErrorMessage(NOT_AVAILABLE);
+    } else if (outgoing) {
+      void vscode.window.showInformationMessage(
+        total(result) === 0 ? "The team folder already has all your rules." : `Shared with your team${describe(result, ": ")}.`,
+      );
     } else {
       void vscode.window.showInformationMessage(
-        total(result) === 0 ? "Your rules and the rules of your team are the same." : `Synchronized with your team${describe(result, ": ")}.`,
+        total(result) === 0 ? "You have the team's rules already." : `Took over the team's rules${describe(result, ": ")}.`,
       );
     }
   }
 
-  /**
-   * Puts the given packs into the team folder now, for fixes that were just learned.
-   * Throws if the folder cannot be written, so that the caller can say so.
-   */
-  public async publish(packIds: readonly string[]): Promise<void> {
+  /** Puts the given packs into the team folder. Only Share with Team calls it. */
+  private async publish(packIds: readonly string[]): Promise<void> {
     const folder = this.folder;
     if (folder === undefined || packIds.length === 0) {
       return;
@@ -178,7 +224,7 @@ export class TeamRules implements vscode.Disposable {
     }
   }
 
-  private async syncNow(): Promise<SyncResult | undefined> {
+  private async syncNow(outgoing: boolean): Promise<SyncResult | undefined> {
     const folder = this.folder;
     if (folder === undefined) {
       return undefined;
@@ -188,26 +234,38 @@ export class TeamRules implements vscode.Disposable {
     let outcome: SyncOutcome | undefined;
     try {
       // Rules must not change while CIMP changes files. A later run takes them over.
-      outcome = await syncWithTeam(new TeamFolder(folder), this.knowledge, memory, this.isIdle());
+      outcome = await syncWithTeam(new TeamFolder(folder), this.knowledge, memory, this.isIdle(), outgoing);
     } finally {
       this.syncing = false;
     }
     if (!outcome) {
       this.logger.log("warn", "The team rules folder cannot be read");
+      this.report("The folder cannot be opened. Check that it is synchronized, for example by OneDrive.", true);
       return undefined;
     }
     const { result, problems } = outcome;
     await this.remember(outcome.memory);
     if (total(result) > 0) {
       this.logger.log("info", "Team rules synchronized", { ...result });
-      this.changed.fire();
     }
+    this.report(
+      total(result) === 0 ? "You have the team's rules." : `${describe(result, "").replace(/^./, (first) => first.toUpperCase())}.`,
+      problems.length > 0,
+      problems.length > 0 ? ` ${plural(problems.length).replace("rule", "team rule")} cannot be used. The CIMP log names them.` : "",
+      result.pending,
+    );
     if (result.received + result.removedHere > 0) {
       await this.user.useChangedRules();
       void vscode.window.showInformationMessage(`CIMP took over rules from your team folder${describe(result, ": ")}.`);
     }
     this.warnOnce(problems);
     return result;
+  }
+
+  /** Keeps what happened for the dashboard, and shows it there. */
+  private report(text: string, failed: boolean, more = "", pending = this.last?.pending ?? 0): void {
+    this.last = { at: Date.now(), text: `${text}${more}`, failed, pending };
+    this.changed.fire();
   }
 
   private isIdle(): boolean {

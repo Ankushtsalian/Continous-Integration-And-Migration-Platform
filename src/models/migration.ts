@@ -100,6 +100,11 @@ export function fixableChanges(changes: readonly ReviewedChange[]): readonly Rev
   return changes.filter((item) => item.decision !== "rejected" && item.waitsForStage === undefined);
 }
 
+/** What "approve low and medium risk" takes: still pending, not high risk, and not waiting for a later stage. */
+export function approvableChanges(changes: readonly ReviewedChange[]): readonly ReviewedChange[] {
+  return changes.filter(({ change, decision, waitsForStage }) => decision === "pending" && change.risk !== "high" && waitsForStage === undefined);
+}
+
 /** Approved, and not waiting for a later stage. */
 export function applicableChanges(
   state: Pick<MigrationSessionState, "codeChanges" | "configurationChanges">,

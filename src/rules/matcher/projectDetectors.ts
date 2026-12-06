@@ -89,6 +89,24 @@ const DETECTORS: DetectorTable = {
     return found(evidence, `the project was checked for ${names.join(" and ")}`);
   },
 
+  "node-command": ({ commands }, { nodeCommands }) => {
+    if (!nodeCommands) {
+      return { status: "not-checked", evidence: [], explanation: "Analyze the project again to check the commands of node" };
+    }
+    const evidence = nodeCommands
+      .filter(({ command }) => commands.includes(command))
+      .map(({ command, file, location }) => ({ detail: `node ${command} in ${location}`, file }));
+    return found(evidence, `package scripts and Dockerfiles were searched for node ${commands.join(" and node ")}`);
+  },
+
+  "package-exports": (_detection, { exportFolderMappings }) => {
+    if (!exportFolderMappings) {
+      return { status: "not-checked", evidence: [], explanation: "Analyze the project again to check exports and imports of package.json" };
+    }
+    const evidence = exportFolderMappings.map(({ file, key }) => ({ detail: `"${key}" in ${file}`, file }));
+    return found(evidence, "exports and imports of the analyzed package.json files were checked. Installed packages are not covered");
+  },
+
   "source-code": ({ target }, project, source) => {
     const ids = new Set(source?.rules.map((rule) => rule.id));
     const usages = source?.analysis.usages.filter((usage) => ids.has(usage.sourceRuleId)) ?? [];

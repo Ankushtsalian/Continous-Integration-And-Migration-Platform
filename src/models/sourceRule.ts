@@ -23,13 +23,14 @@ export type SourceMatch =
   /**
    * A Node.js API reached through any import form. Names are paths inside the
    * module, such as `promises.rmdir`. Module `global` means global variables.
-   * `invoke` is a call with or without `new`; `call` is a call without `new`.
+   * `invoke` is a call with or without `new`; `call` is a call without `new`. `assign` is
+   * `api = value`, and `when` looks at the value with `kinds` and `values`.
    */
   | {
       readonly kind: "member";
       readonly module: string;
       readonly names: readonly string[];
-      readonly use: "any" | "invoke" | "call";
+      readonly use: "any" | "invoke" | "call" | "assign";
       readonly when?: CallCondition;
     }
   /** An import or require of a built-in module. */
@@ -39,7 +40,9 @@ export type SourceMatch =
   /** A string literal with this exact value. Always only a possible match. */
   | { readonly kind: "string"; readonly values: readonly string[] }
   /** `import ... assert { type: "json" }`. */
-  | { readonly kind: "import-assertion" };
+  | { readonly kind: "import-assertion" }
+  /** An import or require of a folder of a package, such as `pkg/lib/`: its name ends with a slash. */
+  | { readonly kind: "folder-import" };
 
 export type SourceFixAction =
   /** Use another member of the same module. `to` replaces the last part of the name. */
@@ -120,6 +123,26 @@ export interface SourceRule {
   readonly guidance: string;
   /** The first matching pattern decides. */
   readonly patterns: readonly SourcePattern[];
+  /** Code before and after the fix. A rule from outside CIMP needs one for each fix. */
+  readonly examples?: readonly RuleExample[];
+  /** Code that looks similar, which the rule must leave alone. */
+  readonly unchanged?: readonly string[];
+}
+
+/** Code in which a rule must find something, and the code that its fix must give. */
+export interface RuleExample {
+  readonly before: string;
+  readonly after: string;
+}
+
+/** What shows that the fixes of a rule do what they promise. */
+export interface FixEvidence {
+  readonly examples: number;
+  readonly unchanged: number;
+  /** Variants of the examples that CIMP made itself, in which the API is not the one of Node.js. */
+  readonly contextChecks: number;
+  /** Empty if the rule passed everything. */
+  readonly problems: readonly string[];
 }
 
 /** How someone solved it before, for a change that no rule can make. */

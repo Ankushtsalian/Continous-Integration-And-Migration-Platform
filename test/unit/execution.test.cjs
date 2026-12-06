@@ -284,17 +284,19 @@ test("a sequential plan applies one stage at a time", async (context) => {
   const { root, session } = await setUp(context);
   session.setStrategy("sequential");
   const [config] = session.state.configurationChanges;
-  assert.match(config.change.title, /to 16/);
+  // Node.js 16 and 20 need no fix in this project, so the plan does not stop there.
+  assert.deepEqual(session.state.planning.plans.sequential.stages.map(({ to }) => to.text), ["18", "22", "24"]);
+  assert.match(config.change.title, /to 18/);
   const waiting = session.state.codeChanges.filter((item) => item.waitsForStage !== undefined);
   assert.ok(waiting.every((item) => !item.worksOnSource));
   session.decide([config.change.id], "approved");
   const run = await session.applyApproved([config.change.id]);
-  assert.equal(run.target, "16", "the history names the stage, not the final target");
-  assert.match(await fs.readFile(path.join(root, ".nvmrc"), "utf8"), /^16/);
+  assert.equal(run.target, "18", "the history names the stage, not the final target");
+  assert.match(await fs.readFile(path.join(root, ".nvmrc"), "utf8"), /^18/);
   assert.deepEqual(session.state.configurationChanges, [], "the next stage starts when this one is finished");
   session.clearSourceOverride();
-  assert.equal(session.state.source.version.major, 16);
-  assert.match(session.state.configurationChanges[0].change.title, /to 18/);
+  assert.equal(session.state.source.version.major, 18);
+  assert.match(session.state.configurationChanges[0].change.title, /to 22/);
 });
 
 test("history, log and reports hold no source text", async (context) => {

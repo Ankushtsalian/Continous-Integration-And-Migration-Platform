@@ -9,7 +9,7 @@ import type { MigrationStage, MigrationStrategy, PlanArea, PlanningState } from 
 import type { NodeVersion } from "../models/nodeVersion";
 import type { ProjectMetadata } from "../models/projectMetadata";
 import type { CodeChange, SourceAnalysis, SourceUsage } from "../models/sourceAnalysis";
-import type { SourceRule } from "../models/sourceRule";
+import type { FixEvidence, SourceRule } from "../models/sourceRule";
 import type { SourceVersionDetection, VersionEvidence } from "../models/versionEvidence";
 
 export type LogLevel = "info" | "warn" | "error";
@@ -108,11 +108,7 @@ export interface ProjectValidation {
   validate(request: ValidationRequest, selected: readonly string[], hooks?: ValidationHooks): Promise<ValidationReport>;
 }
 
-/** Code in which a rule must find something, and the code that its fix must give. */
-export interface RuleExample {
-  readonly before: string;
-  readonly after: string;
-}
+export type { RuleExample } from "../models/sourceRule";
 
 /** Prepares rule packs that a developer wrote. Never runs them. */
 export interface RuleCompiler {
@@ -120,8 +116,8 @@ export interface RuleCompiler {
   readModule(fileName: string, text: string): Promise<unknown>;
   /** Throws if a source rule cannot be used. */
   verify(rules: readonly SourceRule[]): Promise<void>;
-  /** What is wrong with the result for the example, if anything. */
-  testExample(rule: SourceRule, example: RuleExample): Promise<string | undefined>;
+  /** Runs the rule on its examples, on its unchanged code and on variants that CIMP makes of them. */
+  checkEvidence(rule: SourceRule): Promise<FixEvidence>;
 }
 
 export interface LocalRuntimeProbe {
@@ -138,6 +134,11 @@ export interface PlanRequest {
   readonly evidence: readonly VersionEvidence[];
   readonly localRuntimes: LocalRuntimeReport;
   readonly sourceCode: SourceAnalysis;
+  /**
+   * The version that the project was changed to in the current step. The sequential plan stops
+   * there first, even if nothing is left to fix, until the person continues from it.
+   */
+  readonly firstStop?: NodeVersion;
 }
 
 /** Pure computation over an existing analysis: reads no files and changes nothing. */

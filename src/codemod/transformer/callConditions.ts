@@ -33,9 +33,11 @@ export function meetsCondition(
     return true;
   }
   const argument = parameters[condition.argument];
-  if (!argument) {
-    return false;
-  }
+  return argument !== undefined && meetsValueCondition(argument, condition, resolver);
+}
+
+/** The conditions on one value: an argument, or the value of an assignment. */
+export function meetsValueCondition(argument: ts.Expression, condition: CallCondition, resolver: NodeApiResolver): boolean {
   const value = unwrap(argument);
   if (condition.kinds && !condition.kinds.includes(kindOf(value, resolver))) {
     return false;
@@ -111,6 +113,13 @@ export function kindOf(expression: ts.Expression, resolver: NodeApiResolver, dep
   }
   if (depth > 10) {
     return "unknown";
+  }
+  if (ts.isPrefixUnaryExpression(node) && [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken].includes(node.operator)) {
+    return kindOf(node.operand, resolver, depth + 1) === "number" ? "number" : "unknown";
+  }
+  if (ts.isConditionalExpression(node)) {
+    const kind = kindOf(node.whenTrue, resolver, depth + 1);
+    return kind === kindOf(node.whenFalse, resolver, depth + 1) ? kind : "unknown";
   }
   if (ts.isBinaryExpression(node)) {
     const left = kindOf(node.left, resolver, depth + 1);

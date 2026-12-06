@@ -269,15 +269,14 @@ function realDeclaration(symbol: ts.Symbol): ts.Declaration | undefined {
   );
 }
 
+/** Globals that are a module, or a member of one. */
+export const GLOBAL_MODULES: Readonly<Record<string, ApiReference>> = {
+  Buffer: { module: "buffer", path: ["Buffer"] },
+  process: { module: "process", path: [] },
+};
+
 function globalReference(name: string): ApiReference {
-  switch (name) {
-    case "Buffer":
-      return { module: "buffer", path: ["Buffer"] };
-    case "process":
-      return { module: "process", path: [] };
-    default:
-      return { module: "global", path: [name] };
-  }
+  return Object.hasOwn(GLOBAL_MODULES, name) ? GLOBAL_MODULES[name] : { module: "global", path: [name] };
 }
 
 export function isRelative(module: string): boolean {

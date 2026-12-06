@@ -1,9 +1,8 @@
 import type { SourceUsage } from "../../models/sourceAnalysis";
-import { GUIDE_FILE, LEARNED_FILE } from "./answers";
+import { GUIDE_FILE, LEARNED_FILE, taskLines } from "./answers";
 import type { SourceRule } from "../../models/sourceRule";
 import { contains } from "../path-scan/pathScan";
 
-const TASK = /^\s*- \[([ xX!])\] (T\d+) `([^`]+)`/;
 /** Only the first line can limit the list. */
 const PATH = /^<!-- cimp-tasks scope=\w+ path=(\S*) -->/;
 const MAX_LINES = 15;
@@ -26,10 +25,8 @@ export function checkTasks(
   /** The folder of the task list, as the assistant reads it. */
   folder = ".",
 ): TaskCheck {
-  const tasks = taskFile.split(/\r?\n/).flatMap((line) => {
-    const [, box, id, ruleId] = TASK.exec(line) ?? [];
-    return box !== undefined && id !== undefined && ruleId !== undefined ? [{ box: box.toLowerCase(), id, ruleId, hasPlaces: line.includes(" At: ") }] : [];
-  });
+  // The same reading as CIMP's, so that no answered line escapes the check.
+  const tasks = taskLines(taskFile).map(({ box, task: id, ruleId, rest }) => ({ box, id, ruleId, hasPlaces: rest.includes(" At: ") }));
   if (tasks.length === 0) {
     return { done: false, output: "The task file has no tasks. Create it again in CIMP." };
   }

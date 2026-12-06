@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { readRuleModule } = require("../../out/codemod/readRuleModule.js");
-const { testExample } = require("../../out/codemod/testExample.js");
+const { checkEvidence } = require("../../out/codemod/fixEvidence.js");
 const { SourceCodeAnalyzer } = require("../../out/codemod/SourceCodeAnalyzer.js");
 const { RuleBasedMigrationPlanner } = require("../../out/core/migration-planner/MigrationPlanner.js");
 const { renderMigrationPlan } = require("../../out/core/reporting/planReport.js");
@@ -15,7 +15,7 @@ const { createPack, createPlanner, createSession, repositoryRoot, rulesPath, tem
 const compiler = {
   readModule: async (file, text) => readRuleModule(file, text),
   verify: async (rules) => void new SourceCodeAnalyzer(rules),
-  testExample,
+  checkEvidence: (rule) => checkEvidence(rule),
 };
 const sourcePack = (id, appliesTo, pattern = {}) => ({
   schemaVersion: 1, kind: "source-rule-pack", technology: "nodejs", id, title: id,
@@ -193,10 +193,17 @@ test("imported rules take part in the plan, and selections survive the change of
   assert.match(renderMigrationPlan(state), /Source: Wiki\) page\. `acme-client`/);
 });
 
-test("the examples in the rule pack guide are valid", () => {
+test("the examples in the rule pack guide are valid, and their fixes pass their evidence", async () => {
   const guide = fs.readFileSync(path.join(repositoryRoot, "RULE-PACKS.md"), "utf8").replaceAll("\r\n", "\n");
-  const examples = [...guide.matchAll(/```(json|ts)\n([\s\S]*?)```/g)].map(([, language, text]) =>
-    parsePack(language === "json" ? JSON.parse(text) : readRuleModule("example.ts", text)),
+  const examples = [...guide.matchAll(/```(json|ts|js)\n([\s\S]*?)```/g)].map(([, language, text]) =>
+    parsePack(language === "json" ? JSON.parse(text) : readRuleModule(`example.${language}`, text)),
   );
-  assert.deepEqual(examples.map((pack) => pack.id), ["acme-runtime", "acme-runtime-code"]);
+  assert.deepEqual(examples.map((pack) => pack.id), ["acme-runtime", "acme-runtime-code", "team-crypto-fixes"]);
+  const fixes = examples.flatMap((pack) => ("coverage" in pack ? [] : pack.rules)).filter((rule) => rule.patterns.some(({ fix }) => fix));
+  assert.equal(fixes.length, 1);
+  for (const rule of fixes) {
+    const evidence = await checkEvidence(rule);
+    assert.deepEqual(evidence.problems, [], rule.id);
+    assert.ok(evidence.contextChecks > 0);
+  }
 });

@@ -73,13 +73,21 @@ export async function removeRulePack(knowledge: KnowledgeBase, user: RuleUser, i
   }
 }
 
-function describe({ packs, replaces }: PackImport): string {
+function describe({ packs, replaces, evidence }: PackImport): string {
+  const { fixes, examples, unchanged, contextChecks } = evidence;
   return [
     ...packs.map(
       ({ pack, fileName }) =>
         `${pack.title} (${pack.id}): ${pack.rules.length} rules from ${fileName}${replaces.includes(pack.id) ? ". Replaces the imported version" : ""}`,
     ),
     "",
+    ...(fixes === 0
+      ? []
+      : [
+          `Tested: ${fixes} automatic ${fixes === 1 ? "fix" : "fixes"} gave the expected code for ${examples} ${examples === 1 ? "example" : "examples"}, ` +
+            `left ${unchanged} pieces of similar code alone and passed ${contextChecks} context checks, in which the same text is not the Node.js API.`,
+          "",
+        ]),
     "CIMP reads rule packs as data and does not run them. Their rules can propose changes to your code, which you review like all others. CIMP keeps a copy of the files.",
   ].join("\n");
 }

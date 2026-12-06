@@ -1,6 +1,7 @@
 import type {
   ArgumentKind,
   CallCondition,
+  RuleExample,
   SourceFix,
   SourceFixAction,
   SourceMatch,
@@ -40,7 +41,7 @@ export function parseSourceRulePack(document: unknown): SourceRulePack {
   return {
     id,
     title: text(pack, "title", `Source rule pack ${id}`),
-    rules: pack.rules.map((rule) => parseRule(rule, id)),
+    rules: pack.rules.map((rule) => parseRule(rule, id, pack.example)),
     solutions: solutions.map(asRecord).map((solution) => ({
       appliesTo: text(solution, "appliesTo", `A solution in ${id}`),
       text: text(solution, "text", `A solution in ${id}`),
@@ -48,7 +49,7 @@ export function parseSourceRulePack(document: unknown): SourceRulePack {
   };
 }
 
-function parseRule(value: unknown, packId: string): SourceRule {
+function parseRule(value: unknown, packId: string, packExample: unknown): SourceRule {
   const rule = asRecord(value);
   const id = identifier(rule, "id", `A rule in ${packId}`);
   const owner = `Source rule ${id}`;
@@ -62,7 +63,22 @@ function parseRule(value: unknown, packId: string): SourceRule {
     complete: flag(rule, "complete", true, owner),
     guidance: text(rule, "guidance", owner),
     patterns: rule.patterns.map((pattern) => parsePattern(pattern, owner)),
+    // Learned packs from before 0.19.0 keep their one example next to the rules.
+    examples: parseExamples(rule.examples ?? (packExample === undefined ? [] : [packExample]), owner),
+    unchanged: texts(rule, "unchanged", owner),
   };
+}
+
+const MAX_SAMPLES = 20;
+
+function parseExamples(value: unknown, owner: string): RuleExample[] {
+  if (!Array.isArray(value) || value.length > MAX_SAMPLES) {
+    throw new RulePackError(`${owner} needs a list of at most ${MAX_SAMPLES} examples.`);
+  }
+  return value.map((item) => {
+    const example = asRecord(item);
+    return { before: text(example, "before", `${owner} example`), after: text(example, "after", `${owner} example`) };
+  });
 }
 
 function parsePattern(value: unknown, owner: string): SourcePattern {
@@ -97,16 +113,21 @@ function parseMatch(value: unknown, owner: string): SourceMatch {
       if (names.some((name) => !NAME_PATH.test(name))) {
         throw new RulePackError(`${where} has an invalid name.`);
       }
-      const use = choice(match, "use", ["any", "invoke", "call"] as const, where);
+      const use = choice(match, "use", ["any", "invoke", "call", "assign"] as const, where);
       if (match.when !== undefined && use === "any") {
-        throw new RulePackError(`${where} has a condition, which needs "invoke" or "call".`);
+        throw new RulePackError(`${where} has a condition, which needs "invoke", "call" or "assign".`);
+      }
+      const onValue = ["kinds", "values"];
+      if (use === "assign" && Object.keys(asRecord(match.when ?? {})).some((key) => !onValue.includes(key))) {
+        // An assignment has one value and no arguments.
+        throw new RulePackError(`${where} assigns, so its condition can only have kinds and values.`);
       }
       return {
         kind: "member",
         module: text(match, "module", where),
         names,
         use,
-        ...(match.when === undefined ? {} : { when: parseCondition(match.when, where) }),
+        ...(match.when === undefined ? {} : { when: parseCondition(match.when, where, use === "assign") }),
       };
     }
     case "module":
@@ -115,13 +136,14 @@ function parseMatch(value: unknown, owner: string): SourceMatch {
     case "string":
       return { kind: "string", values: texts(match, "values", where, 1) };
     case "import-assertion":
-      return { kind: "import-assertion" };
+    case "folder-import":
+      return { kind: match.kind };
     default:
       throw new RulePackError(`${where} has an unsupported kind.`);
   }
 }
 
-function parseCondition(value: unknown, owner: string): CallCondition {
+function parseCondition(value: unknown, owner: string, isAssignment = false): CallCondition {
   const condition = asRecord(value);
   const where = `${owner} condition`;
   const known = [
@@ -148,7 +170,8 @@ function parseCondition(value: unknown, owner: string): CallCondition {
     }
     return list;
   };
-  if (condition.argument === undefined && ["kinds", "values", "property", "notNodeCallback"].some((key) => condition[key] !== undefined)) {
+  // The value of an assignment is the only one, so it needs no position.
+  if (!isAssignment && condition.argument === undefined && ["kinds", "values", "property", "notNodeCallback"].some((key) => condition[key] !== undefined)) {
     throw new RulePackError(`${where} does not say which argument it is about.`);
   }
   const kinds = texts(condition, "kinds", where).map((kind) => choice({ kinds: kind }, "kinds", ARGUMENT_KINDS, where));
@@ -280,6 +303,10 @@ function parseArgumentAction(action: Record<string, unknown>, owner: string): So
 }
 
 function fits(match: SourceMatch, action: SourceFixAction): boolean {
+  if (match.kind === "member" && match.use === "assign") {
+    // Only found. No fix knows how to change an assignment.
+    return false;
+  }
   switch (action.kind) {
     case "module":
       return match.kind === "module";

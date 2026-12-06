@@ -17,6 +17,14 @@ The rules are active in every project. CIMP keeps its own copy, so import the fi
 
 A pack is accepted completely or not at all. The message names the rule or the line with the problem.
 
+## Three rules that every pack meets
+
+CIMP holds the built-in rules and yours to the same three principles, and checks them when it reads a pack:
+
+1. **A rule says what changed, why and when.** A rule needs a `title`, a `description`, the releases in `effectiveIn`, and `references`. A source rule points with `appliesTo` to such a rule, and a fix says with `availableSince` since when its replacement exists.
+2. **A fix understands the code, not the text.** CIMP parses the code and follows each name back to its module, through imports, aliases, destructuring and across files. A name that the code declares itself is not the Node.js API. Matches by text alone (`property`, `string`) are only ever possible matches, and their fixes are high risk.
+3. **Every automatic fix has evidence.** See [Evidence for a fix](#evidence-for-a-fix).
+
 ## A rule pack
 
 ```json
@@ -77,6 +85,8 @@ A pack is accepted completely or not at all. The message names the rule or the l
 | `tool` | `name` | A development tool that CIMP recognizes |
 | `native-addon` | none | Native addons |
 | `old-npm-lockfile` | none | Lockfiles that npm 6 or older wrote |
+| `node-command` | `commands` | Commands of `node` itself, such as `debug` in `node debug app.js`, in scripts and Dockerfiles |
+| `package-exports` | `check: "folder-mapping"` | Keys of `exports` and `imports` in the analyzed package.json files that end with `/` |
 | `source-code` | `target` | What a source rule finds. Without one, the result is "Not checked" |
 | `manual` | `target` | Nothing. A person has to check `target` |
 
@@ -109,12 +119,13 @@ export default {
 
 | Match | Finds |
 | --- | --- |
-| `{ kind: "member", module, names, use }` | A member of a module, in every form of import. `use` is `any`, `call` or `invoke` (with or without `new`). `module: "global"` means global variables |
+| `{ kind: "member", module, names, use }` | A member of a module, in every form of import. `use` is `any`, `call`, `invoke` (with or without `new`) or `assign` (`api = value`; its `when` can only have `kinds` and `values`, which look at the value, and it has no `fix`). `module: "global"` means global variables |
 | `{ kind: "module", names }` | An import of a module |
 | `{ kind: "property", names }` | A property with this name on any object. Always only a possible match |
 | `{ kind: "string", values }` | A text with exactly this value. Always only a possible match |
+| `{ kind: "folder-import" }` | An import of a folder of a package, such as `pkg/lib/` or `#internal/` |
 
-Set `complete: false` on a source rule if finding nothing does not mean that the project is not affected. Set `certainty: "possible"` on a pattern if a person has to look at each place.
+Set `complete: false` on a source rule if finding nothing does not mean that the project is not affected. A complete rule is worth the effort: without it, the change stays "Not checked" and Claude has to search the whole project for it. A pattern with `certainty: "possible"` for values that CIMP cannot judge, such as `kinds: ["unknown"]`, often makes a rule complete. Set `certainty: "possible"` on a pattern if a person has to look at each place.
 
 A pattern can describe an automatic replacement with `fix`: an `action`, `risk`, `confidence`, `availableSince` (the first releases that have the replacement) and an optional `note`. A fix for a possible match must be high risk.
 
@@ -129,6 +140,54 @@ A pattern can describe an automatic replacement with `fix`: an `action`, `risk`,
 | `{ kind: "module", to }` | Loads another module |
 | `{ kind: "helper", code }` | Uses a function with the same arguments, and adds its `code` to the file. Needs a `member` match with `use: "any"`. Not for TypeScript files |
 | `{ kind: "add-new" }`, `{ kind: "remove-call" }` | Adds `new`, or removes a call without effect |
+
+### Evidence for a fix
+
+CIMP does not take a fix on trust. A source rule with a `fix` needs `examples`, a list of `{ before, after }`. It can also have `unchanged`, a list of similar pieces of code that it must leave alone:
+
+```js
+module.exports = {
+  schemaVersion: 1,
+  kind: "source-rule-pack",
+  technology: "nodejs",
+  id: "team-crypto-fixes",
+  title: "Crypto fixes of our team",
+  rules: [
+    {
+      id: "team-pseudo-random-bytes",
+      title: "Uses crypto.pseudoRandomBytes",
+      appliesTo: ["DEP0115"],
+      guidance: "Use crypto.randomBytes.",
+      patterns: [
+        {
+          match: { kind: "member", module: "crypto", names: ["pseudoRandomBytes"], use: "call" },
+          fix: { action: { kind: "rename", to: "randomBytes" }, risk: "low", confidence: "high", availableSince: ["0.5.8"] },
+        },
+      ],
+      examples: [
+        {
+          before: "const crypto = require('crypto');\ncrypto.pseudoRandomBytes(8);\n",
+          after: "const crypto = require('crypto');\ncrypto.randomBytes(8);\n",
+        },
+      ],
+      unchanged: ["const tools = require('./tools');\ntools.pseudoRandomBytes(8);\n"],
+    },
+  ],
+};
+```
+
+Save it as `team-crypto-fixes.js` and import it to see the evidence in the confirmation. Remove `examples` and import it again: CIMP refuses it.
+
+When you import the pack, CIMP refuses it if any of these is not true:
+
+| Check | Proves |
+| --- | --- |
+| Each example | The fix finds `before`, gives exactly `after`, and changes nothing in `after` |
+| Each fix | At least one example uses it. A rule with three fixes needs examples for all three |
+| `unchanged` | The fix changes none of it |
+| Context checks | CIMP makes variants of each `before` itself: the module becomes a file of the project, a global becomes a local variable (also `globalThis.name`), and the code goes into a comment. The fix must change none of them, because there the text is no longer the API of Node.js |
+
+The confirmation before the import says how many examples and context checks the fixes passed. Fixes that Claude found go through the same checks. A pack that CIMP stored earlier and that has a fix without examples is no longer loaded. CIMP says why, and you can import it again with examples.
 
 A source rule pack can also have `solutions`, a list of `{ appliesTo, text }`. The dashboard, the migration plan and the task lists for Claude show the text with the rule as a known solution. The bundled pack `deprecations.json` has one for every deprecation that no rule can change safely. CIMP creates such packs itself from fixes that Claude found. Their ids start with `learned/`.
 
@@ -145,12 +204,11 @@ Set it up once:
 3. In the File Explorer, right-click the folder and select **Always keep on this device**.
 4. In VS Code, run **CIMP: Select Team Rules Folder**. The setting `cimp.teamRulesFolder` belongs to your computer, because the path is different for everyone.
 
-Then CIMP keeps your rule packs and the folder the same, in both directions, without asking:
+The team folder is the source of truth. Rules come **in** by themselves; your own go **out** only when you share them:
 
-- **When:** at the start, when you analyze a project, a few seconds after a file in the folder or one of your rule packs changes, and every 5 minutes. **CIMP: Share Rules with Team** and **CIMP: Get Team Rules** do it at once and say what changed.
-- **New or changed on one side:** it goes to the other side. If both sides changed the same pack since they were last the same, the newer change wins.
-- **Removed on one side:** it is removed on the other side too, unless the other side changed it since. Then that change wins and comes back.
-- **Everything you import is shared.** Everyone who can open the folder can read it, so import no rules with secrets or private names.
+- **Incoming, by itself:** at the start, when you analyze a project, a few seconds after a file in the folder changes, when you come back to VS Code, and every 5 minutes. A pack that is new or changed in the folder comes to you, even if you changed it too. A pack removed from the folder is removed here, unless you changed it since. **CIMP: Get Team Rules Now** does it at once. The dashboard shows when it last ran and whether it failed.
+- **Outgoing, only with Share:** what you import, change or remove, and what Claude solved, stays on your computer until you choose **Share with team** in the dashboard or run **CIMP: Share Rules with Team**. The dashboard counts what waits. Sharing does both directions: if both sides changed the same pack since they were last the same, the newer change wins.
+- **Everything you share can be read by everyone who can open the folder,** so share no rules with secrets or private names.
 - Every pack from the folder is checked like an imported one, and learned fixes are tested on their example again. A pack that fails is left out, and CIMP says why.
 
 Good to know:
@@ -159,7 +217,7 @@ Good to know:
 - CIMP keeps its own copy, so the rules work without the folder.
 - An empty or partly synchronized folder never removes your rules.
 - If two people save the same rule at the same time, OneDrive can keep two files. CIMP keeps the newer one and replaces both with it.
-- While CIMP changes your files, it only updates the folder. It takes the team's changes over afterwards.
+- While CIMP changes your files, it does not take rules over. It does so afterwards.
 - A rule that you took over from the team is not replaced by a later answer of Claude. Remove it first if you want your own.
-- Fixes that Claude wrote down during a handover are put into the folder by themselves, as soon as CIMP saved them. The task lists for Claude are kept there too, in `projects`, one folder for each project.
+- Fixes that Claude wrote down during a handover are saved on your computer and used by Auto-fix at once. They go into the folder when you share. The task lists for Claude are kept in the folder, in `projects`, one folder for each project.
 - Everyone with edit permission can share rules. CIMP tests learned fixes on their example again, but only you can decide whether a rule is right.

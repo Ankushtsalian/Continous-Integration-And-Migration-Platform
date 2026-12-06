@@ -13,7 +13,8 @@ const LIST = /^tasks(?:-[\w.-]+)?\.md$/;
 /** What a person closed in the dashboard. In the format of a task list, but never handed to an assistant. */
 const REVIEWED = /^reviewed-[\w.-]+\.md$/;
 const HEADING = /^# (Node\.js .+?): \d+ tasks?$/m;
-const ANSWER = /^- \[([xX!])\] T\d+ `([^`]+)`(.*)$/gm;
+const TASK_LINE = /^\s*- \[([ xX!])\] (T\d+)\s+(.*)$/;
+const RULE_ID = /^`([^`]+)`(.*)$/;
 const MAX_NOTE = 200;
 /** Somebody else can write into the team folder, so its files are not trusted to be small. */
 const MAX_BYTES = 2_000_000;
@@ -71,15 +72,18 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
   if (folder === undefined) {
     return new Map();
   }
-  const lists: { text: string; writtenAt: number; done?: DoneSnapshot; byPerson: boolean }[] = [];
+  const lists: { text: string; writtenAt: number; done?: DoneSnapshot; doneAt?: number; byPerson: boolean }[] = [];
   for (const name of (await namesIn(folder)).filter((item) => LIST.test(item) || REVIEWED.test(item))) {
     const text = await readTaskFile(folder, name);
     const writtenAt = await changedAt(path.join(folder, name));
     if (text !== undefined && writtenAt !== undefined) {
       const done = readSnapshot(await readTaskFile(folder, doneFile(name)));
-      lists.push({ text, writtenAt, byPerson: REVIEWED.test(name), ...(done ? { done } : {}) });
+      const doneAt = done && (await changedAt(path.join(folder, doneFile(name))));
+      lists.push({ text, writtenAt, byPerson: REVIEWED.test(name), ...(done ? { done } : {}), ...(doneAt === undefined ? {} : { doneAt }) });
     }
   }
+  /** Every DONE of the check, also of lists for other versions. */
+  const snapshots = lists.flatMap(({ done, doneAt }) => (done && doneAt !== undefined ? [{ files: done.files, at: doneAt }] : []));
   if (lists.length === 0) {
     return new Map();
   }
@@ -92,13 +96,23 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
     contents.set(file, known);
     return known;
   };
-  /** Compared with what the files contained at DONE, or else with the time of the list. */
-  const changedSince = async (writtenAt: number, done: DoneSnapshot | undefined): Promise<string[]> => {
+  /**
+   * Compared with what the files contained at DONE, or else with the time of the list. A file
+   * that a later DONE of the check saw as it is now was changed by the assistant's own checked
+   * work, such as the fixes for a later version step. Those fixes replace old APIs, so they do
+   * not open the answers again. A change after the last DONE, by a person or a tool, does.
+   */
+  const changedSince = async (writtenAt: number, done: DoneSnapshot | undefined, doneAt: number | undefined): Promise<string[]> => {
+    const since = doneAt ?? writtenAt;
+    const later = snapshots.filter(({ at }) => at >= since);
     const changed: string[] = [];
     for (const { file, time } of times) {
       const expected = done?.files[file];
       if (expected === undefined ? time > writtenAt : (await contentOf(file)) !== expected) {
-        changed.push(file);
+        const content = await contentOf(file);
+        if (content === undefined || !later.some(({ files }) => files[file] === content)) {
+          changed.push(file);
+        }
       }
     }
     return changed;
@@ -108,15 +122,14 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
   // A person's review is applied last: it closes an entry whatever an assistant said about it.
   const order = (list: (typeof lists)[number]): number => (list.byPerson ? Infinity : list.writtenAt);
   for (const list of lists.sort((left, right) => order(left) - order(right))) {
-    const { text, writtenAt, done, byPerson } = list;
+    const { text, writtenAt, done, doneAt, byPerson } = list;
     const versions = HEADING.exec(text)?.[1];
     if (versions === undefined) {
       continue;
     }
-    const changedFiles = byPerson ? [] : await changedSince(writtenAt, done);
-    for (const [, box, id, rest] of text.matchAll(ANSWER)) {
-      if (id !== undefined && !(byPerson && box === "!")) {
-        const note = noteIn(rest ?? "");
+    const changedFiles = byPerson ? [] : await changedSince(writtenAt, done, doneAt);
+    for (const { box, ruleId: id, note } of taskLines(text)) {
+      if (box !== " " && !(byPerson && box === "!")) {
         const mark = byPerson ? "reviewed" : box === "!" ? "person" : "done";
         const answer: TaskAnswer = { mark, versions, changedFiles, ...(note === "" ? {} : { note }) };
         answers.set(id, [answer, ...(answers.get(id) ?? []).filter((item) => item.versions !== versions)]);
@@ -128,7 +141,7 @@ export async function readAnswers(folder: string | undefined, workspaceRoot: str
 
 /** The ids that a person closed in a file of `reviewedFile`. */
 export function reviewedIds(text: string): string[] {
-  return [...text.matchAll(ANSWER)].flatMap(([, box, id]) => (box !== "!" && id !== undefined ? [id] : []));
+  return taskLines(text).flatMap(({ box, ruleId }) => (box === "x" ? [ruleId] : []));
 }
 
 /** The file in which a person closes entries for one version pair, such as `Node.js 14 to 24`. */
@@ -169,20 +182,50 @@ function readSnapshot(text: string | undefined): DoneSnapshot | undefined {
   return undefined;
 }
 
+export interface TaskLine {
+  /** `x`, `!` or a space for an open task. */
+  readonly box: "x" | "!" | " ";
+  /** Such as `T3`. */
+  readonly task: string;
+  readonly ruleId: string;
+  readonly note: string;
+  /** What follows the rule id. */
+  readonly rest: string;
+}
+
+/**
+ * The tasks of a task list. An assistant writes its note right after the rule id, as asked, or
+ * sometimes right after the task number: `T2 (not used) \`DEP0162\``. Both count, because a line
+ * that does not count would be neither answered nor checked.
+ */
+export function taskLines(text: string): TaskLine[] {
+  return text.split(/\r?\n/).flatMap((line) => {
+    const [, box, task, after = ""] = TASK_LINE.exec(line) ?? [];
+    if (box === undefined || task === undefined) {
+      return [];
+    }
+    const before = noteIn(after);
+    const [, ruleId, rest = ""] = RULE_ID.exec(before === undefined ? after : after.slice(before.end).trimStart()) ?? [];
+    return ruleId === undefined
+      ? []
+      : [{ box: box.toLowerCase() as TaskLine["box"], task, ruleId, note: before?.text || noteIn(rest)?.text || "", rest }];
+  });
+}
+
 /** The words in parentheses after the id. They can contain parentheses themselves. */
-function noteIn(text: string): string {
-  const rest = text.trimStart();
-  if (!rest.startsWith("(")) {
-    return "";
+function noteIn(text: string): { readonly text: string; readonly end: number } | undefined {
+  const start = text.length - text.trimStart().length;
+  if (text[start] !== "(") {
+    return undefined;
   }
   let depth = 0;
-  for (let index = 0; index < rest.length; index += 1) {
-    depth += rest[index] === "(" ? 1 : rest[index] === ")" ? -1 : 0;
+  for (let index = start; index < text.length; index += 1) {
+    depth += text[index] === "(" ? 1 : text[index] === ")" ? -1 : 0;
     if (depth === 0) {
-      return rest.slice(1, index).trim().slice(0, MAX_NOTE);
+      return { text: text.slice(start + 1, index).trim().slice(0, MAX_NOTE), end: index + 1 };
     }
   }
-  return "";
+  return undefined;
 }
 
 async function namesIn(folder: string): Promise<string[]> {

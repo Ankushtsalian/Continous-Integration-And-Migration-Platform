@@ -121,6 +121,13 @@ function parseDetection(value: unknown, owner: string): RuleDetection {
       return { kind: "tool", name: text(detection, "name", where) };
     case "project-file":
       return { kind: "project-file", names: texts(detection, "names", where, 1) };
+    case "node-command":
+      return { kind: "node-command", commands: texts(detection, "commands", where, 1) };
+    case "package-exports":
+      if (detection.check !== "folder-mapping") {
+        throw new RulePackError(`${where} has an unsupported check.`);
+      }
+      return { kind: "package-exports", check: "folder-mapping" };
     case "source-code":
     case "manual":
       return { kind: detection.kind, target: text(detection, "target", where) };

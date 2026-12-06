@@ -44,6 +44,11 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+h1 + .project {
+  margin: -8px 0 12px;
+  overflow-wrap: anywhere;
+}
+
 h2 {
   font-size: 1.25em;
   font-weight: 600;
@@ -714,4 +719,9 @@ h3 {
 
 th {
   font-weight: 600;
+}
+
+/* "info, since 18.7.0" stays on one line next to the title. */
+summary .meta {
+  white-space: nowrap;
 }

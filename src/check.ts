@@ -14,7 +14,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { ParserSyntaxChecker } from "./codemod/ParserSyntaxChecker";
 import { readRuleModule } from "./codemod/readRuleModule";
-import { testExample } from "./codemod/testExample";
+import { checkEvidence } from "./codemod/fixEvidence";
 import { SourceCodeAnalyzer } from "./codemod/SourceCodeAnalyzer";
 import { checkTasks, type TaskCheck } from "./core/handoff/checkTasks";
 import { doneFile, fingerprint, LEARNED_FILE, readTaskFile, shownPath, type DoneSnapshot } from "./core/handoff/answers";
@@ -54,7 +54,7 @@ export async function check(
     {
       readModule: async (...request) => readRuleModule(...request),
       verify: async (imported) => void new SourceCodeAnalyzer(imported),
-      testExample,
+      checkEvidence: async (rule) => checkEvidence(rule),
     },
     logger,
   );

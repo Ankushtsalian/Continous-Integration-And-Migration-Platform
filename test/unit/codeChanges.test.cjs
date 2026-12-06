@@ -242,16 +242,25 @@ test("a replacement is offered only from the stage that has it, and says when it
   session.setTarget("22");
   session.setStrategy("sequential");
   const { stages } = session.state.planning.plans.sequential;
-  assert.deepEqual(stages.map((stage) => [stage.to.text, stage.codeChanges.length]), [["16", 0], ["18", 0], ["20", 1], ["22", 0]]);
+  // Node.js 18 needs no fix, so the plan does not stop there.
+  assert.deepEqual(stages.map((stage) => [stage.to.text, stage.codeChanges.length]), [["16", 0], ["20", 1], ["22", 0]]);
   assert.equal(session.state.codeChanges[0].worksOnSource, false);
-  assert.equal(session.state.codeChanges[0].waitsForStage, 3);
+  assert.equal(session.state.codeChanges[0].waitsForStage, 2);
 });
 
 test("a change for a later stage can be applied now if the next stop has the replacement", async (context) => {
-  const packs = [parseRulePack(createPack("a", [{ id: "x", effectiveIn: ["22.0.0"], detection: { kind: "source-code", target: "old" } }]))];
+  // "w" makes the plan stop at 18; 20 needs no fix, so the next stop is 22.
+  const packs = [
+    parseRulePack(
+      createPack("a", [
+        { id: "w", effectiveIn: ["18.0.0"], detection: { kind: "source-code", target: "old" } },
+        { id: "x", effectiveIn: ["22.0.0"], detection: { kind: "source-code", target: "old" } },
+      ]),
+    ),
+  ];
   const open16 = async (availableSince) => {
     const fix = { ...fixOf({ kind: "rename", to: "newer" }, "high"), availableSince };
-    const sources = [parseSourceRulePack(sourcePack([{ appliesTo: ["x"], patterns: [{ match: member, fix }] }]))];
+    const sources = [parseSourceRulePack(sourcePack([{ appliesTo: ["w", "x"], patterns: [{ match: member, fix }] }]))];
     const { planner } = await createPlanner(packs, sources);
     const { session } = await open(context, { "a.js": "require('util').old();\n" }, { planner, sourceAnalyzer: new SourceCodeAnalyzer(sources[0].rules) });
     session.setTarget("24");
@@ -268,14 +277,64 @@ test("a change for a later stage can be applied now if the next stop has the rep
   assert.deepEqual([item.worksOnSource, item.waitsForStage], [false, undefined]);
   assert.equal((await apply(now)).status, "applied");
 
-  const later = await open16(["17.0.0"]);
-  assert.equal(later.state.codeChanges[0].waitsForStage, 4);
+  const later = await open16(["19.0.0"]);
+  assert.deepEqual(later.state.planning.plans.sequential.stages.map(({ to }) => to.text), ["18", "22", "24"]);
+  assert.equal(later.state.codeChanges[0].waitsForStage, 2);
   await assert.rejects(apply(later), /not part of the current stage/);
   const page = renderDashboard({ state: later.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } });
-  assert.match(page.findings, /1 change cannot be applied yet[\s\S]*Node\.js 16[\s\S]*Switch to the direct plan/);
+  // Only the fixes of the current step are shown; the change of the next one is not offered yet.
+  assert.match(page.findings, /step 1 of 3: Node\.js 14\.21\.3 to 18/);
+  assert.doesNotMatch(page.changes, /a\.js/);
   later.setStrategy("direct");
   assert.equal(later.state.codeChanges[0].waitsForStage, undefined);
   assert.equal((await apply(later)).status, "applied");
+});
+
+test("a sequential step that is fixed asks to continue with the next version that needs a fix", async (context) => {
+  // "w" needs a fix at 18 and "x" at 22. Node.js 16 and 20 need none, so the plan does not stop there.
+  const packs = [
+    parseRulePack(
+      createPack("a", [
+        { id: "w", effectiveIn: ["18.0.0"], detection: { kind: "source-code", target: "old" } },
+        { id: "x", effectiveIn: ["22.0.0"], detection: { kind: "source-code", target: "older" } },
+        // CIMP has no check for "v": Claude may search for it, but that does not hold the step.
+        { id: "v", effectiveIn: ["18.0.0"], detection: { kind: "source-code", target: "maybe" } },
+      ]),
+    ),
+  ];
+  const sources = [
+    parseSourceRulePack(
+      sourcePack([
+        { id: "fix-w", appliesTo: ["w"], patterns: [{ match: member, fix: { ...fixOf({ kind: "rename", to: "newer" }), availableSince: ["15.0.0"] } }] },
+        { id: "fix-x", appliesTo: ["x"], patterns: [{ match: { ...member, names: ["older"] }, fix: { ...fixOf({ kind: "rename", to: "newest" }), availableSince: ["21.0.0"] } }] },
+      ]),
+    ),
+  ];
+  const { planner } = await createPlanner(packs, sources);
+  const { session } = await open(context, { "a.js": "require('util').old();\nrequire('util').older();\n" }, { planner, sourceAnalyzer: new SourceCodeAnalyzer(sources[0].rules) });
+  session.setTarget("24");
+  session.setStrategy("sequential");
+  const stops = () => session.state.planning.plans.sequential.stages.map(({ to }) => to.text);
+  const page = () => renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } }).findings;
+  assert.deepEqual(stops(), ["18", "22", "24"]);
+  assert.doesNotMatch(page(), /Step 1 is done/, "nothing is fixed yet");
+  assert.doesNotMatch(page(), /finding-x/, "the fix of the next step is not shown yet");
+
+  // As Auto-fix does: the code and the version file of this step.
+  const ids = [...session.state.codeChanges, ...session.state.configurationChanges].filter((item) => item.waitsForStage === undefined).map(({ change }) => change.id);
+  session.decide(ids, "approved", ids);
+  assert.equal((await session.applyApproved(ids)).status, "applied");
+  assert.deepEqual(stops(), ["18", "22", "24"], "the step stays until the person continues");
+  assert.match(page(), /Step 1 is done/);
+  assert.ok(page().includes("Continue: Node.js 18 to 22"));
+  assert.match(page(), /data-action="clearSource"/, ".nvmrc names 18 now, so continuing uses it");
+  assert.match(page(), /Claude can still check 1 change/, "the search for v is offered, not required");
+  const changes = renderDashboard({ state: session.state, targets: [], importedPacks: [], filter: { severity: "all", openOnly: true } }).changes;
+  assert.ok(changes.includes("Continue: Node.js 18 to 22"), "the proposed changes are empty, so they offer the next step too");
+
+  session.clearSourceOverride();
+  assert.deepEqual(stops(), ["22", "24"], "the next step starts at the version that needs a fix");
+  assert.match(page(), /finding-x/);
 });
 
 test("invalid source rules are rejected with the rule that is wrong", () => {
@@ -287,7 +346,9 @@ test("invalid source rules are rejected with the rule that is wrong", () => {
     });
   reject({ match: { kind: "regex" } }, /unsupported kind/);
   reject({ match: { ...member, names: ["a b"] } }, /invalid name/);
-  reject({ match: { ...member, when: { minArguments: 1 } } }, /needs "invoke" or "call"/);
+  reject({ match: { ...member, when: { minArguments: 1 } } }, /needs "invoke", "call" or "assign"/);
+  reject({ match: { ...member, use: "assign", when: { argument: 0, kinds: ["string"] } } }, /only have kinds and values/);
+  reject({ match: { ...member, use: "assign" }, fix: fixOf({ kind: "rename", to: "y" }) }, /does not fit/);
   reject({ match: { ...member, use: "call", when: { argumnet: 1 } } }, /unknown key "argumnet"/);
   reject({ match: { ...member, use: "call", when: { kinds: ["string"] } } }, /which argument/);
   reject({ match: member, fix: fixOf({ kind: "eval", code: "x" }) }, /unsupported kind/);

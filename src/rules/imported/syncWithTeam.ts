@@ -1,12 +1,14 @@
 import { planSync, type TeamMemory } from "./compareWithTeam";
 import type { KnowledgeBase } from "./KnowledgeBase";
-import { hashDocument, type TeamFolder } from "./TeamFolder";
+import { hashDocument, type TeamFile, type TeamFolder } from "./TeamFolder";
 
 export interface SyncResult {
   readonly received: number;
   readonly shared: number;
   readonly removedHere: number;
   readonly removedThere: number;
+  /** Changes of this computer that are not in the team folder, because only Share puts them there. */
+  readonly pending: number;
 }
 
 export interface SyncOutcome {
@@ -18,21 +20,36 @@ export interface SyncOutcome {
 }
 
 /**
- * Makes this computer and the team folder hold the same packs. `idle` false means that
- * the rules of this computer must not change now: only the folder is changed then, and a
- * later run takes the rest over. Undefined if the folder cannot be read.
+ * Brings the packs of the team folder to this computer. With `outgoing`, which only the person
+ * asks for, it also puts the packs of this computer into the folder; otherwise the folder is the
+ * one source of truth and is never written. `idle` false means that the rules of this computer
+ * must not change now: a later run takes them over. Undefined if the folder cannot be read.
  */
 export async function syncWithTeam(
   team: TeamFolder,
   knowledge: KnowledgeBase,
   memory: TeamMemory,
   idle: boolean,
+  outgoing = false,
 ): Promise<SyncOutcome | undefined> {
   const content = await team.read();
   if (!content) {
     return undefined;
   }
-  const plan = planSync(content, knowledge.imported, memory);
+  const full = planSync(content, knowledge.imported, memory);
+  // Without Share, a pack that the team changed since the last common version comes in, even if
+  // it changed here too. What only changed here waits for Share.
+  const newest = (files: readonly TeamFile[]): TeamFile | undefined =>
+    files.reduce<TeamFile | undefined>((best, file) => (best && best.modifiedAt >= file.modifiedAt ? best : file), undefined);
+  const teamWins = outgoing
+    ? []
+    : full.put.flatMap(({ item, replaces }) => {
+        const file = newest(replaces);
+        return file && file.hash !== memory.known[item.id] && file.hash !== hashDocument(item.document) ? [file] : [];
+      });
+  const won = new Set(teamWins.map(({ id }) => id));
+  const waiting = outgoing ? [] : full.put.filter(({ item }) => !won.has(item.id));
+  const plan = outgoing ? full : { ...full, take: [...full.take, ...teamWins], put: [], delete: [] };
   const known = new Map(Object.entries(plan.same));
   const problems = content.problems.map(({ fileName, reason }) => `${fileName}: ${reason}`);
   let received = 0;
@@ -80,8 +97,12 @@ export async function syncWithTeam(
     await team.remove(file);
     removedThere += 1;
   }
+  // What waits for Share keeps its last common version, so that the next run decides the same.
+  waiting.forEach(({ item }) => keepBase(item.id));
+  const deleted = outgoing ? [] : [...new Set(full.delete.map(({ id }) => id))];
+  deleted.forEach(keepBase);
   return {
-    result: { received, shared, removedHere, removedThere },
+    result: { received, shared, removedHere, removedThere, pending: waiting.length + deleted.length },
     memory: { known: Object.fromEntries(known), declined: memory.declined },
     problems,
   };

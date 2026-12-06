@@ -83,7 +83,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
         new SourceCodeAnalyzer(rules);
       }
     },
-    testExample: async (...request) => (await import("./codemod/testExample")).testExample(...request),
+    checkEvidence: async (rule) => (await import("./codemod/fixEvidence")).checkEvidence(rule),
   };
   const knowledge = new KnowledgeBase(
     bundled,
@@ -121,7 +121,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
   const reports = new ReportDocumentProvider(session);
   const previews = new ChangePreviewProvider(session);
   const analyze = (): Promise<void> => analyzeWorkspace(session, logger);
-  const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge, () => lessons.waiting, () => team.folder);
+  const dashboard = new DashboardPanel(context.extensionUri, session, assessor, knowledge, () => lessons.waiting, () => team.folder, () => team.status);
   const assistant = new MigrationAssistant(
     session,
     () => ({ analyzer: sourceAnalyzer, sourceRulesFor: (ruleId) => knowledge.registry.sourceRulesFor(ruleId) }),
@@ -139,7 +139,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     },
   };
   const team = new TeamRules(knowledge, ruleUser, context.globalState, logger);
-  const lessons = new LessonKeeper(session, knowledge, ruleUser, context.workspaceState, logger, (ids) => team.publish(ids));
+  const lessons = new LessonKeeper(session, knowledge, ruleUser, context.workspaceState, logger, () => team.sync().then(() => undefined));
   const analyzeAndCheckTeam = async (): Promise<void> => {
     await analyze();
     void team.sync();
@@ -244,8 +244,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<CimpAp
     registerCommand("cimp.importRulePacks", (input?: unknown) => importRulePacks(knowledge, ruleUser, input)),
     registerCommand("cimp.removeRulePack", (input?: unknown) => removeRulePack(knowledge, ruleUser, input)),
     registerCommand("cimp.selectTeamRulesFolder", (input?: unknown) => team.selectFolder(input)),
-    registerCommand("cimp.shareRules", () => team.syncAndReport()),
-    registerCommand("cimp.getTeamRules", () => team.syncAndReport()),
+    registerCommand("cimp.shareRules", () => team.syncAndReport(true)),
+    registerCommand("cimp.getTeamRules", () => team.syncAndReport(false)),
     registerCommand("cimp.showOutput", () => output.show()),
   );
   logger.log("info", "CIMP activated", {

@@ -210,42 +210,69 @@
       "id": "performance-entry-details",
       "title": "Observes performance entries",
       "appliesTo": ["DEP0152"],
-      "complete": false,
       "guidance": "For entries of type 'gc', 'http' and 'http2', read kind, flags and the others from entry.detail.",
       "patterns": [
-        {"match":{"kind":"member","module":"perf_hooks","names":["PerformanceObserver"],"use":"any"},"certainty":"possible"},
-        {"match":{"kind":"member","module":"global","names":["PerformanceObserver"],"use":"any"},"certainty":"possible"}
+        {"match":{"kind":"member","module":"perf_hooks","names":["PerformanceObserver","performance.getEntries","performance.getEntriesByName","performance.getEntriesByType"],"use":"any"},"certainty":"possible"},
+        {"match":{"kind":"member","module":"global","names":["PerformanceObserver","performance.getEntries","performance.getEntriesByName","performance.getEntriesByType"],"use":"any"},"certainty":"possible"}
       ]
     },
     {
       "id": "stream-thenables",
       "title": "Implements a stream",
       "appliesTo": ["DEP0157"],
-      "complete": false,
       "guidance": "Check that methods such as read, write, final and destroy call their callback and are not async functions.",
       "patterns": [
-        {"match":{"kind":"member","module":"stream","names":["Readable","Writable","Duplex","Transform"],"use":"invoke"},"certainty":"possible"}
+        {"match":{"kind":"member","module":"stream","names":["Readable","Writable","Duplex","Transform","PassThrough"],"use":"any"},"certainty":"possible"},
+        {"match":{"kind":"module","names":["readable-stream"]},"certainty":"possible"}
       ]
     },
     {
       "id": "fs-write-object",
       "title": "Writes an object to a file",
       "appliesTo": ["DEP0162"],
-      "complete": false,
       "guidance": "Convert the value yourself, with String(value) or JSON.stringify(value).",
       "patterns": [
-        {"match":{"kind":"member","module":"fs","names":["write","writeFile","writeFileSync","appendFile","appendFileSync"],"use":"call","when":{"argument":1,"kinds":["object"]}}}
+        {"match":{"kind":"member","module":"fs","names":["write","writeFile","writeFileSync","appendFile","appendFileSync"],"use":"call","when":{"argument":1,"kinds":["object"]}}},
+        {"match":{"kind":"member","module":"fs","names":["write","writeFile","writeFileSync","appendFile","appendFileSync"],"use":"call","when":{"argument":1,"kinds":["unknown"]}},"certainty":"possible"}
       ]
     },
     {
       "id": "process-exit-value",
       "title": "Passes another value than a number to process.exit()",
       "appliesTo": ["DEP0164"],
-      "complete": false,
       "guidance": "Pass a whole number. Print a message before, with console.error().",
       "patterns": [
         {"match":{"kind":"member","module":"process","names":["exit"],"use":"call","when":{"argument":0,"kinds":["array","object","function"]}}},
-        {"match":{"kind":"member","module":"process","names":["exit"],"use":"call","when":{"argument":0,"kinds":["string"]}},"certainty":"possible"}
+        {"match":{"kind":"member","module":"process","names":["exit"],"use":"call","when":{"argument":0,"kinds":["string","unknown"]}},"certainty":"possible"},
+        {"match":{"kind":"member","module":"process","names":["exitCode"],"use":"assign","when":{"kinds":["array","object","function"]}}},
+        {"match":{"kind":"member","module":"process","names":["exitCode"],"use":"assign","when":{"kinds":["string","unknown"]}},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "incoming-message-connection",
+      "title": "Reads .connection, maybe of an HTTP request",
+      "appliesTo": ["DEP0149"],
+      "guidance": "If the object is an HTTP request or response, replace .connection by .socket. They are the same object.",
+      "patterns": [
+        {"match":{"kind":"property","names":["connection"]},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "pattern-folder-import",
+      "title": "Imports a folder of a package",
+      "appliesTo": ["DEP0155"],
+      "guidance": "Import a file and not a folder: pkg/x/index.js instead of pkg/x/.",
+      "patterns": [
+        {"match":{"kind":"folder-import"},"certainty":"possible"}
+      ]
+    },
+    {
+      "id": "diagnostics-channel-subscribe",
+      "title": "Loads diagnostics_channel",
+      "appliesTo": ["DEP0163"],
+      "guidance": "Nothing to do. Node.js took this deprecation back, and channel.subscribe() is supported.",
+      "patterns": [
+        {"match":{"kind":"module","names":["diagnostics_channel"]},"certainty":"possible"}
       ]
     },
     {

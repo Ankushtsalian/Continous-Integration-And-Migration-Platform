@@ -59,7 +59,7 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 </head>
 <body>
 <nav class="side">
-<div class="brand">🧠 CIMP<small>Architecture · v0.17.8</small></div>
+<div class="brand">🧠 CIMP<small>Architecture · v0.19.0</small></div>
 <a href="#1--executive-summary">1. 🎯 Executive Summary</a>
 <a href="#2--architecture-drivers">2. 🧭 Architecture Drivers</a>
 <a href="#3--system-context">3. 🌐 System Context</a>
@@ -87,8 +87,8 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <h1 id="cimp-architecture">🧠 CIMP Architecture</h1>
 <h3 id="continuous-intelligence--modernization-platform">Continuous Intelligence &amp; Modernization Platform</h3>
 <p><strong>Node.js runtime modernization, fully offline</strong></p>
-<p><span class="pill"><span class="pill-l">version</span><span class="pill-v" style="background:#2563eb">0.17.8</span></span>
-<span class="pill"><span class="pill-l">phase</span><span class="pill-v" style="background:#7c3aed">5.13</span></span>
+<p><span class="pill"><span class="pill-l">version</span><span class="pill-v" style="background:#2563eb">0.19.0</span></span>
+<span class="pill"><span class="pill-l">phase</span><span class="pill-v" style="background:#7c3aed">6.3</span></span>
 <span class="pill"><span class="pill-l">Node.js</span><span class="pill-v" style="background:#339933">4 → 26</span></span>
 <span class="pill"><span class="pill-l">network</span><span class="pill-v" style="background:#dc2626">none</span></span>
 <span class="pill"><span class="pill-l">VS Code</span><span class="pill-v" style="background:#007ACC">1.90+</span></span></p>
@@ -107,7 +107,7 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <tr>
 <td style="text-align:left">Solution architecture (as built)</td>
 <td style="text-align:left">Enterprise and solution architects, security reviewers, engineering leads</td>
-<td style="text-align:left">Phases 1 to 5 implemented. Sections marked <em>target</em> describe the intended direction</td>
+<td style="text-align:left">Phases 1 to 6 implemented. Sections marked <em>target</em> describe the intended direction</td>
 </tr>
 </tbody>
 </table>
@@ -137,7 +137,12 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <tr>
 <td style="text-align:center">🌳</td>
 <td style="text-align:left">Source rules (AST-precise detection)</td>
-<td style="text-align:left"><strong>166</strong>, of which <strong>75</strong> have automatic fixes</td>
+<td style="text-align:left"><strong>166</strong>, of which <strong>75</strong> have automatic fixes (98 fix patterns), <strong>133</strong> known solutions</td>
+</tr>
+<tr>
+<td style="text-align:center">🧪</td>
+<td style="text-align:left">Fix evidence</td>
+<td style="text-align:left">Every fix proven by examples and <strong>140</strong> generated context checks</td>
 </tr>
 <tr>
 <td style="text-align:center">🟢</td>
@@ -147,7 +152,7 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <tr>
 <td style="text-align:center">🧩</td>
 <td style="text-align:left">Code base</td>
-<td style="text-align:left">~<strong>18,000</strong> lines of TypeScript in <strong>136</strong> modules, <strong>39</strong> commands</td>
+<td style="text-align:left">~<strong>19,000</strong> lines of TypeScript in <strong>139</strong> modules, <strong>41</strong> commands</td>
 </tr>
 <tr>
 <td style="text-align:center">📵</td>
@@ -180,6 +185,14 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <tr>
 <td style="text-align:left">Make knowledge permanent and shared</td>
 <td style="text-align:left">Learned fixes become tested rule packs in a team folder that syncs both ways</td>
+</tr>
+<tr>
+<td style="text-align:left">Trust automatic changes</td>
+<td style="text-align:left">No fix without evidence: examples, unchanged code and generated context checks (<a href="#83-fix-evidence">8.3</a>)</td>
+</tr>
+<tr>
+<td style="text-align:left">Give fast feedback after a change</td>
+<td style="text-align:left">Only the tests that load changed files run (<a href="#101-tests-of-changed-files">10.1</a>)</td>
 </tr>
 <tr>
 <td style="text-align:left">Usable on sensitive and air-gapped code</td>
@@ -221,6 +234,11 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <td style="text-align:left">✔️ <strong>Correctness</strong></td>
 <td style="text-align:left">An edit produces invalid code</td>
 <td style="text-align:left">The combined result is parsed again; on failure every proposal for that file becomes a manual task</td>
+</tr>
+<tr>
+<td style="text-align:left">🎯 <strong>Precision</strong></td>
+<td style="text-align:left">An imported or learned fix also matches a same-named local function</td>
+<td style="text-align:left"><code>checkEvidence</code> runs the fix on context variants and refuses the pack</td>
 </tr>
 <tr>
 <td style="text-align:left">🙋 <strong>Honesty</strong></td>
@@ -288,7 +306,7 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <h3 id="41-layers">4.1 Layers</h3>
 <div class="diagram"><pre class="mermaid">flowchart TB
     subgraph L1["🖥️ Presentation (may import vscode)"]
-        CMD["Commands (39)"]
+        CMD["Commands (41)"]
         SB["Sidebar tree"]
         DB["Dashboard webview"]
         ED["Editor assistant&lt;br/&gt;diagnostics, Quick Fix, fix-on-save"]
@@ -832,6 +850,40 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <blockquote class="callout note"><div class="callout-title">ℹ️ Note</div><p>Only <strong>learned</strong> fixes can lose their high risk (for example after three passing migrations with test coverage and no failure), because for bundled and imported rules a person chose the risk.</p>
 </blockquote>
 <hr>
+<h3 id="83-fix-evidence">8.3 Fix evidence</h3>
+<p>Three principles hold for every rule, built in or imported:</p>
+<ol>
+<li>📜 <strong>A rule says what changed, why and when</strong>: <code>title</code>, <code>description</code>, <code>effectiveIn</code> and <code>references</code> are required. A source rule reaches them through <code>appliesTo</code>, and a fix adds <code>availableSince</code>.</li>
+<li>🌳 <strong>A fix understands the code, not the text</strong>: matches resolve names through the parser (AD-3). Text-only matches (<code>property</code>, <code>string</code>) are always <em>possible</em> and their fixes high risk.</li>
+<li>🧪 <strong>Every automatic fix has evidence</strong>: <code>checkEvidence</code> (<code>codemod/fixEvidence.ts</code>) is the one gate for fixes from a file, the team folder or Claude.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th style="text-align:left">Check</th>
+<th style="text-align:left">Fails when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Examples</td>
+<td style="text-align:left">A fix does not turn <code>before</code> into exactly <code>after</code>, or changes <code>after</code> again</td>
+</tr>
+<tr>
+<td style="text-align:left">Pattern coverage</td>
+<td style="text-align:left">A fix pattern is used by no example (each pattern is tested by the rule up to it, against the rule before it)</td>
+</tr>
+<tr>
+<td style="text-align:left">Unchanged code</td>
+<td style="text-align:left">The fix changes code that the rule lists under <code>unchanged</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Context checks</td>
+<td style="text-align:left">The fix changes a variant that CIMP derives from each <code>before</code>: the module made a file of the project, a global (also <code>globalThis.x</code>, and globals that stand for a module such as <code>Buffer</code>) made a local variable, or the code put in a comment</td>
+</tr>
+</tbody>
+</table>
+<p>Imported packs are checked at import; a stored pack with a fix but no example is not loaded. Bundled fixes use their test fixtures as evidence (<code>input</code>/<code>expected</code> as the example, <code>negative</code> as unchanged), so the same gate runs over all of them in <code>test/unit/fixEvidence.test.cjs</code>. The import confirmation states the evidence that the fixes passed.</p>
 <h2 id="9--execution-recovery-and-rollback">9. 💾 Execution, Recovery and Rollback</h2>
 <p><code>MigrationExecutor</code> applies changes <strong>all-or-nothing</strong>:</p>
 <div class="diagram"><pre class="mermaid">flowchart LR
@@ -887,6 +939,16 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <li>📐 <strong>Baseline.</strong> <code>checkBefore</code> runs the project's tools before the first change for a target, on the source runtime if installed, and stores the result in the run records. <code>compareWithBaseline</code> compares checks by id and problems by code and file (not line, because edits move code), so a failure is marked <strong>new</strong> or <strong>as before</strong>.</li>
 <li>💾 <strong>Lint results persist</strong> <kbd>new in 5.13</kbd> The session keeps the last lint results (<code>state.lint</code>) even after the code changes, because the Claude handover builds lint tasks from them.</li>
 </ul>
+<h3 id="101-tests-of-changed-files">10.1 Tests of changed files</h3>
+<p><kbd>new in 0.18</kbd> <code>cimp.runChangedTests</code> runs only the tests that matter for the files that Auto-fix or Claude changed.</p>
+<ul>
+<li>🔗 <code>relatedTests</code> (<code>validation/relatedTests.ts</code>) walks the project's import graph (<code>ProjectLinks.importedBy</code>) backwards from each changed file and collects test files, plus changed test files themselves. This follows what files load; it is <strong>not a measured coverage</strong>.</li>
+<li>🏃 <code>findTestRunner</code> picks the runner that the package's <code>test</code> script names or has installed: <strong>Jest, Vitest, Mocha</strong> or the <strong>Node.js test runner</strong>. Installed runners start from their own package, without a shell; the Node.js runner runs each file alone, because its report does not name failed files.</li>
+<li>🎯 Tests run on the <strong>target runtime only</strong>. At most <code>MAX_TEST_FILES</code> (100) run at once; the rest are named, so nothing looks passed that did not run.</li>
+<li>🖥️ The dashboard section <strong>Tests of changed files</strong> lists changed files, their tests and the last result. <strong>Test Changed Files</strong> is offered right after Auto-fix and in <strong>Review Claude's Changes</strong>, and <strong>Validate Project</strong> offers it as an optional check (<code>CHANGED_TESTS</code>). The full validation report is not replaced.</li>
+<li>🤖 Failed test files go to Claude as a <strong>Failing tests</strong> section of the task list (see <a href="#113-the-check-program">11.3</a>).</li>
+<li>🧯 Project tools never inherit <code>NODE_TEST_CONTEXT</code>, which would make the Node.js runner skip every test and report a pass.</li>
+</ul>
 <hr>
 <h2 id="11--ai-assisted-handover-and-the-learning-loop">11. 🤖 AI-Assisted Handover and the Learning Loop</h2>
 <h3 id="111-concept">11.1 Concept</h3>
@@ -894,7 +956,7 @@ ul,ol{padding-left:24px}li{margin:5px 0}
     A["🚧 CIMP cannot fix safely"] --&gt; B["📋 Task list + check program&lt;br/&gt;in team folder"]
     B --&gt; C["🤖 Claude Code fixes,&lt;br/&gt;runs check until DONE"]
     C --&gt; D["📝 learned.json"]
-    D --&gt; E["🧪 testExample:&lt;br/&gt;before → after exactly"]
+    D --&gt; E["🧪 checkEvidence:&lt;br/&gt;examples, unchanged,&lt;br/&gt;context checks"]
     E --&gt; F["📦 Learned rule pack&lt;br/&gt;(high risk by default)"]
     F --&gt; G["☁️ Team folder sync"]
     G --&gt; H["⚡ Next project:&lt;br/&gt;automatic offline fix"]
@@ -915,6 +977,8 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <li>🔢 <strong>One list per version pair</strong> <kbd>new in 5.13</kbd> Files are named <code>tasks-[&lt;rule&gt;-]&lt;from&gt;-to-&lt;to&gt;.md</code> or <code>path-&lt;hash&gt;.md</code>, so a list for other versions never overwrites the answers of this one.</li>
 <li>🧹 <strong>Lint tasks</strong> <kbd>new in 5.13</kbd> One task per failed ESLint rule: only new problems if a baseline exists, otherwise all. The instruction is to fix the code, not the ESLint configuration, and to add no disable comments.</li>
 <li>🎯 <code>scanPath</code> handovers name the path in the first line; their answers are not read for the whole project.</li>
+<li>🧪 <strong>Failing tests</strong> <kbd>new in 0.18</kbd> Test files that failed in the last run of <a href="#101-tests-of-changed-files">tests of changed files</a> become a task section of their own.</li>
+<li>✅ <strong>Reviewed entries are left out</strong> <kbd>new in 0.17.9</kbd> Entries that a person closed (see <a href="#117-review-decisions">11.7</a>) go to Claude neither in the bulk list nor one by one.</li>
 </ul>
 <h3 id="113-the-check-program">11.3 The check program</h3>
 <p><code>check.cjs</code> starts <code>dist/check.js</code>, which runs <strong>without VS Code and without network</strong>:</p>
@@ -940,10 +1004,14 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 </tr>
 <tr>
 <td style="text-align:center">4</td>
-<td style="text-align:left">Prints <strong><code>DONE</code></strong> only when all of this is clear and every finished task with a known place has a lesson or a reason to skip it</td>
+<td style="text-align:left">Before <code>DONE</code>, runs the failing tests and the tests that load every file Claude changed, on the target runtime, and prints one <code>TEST FAILED &lt;file&gt;</code> line per failure with the command that shows why <kbd>new in 0.18</kbd></td>
 </tr>
 <tr>
 <td style="text-align:center">5</td>
+<td style="text-align:left">Prints <strong><code>DONE</code></strong> only when all of this is clear and every finished task with a known place has a lesson or a reason to skip it</td>
+</tr>
+<tr>
+<td style="text-align:center">6</td>
 <td style="text-align:left"><strong>At <code>DONE</code>, writes <code>&lt;list&gt;.done.json</code></strong> <kbd>new in 5.13</kbd>, a content fingerprint of every source file. CIMP then tells real changes from files that a formatter or linter merely saved again</td>
 </tr>
 </tbody>
@@ -964,12 +1032,21 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <p>Claude can write reusable fixes to <code>learned.json</code> next to the task list (format in <code>lessonGuide.ts</code>).</p>
 <ul>
 <li>🏷️ <code>readLessons</code> turns each into a source rule pack with an id starting <code>learned/</code>, checked by the normal parser.</li>
-<li>🧪 <code>testExample</code> runs the rule on its <code>before</code> code; the result must equal <code>after</code>, and the rule must not match <code>after</code>.</li>
+<li>🧪 <code>checkEvidence</code> (<code>codemod/fixEvidence.ts</code>) runs the rule on its <code>before</code> code; the result must equal <code>after</code>, and the fix must not change <code>after</code>. Claude can add <code>unchanged</code> code that the fix must leave alone, and CIMP adds its own <strong>context checks</strong> (see <a href="#83-fix-evidence">8.3</a>).</li>
 <li>🔴 Learned rules are <strong>always high risk at first</strong>, whatever the file says (see <a href="#82-confidence-model">8.2</a>).</li>
 <li>📝 A fix that no action can express is kept as text in <code>solutions</code> and appears in later task lists.</li>
 <li>🔁 A learned change replaces a bundled rule without a change if it covers at least the same migration rules.</li>
 <li>🛂 <code>LessonKeeper</code> saves automatically in a workspace from which the developer handed work over. A <code>learned.json</code> that arrived with a project <strong>waits for a review</strong> in a modal dialog.</li>
 <li>📦 Each lesson is a separate pack in the extension's storage, so one that no longer fits after an update does not affect the others.</li>
+<li>🧾 Since 0.19 the example is stored on the rule (<code>examples</code>), and a lesson may list <code>unchanged</code> code. Packs from before keep a top-level <code>example</code>, which the parser still reads.</li>
+</ul>
+<h3 id="117-review-decisions">11.7 Review decisions</h3>
+<p><kbd>new in 0.17.9</kbd> Entries marked <strong>Needs your review</strong> can be closed by a person (<code>cimp.markReviewed</code>).</p>
+<ul>
+<li>✅ <strong>Reviewed</strong> on one entry closes it without a question; <strong>Mark N as reviewed</strong> closes all open review entries of the current stage after a confirmation that lists them.</li>
+<li>📁 Decisions are written to <code>reviewed-&lt;from&gt;-to-&lt;to&gt;.md</code> in the project's folder of the team folder, next to Claude's task lists, so the whole team shares them. The file says that it is not a task list for an assistant.</li>
+<li>🔁 Unlike Claude's answers, a review stays closed when the code changes. <strong>Open again</strong> removes it and brings Claude's earlier answer back.</li>
+<li>🧭 In a plan with several stages, the work for Claude covers the current stage only. When nothing is left there, the dashboard says how many changes wait for a later stage and offers <strong>Continue from the new version</strong> or <strong>Switch to the direct plan</strong>.</li>
 </ul>
 <hr>
 <h2 id="12--knowledge-management-and-team-sync">12. 📚 Knowledge Management and Team Sync</h2>
@@ -1036,6 +1113,8 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 <li>🔒 The content security policy allows only the bundled script and style sheet.</li>
 <li>🎛️ A message from the page can only select an entry from a <strong>fixed command table</strong>. Commands check their arguments and ask for confirmation as everywhere else, so the page cannot approve or apply anything by itself.</li>
 <li>📊 Each rule counts once in the chart, at the first release line on the path that has the change.</li>
+<li>🎨 The Compatibility section is a card tinted by the overall risk; progress steps are colored cards, with the next step tagged <strong>Next</strong> <kbd>0.18</kbd>.</li>
+<li>🧪 Sections for <a href="#101-tests-of-changed-files">tests of changed files</a> and <a href="#117-review-decisions">review decisions</a>; the import confirmation for rule packs states the <a href="#83-fix-evidence">fix evidence</a>.</li>
 </ul>
 <h3 id="132-editor-assistant">13.2 Editor assistant</h3>
 <p><code>MigrationAssistant</code> analyzes open files with the same rules as the project analysis. <code>createHints</code> keeps the uses that matter for the selected plan and offers a change only if its result works at the current stage.</p>
@@ -1101,7 +1180,7 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 </tr>
 <tr>
 <td style="text-align:left">🪤 Malicious <code>learned.json</code> in a project</td>
-<td style="text-align:left">Waits for review in a modal dialog; tested on its example; high risk</td>
+<td style="text-align:left">Waits for review in a modal dialog; must pass its examples and context checks; high risk</td>
 </tr>
 <tr>
 <td style="text-align:left">💉 Webview injection</td>
@@ -1227,18 +1306,18 @@ ul,ol{padding-left:24px}li{margin:5px 0}
 │   ├── project-discovery/       scanner, tools, flags
 │   ├── version-management/      parsing, detection, catalog, targets, runtime probe
 │   ├── confidence/              assessChange, compareWithBaseline
-│   ├── handoff/                 task lists, answers, check logic, lesson guide, TaskFolder
+│   ├── handoff/                 task lists, answers, review decisions, check logic, lesson guide, TaskFolder
 │   ├── live-analysis/           editor hints
 │   ├── path-scan/               scan of one file or folder
 │   ├── reporting/               Markdown reports
 │   ├── migration-executor/      applying and rolling back changes
 │   └── workspace/               read and write guards, encodings, secret-file rules
-├── codemod/                   parser/, transformer/, generator/, SourceCodeAnalyzer, testExample
+├── codemod/                   parser/, transformer/, generator/, SourceCodeAnalyzer, testExample, fixEvidence (evidence gate)
 ├── configuration/             runtime-config/, docker/, ci-cd/; proposed changes
 ├── dependency/                lockfile-analyzer/, compatibility/
 ├── rules/                     loader/, registry/, matcher/, imported/ (KnowledgeBase, TeamFolder, sync, lessons)
 ├── rollback/                  snapshots and run records
-├── validation/                checks, local tools, lint, problems, process runner
+├── validation/                checks, local tools, lint, related tests and runners, problems, process runner
 ├── models/                    shared data types
 └── utils/
 
@@ -1301,8 +1380,16 @@ test/                          unit/, integration/, vscode/, fixtures/
 <td style="text-align:left">Every source rule has <code>input</code>, <code>negative</code> and <code>expected</code> files</td>
 </tr>
 <tr>
+<td style="text-align:left">Fix evidence</td>
+<td style="text-align:left">Every bundled fix passes <code>checkEvidence</code> on its fixtures: each fix pattern used, negative unchanged, all context checks passed</td>
+</tr>
+<tr>
 <td style="text-align:left">Coverage rule</td>
 <td style="text-align:left">Every deprecation that can appear in code has an automatic fix or a documented solution</td>
+</tr>
+<tr>
+<td style="text-align:left">Changed-file tests</td>
+<td style="text-align:left">Import-graph walk, runner detection for Jest, Vitest, Mocha and Node.js, per-file results</td>
 </tr>
 <tr>
 <td style="text-align:left">Integration</td>
@@ -1404,6 +1491,12 @@ test/                          unit/, integration/, vscode/, fixtures/
 <td style="text-align:left">Formatter re-saves must not invalidate answers</td>
 <td style="text-align:left"><code>*.done.json</code> next to each task list</td>
 </tr>
+<tr>
+<td style="text-align:left"><strong>AD-13</strong></td>
+<td style="text-align:left">No automatic fix without evidence <kbd>0.19</kbd></td>
+<td style="text-align:left">A fix must be traceable, context-aware and proven (see <a href="#83-fix-evidence">8.3</a>)</td>
+<td style="text-align:left">Imported fixes need <code>examples</code>; stored packs without them are not loaded</td>
+</tr>
 </tbody>
 </table>
 <hr>
@@ -1452,6 +1545,21 @@ test/                          unit/, integration/, vscode/, fixtures/
 <td style="text-align:left">Concurrent edits of the same pack: newer wins</td>
 <td style="text-align:left">One lesson per pack limits the impact</td>
 </tr>
+<tr>
+<td style="text-align:left">Tests of changed files</td>
+<td style="text-align:left">Found through imports, not coverage; four runners; at most 100 files per run</td>
+<td style="text-align:left">Files beyond the limit are named; full validation stays available</td>
+</tr>
+<tr>
+<td style="text-align:left">Fix evidence</td>
+<td style="text-align:left">Context checks prove that a fix reads meaning, not that new code behaves like old code</td>
+<td style="text-align:left">Examples, runtime-equivalence tests for hard cases, the project's own tests</td>
+</tr>
+<tr>
+<td style="text-align:left">Older imported packs</td>
+<td style="text-align:left">A stored fix without examples is no longer loaded after 0.19</td>
+<td style="text-align:left">The reason names the rule; import again with <code>examples</code></td>
+</tr>
 </tbody>
 </table>
 <hr>
@@ -1488,7 +1596,12 @@ test/                          unit/, integration/, vscode/, fixtures/
 <tr>
 <td style="text-align:left"><strong>5.</strong> Dashboard and expansion</td>
 <td style="text-align:left">Webview, history, rule import, editor assistant, path scan, confidence, Claude handover, learned fixes, team sync, lint gate</td>
-<td style="text-align:center">✅ Implemented (5.13)</td>
+<td style="text-align:center">✅ Implemented (5.19)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>6.</strong> Trust and feedback</td>
+<td style="text-align:left">Review decisions (6, v0.17.9), tests of changed files (6.1–6.2, v0.18.0), fix evidence and context checks (6.3, v0.19.0)</td>
+<td style="text-align:center">✅ Implemented (6.3)</td>
 </tr>
 <tr>
 <td style="text-align:left">🎯 <em>Target</em></td>
@@ -1503,7 +1616,8 @@ test/                          unit/, integration/, vscode/, fixtures/
     Phase 2 : Version intelligence : Planning
     Phase 3 : AST codemods
     Phase 4 : Execution : Validation : Rollback
-    Phase 5 (5.13) : Dashboard : Claude handover : Learned fixes : Team sync : Lint gate
+    Phase 5 (5.19) : Dashboard : Claude handover : Learned fixes : Team sync : Lint gate
+    Phase 6 (6.3) : Review decisions : Tests of changed files : Fix evidence
     Target : CLI : CI integration
 </pre></div>
 <hr>
@@ -1544,7 +1658,23 @@ test/                          unit/, integration/, vscode/, fixtures/
 </tr>
 <tr>
 <td style="text-align:left"><strong>Learned fix</strong></td>
-<td style="text-align:left">A rule written by Claude, tested on its example, shared through the team folder</td>
+<td style="text-align:left">A rule written by Claude, proven by its evidence, shared through the team folder</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fix evidence</strong></td>
+<td style="text-align:left">Examples, unchanged code and generated context checks that a fix must pass before CIMP accepts it</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Context check</strong></td>
+<td style="text-align:left">A variant of an example in which the same text is not the Node.js API (project file, local variable, comment); a fix must not change it</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Tests of changed files</strong></td>
+<td style="text-align:left">The test files that load a changed file, directly or through other files</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Review decision</strong></td>
+<td style="text-align:left">A person's note that an entry needing review was read; kept in the team folder</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>Team folder</strong></td>
@@ -1564,7 +1694,7 @@ test/                          unit/, integration/, vscode/, fixtures/
 <hr>
 <footer class="foot">
 <p><strong>🧠 CIMP</strong> · Offline by design · Learns once, fixes everywhere</p>
-<p><sub>Architecture document for v0.17.8 (phase 5.13)</sub></p>
+<p><sub>Architecture document for v0.19.0 (phase 6.3)</sub></p>
 </footer>
 
 </main>

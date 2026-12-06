@@ -102,6 +102,7 @@ function createVscodeStub(workspace) {
       createTreeView: () => disposable,
       withProgress: (_options, task) => task({ report: log }, { onCancellationRequested: log }),
       showErrorMessage: async (message) => void errors.push(message),
+      onDidChangeWindowState: () => disposable,
     },
     workspace: {
       isTrusted: true,
@@ -298,7 +299,7 @@ test("auto-fix changes one finding or everything, of every risk, after one confi
     createPack("acme", [{ id: "acme-host", effectiveIn: ["20.0.0"], severity: "breaking", detection: { kind: "source-code", target: "x" } }]),
     {
       schemaVersion: 1, kind: "source-rule-pack", technology: "nodejs", id: "acme-code", title: "acme-code",
-      rules: [{ id: "host", title: "Replace hostname", appliesTo: ["acme-host"], guidance: "x", patterns: [{ match: { kind: "member", module: "os", names: ["hostname"], use: "any" }, fix: { action: { kind: "rename", to: "machine" }, risk: "high", confidence: "high", availableSince: ["10.0.0"] } }] }],
+      rules: [{ id: "host", title: "Replace hostname", appliesTo: ["acme-host"], guidance: "x", patterns: [{ match: { kind: "member", module: "os", names: ["hostname"], use: "any" }, fix: { action: { kind: "rename", to: "machine" }, risk: "high", confidence: "high", availableSince: ["10.0.0"] } }], examples: [{ before: "const os = require('os');\nos.hostname();\n", after: "const os = require('os');\nos.machine();\n" }] }],
     },
   ].map((pack) => {
     const name = path.join(temporary, `${pack.id}.json`);
